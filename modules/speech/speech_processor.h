@@ -47,6 +47,7 @@
 
 #include "modules/speech/thirdparty/libsamplerate/src/samplerate.h"
 #include "modules/speech/thirdparty/opus/opus/opus.h"
+#include "modules/speech/thirdparty/rnnoise/include/rnnoise.h"
 
 #include <stdint.h>
 
@@ -60,7 +61,7 @@ public:
 	enum {
 		SPEECH_SETTING_CHANNEL_COUNT = 1,
 		SPEECH_SETTING_MILLISECONDS_PER_SECOND = 1000,
-		SPEECH_SETTING_MILLISECONDS_PER_PACKET = 10,
+		SPEECH_SETTING_MILLISECONDS_PER_PACKET = 20,
 		SPEECH_SETTING_BUFFER_BYTE_COUNT = sizeof(int16_t),
 		SPEECH_SETTING_SAMPLE_RATE = 48000,
 		SPEECH_SETTING_APPLICATION = OPUS_APPLICATION_VOIP,
@@ -178,6 +179,13 @@ private:
 	SRC_STATE *libresample_state = nullptr;
 	int libresample_error = 0;
 
+	// RNNoise
+	DenoiseState *rnnoise_state = nullptr;
+	static constexpr int RNNOISE_FRAME_SIZE = 480;
+	float vad_threshold = 0.5f;
+	int vad_hangover_frames = 0;
+	static constexpr int VAD_HANGOVER_MAX = 15;
+
 	int64_t capture_discarded_frames = 0;
 	int64_t capture_pushed_frames = 0;
 	int32_t capture_ring_limit = 0;
@@ -190,6 +198,7 @@ private:
 public:
 	struct SpeechInput {
 		PackedByteArray *pcm_byte_array = nullptr;
+		bool vad_active = false;
 	};
 
 	struct CompressedSpeechBuffer {
@@ -247,7 +256,7 @@ public:
 				return true;
 			}
 		}
-		return true;
+		return false;
 	}
 
 	virtual Dictionary compress_buffer(const PackedByteArray &p_pcm_byte_array,

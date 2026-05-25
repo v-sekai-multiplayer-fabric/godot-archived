@@ -50,5 +50,6 @@ public:
 			PackedByteArray *p_pcm_output_buffer,
 			const int p_compressed_buffer_size,
 			const int p_pcm_output_buffer_size,
-			const int p_buffer_frame_count);
+			const int p_buffer_frame_count,
+			const int p_decode_fec = 0);
 };

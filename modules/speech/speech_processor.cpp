@@ -127,24 +127,55 @@ void SpeechProcessor::_mix_audio(const Vector2 *p_capture_buffer) {
 						capture_real_array.ptrw() + static_cast<size_t>(capture_real_array_offset),
 						available_output_slots);
 		capture_real_array_offset = 0;
+		float *capture_real_array_write_ptr = capture_real_array.ptrw();
 		const float *capture_real_array_read_ptr = capture_real_array.ptr();
 		while (capture_real_array_offset < resampled_frame_count - SPEECH_SETTING_BUFFER_FRAME_COUNT) {
-			for (int64_t i = 0; i < SPEECH_SETTING_BUFFER_FRAME_COUNT; i++) {
-				float frame_float = capture_real_array_read_ptr[static_cast<size_t>(capture_real_array_offset) + i];
-				int16_t val = static_cast<int16_t>(CLAMP(frame_float * 32767.0f, -32768.0f, 32767.0f));
-				memcpy(mix_byte_array.ptrw() + i * sizeof(int16_t), &val, sizeof(int16_t));
+			float max_speech_prob = 0.0f;
+			if (rnnoise_state) {
+				for (int sub = 0; sub < SPEECH_SETTING_BUFFER_FRAME_COUNT / RNNOISE_FRAME_SIZE; sub++) {
+					float *sub_ptr = capture_real_array_write_ptr + capture_real_array_offset + sub * RNNOISE_FRAME_SIZE;
+					float rnnoise_in[RNNOISE_FRAME_SIZE];
+					float rnnoise_out[RNNOISE_FRAME_SIZE];
+					for (int j = 0; j < RNNOISE_FRAME_SIZE; j++) {
+						rnnoise_in[j] = sub_ptr[j] * 32768.0f;
+					}
+					float prob = rnnoise_process_frame(rnnoise_state, rnnoise_out, rnnoise_in);
+					if (prob > max_speech_prob) {
+						max_speech_prob = prob;
+					}
+					for (int j = 0; j < RNNOISE_FRAME_SIZE; j++) {
+						sub_ptr[j] = rnnoise_out[j] / 32768.0f;
+					}
+				}
 			}
 
-			Dictionary voice_data_packet;
-			voice_data_packet["buffer"] = mix_byte_array; // mix_byte_array now contains the processed (resampled) microphone audio
+			bool vad_active = max_speech_prob >= vad_threshold;
+			if (vad_active) {
+				vad_hangover_frames = VAD_HANGOVER_MAX;
+			} else if (vad_hangover_frames > 0) {
+				vad_hangover_frames--;
+				vad_active = true;
+			}
 
-			emit_signal("speech_processed", voice_data_packet);
+			if (vad_active) {
+				for (int64_t i = 0; i < SPEECH_SETTING_BUFFER_FRAME_COUNT; i++) {
+					float frame_float = capture_real_array_read_ptr[static_cast<size_t>(capture_real_array_offset) + i];
+					int16_t val = static_cast<int16_t>(CLAMP(frame_float * 32767.0f, -32768.0f, 32767.0f));
+					memcpy(mix_byte_array.ptrw() + i * sizeof(int16_t), &val, sizeof(int16_t));
+				}
 
-			if (speech_processed) {
-				SpeechInput speech_input;
-				speech_input.pcm_byte_array = &mix_byte_array;
+				Dictionary voice_data_packet;
+				voice_data_packet["buffer"] = mix_byte_array;
 
-				speech_processed(&speech_input);
+				emit_signal("speech_processed", voice_data_packet);
+
+				if (speech_processed) {
+					SpeechInput speech_input;
+					speech_input.pcm_byte_array = &mix_byte_array;
+					speech_input.vad_active = true;
+
+					speech_processed(&speech_input);
+				}
 			}
 
 			capture_real_array_offset += SPEECH_SETTING_BUFFER_FRAME_COUNT;
@@ -476,6 +507,9 @@ SpeechProcessor::SpeechProcessor() {
 	if (error != OPUS_OK) {
 		ERR_PRINT("OpusCodec: could not create Opus encoder!");
 		print_opus_error(error);
+	} else {
+		opus_encoder_ctl(encoder, OPUS_SET_INBAND_FEC(1));
+		opus_encoder_ctl(encoder, OPUS_SET_PACKET_LOSS_PERC(10));
 	}
 	capture_discarded_frames = 0;
 	capture_pushed_frames = 0;
@@ -492,12 +526,17 @@ SpeechProcessor::SpeechProcessor() {
 	capture_real_array.fill(0);
 	pcm_byte_array_cache.resize(SPEECH_SETTING_PCM_BUFFER_SIZE);
 	pcm_byte_array_cache.fill(0);
-	libresample_state = src_new(SRC_SINC_BEST_QUALITY,
+	libresample_state = src_new(SRC_SINC_MEDIUM_QUALITY,
 			SPEECH_SETTING_CHANNEL_COUNT, &libresample_error);
+	rnnoise_state = rnnoise_create(nullptr);
 	audio_server = AudioServer::get_singleton();
 }
 
 SpeechProcessor::~SpeechProcessor() {
+	if (rnnoise_state) {
+		rnnoise_destroy(rnnoise_state);
+		rnnoise_state = nullptr;
+	}
 	libresample_state = src_delete(libresample_state);
 	opus_encoder_destroy(encoder);
 }

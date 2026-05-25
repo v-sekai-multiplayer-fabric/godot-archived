@@ -263,4 +263,23 @@ env_thirdparty.add_source_files(env.modules_sources, Glob("thirdparty/libsampler
 env_thirdparty.add_source_files(env.modules_sources, [thirdparty_dir + s for s in thirdparty_sources])
 env_thirdparty.add_source_files(env.modules_sources, [thirdparty_dir + s for s in opus_sources_silk])
 
+# RNNoise — built in its own env to avoid header conflicts with opus
+rnnoise_dir = "thirdparty/rnnoise/"
+env_rnnoise = module_env.Clone()
+env_rnnoise.disable_warnings()
+env_rnnoise.Prepend(CPPPATH=[rnnoise_dir + "include", rnnoise_dir + "src"])
+rnnoise_sources = [
+    "src/denoise.c",
+    "src/rnn.c",
+    "src/rnnoise_tables.c",
+    "src/rnnoise_data.c",
+    "src/parse_lpcnet_weights.c",
+    "src/pitch.c",
+    "src/kiss_fft.c",
+    "src/celt_lpc.c",
+    "src/nnet.c",
+    "src/nnet_default.c",
+]
+env_rnnoise.add_source_files(env.modules_sources, [rnnoise_dir + s for s in rnnoise_sources])
+
 module_env.add_source_files(env.modules_sources, "*.cpp")

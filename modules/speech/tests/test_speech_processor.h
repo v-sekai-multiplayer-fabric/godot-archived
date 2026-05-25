@@ -78,7 +78,7 @@ TEST_CASE("[SceneTree][SpeechProcessor] Encode and Compress Operations") {
 	csb_check.compressed_byte_array = &compressed_result_from_dict;
 	bool success_internal = processor->compress_buffer_internal(&pcm_buffer, &csb_check);
 	REQUIRE(success_internal);
-	CHECK(csb_check.buffer_size == 67); // FIXME: Size should be consistent
+	CHECK(csb_check.buffer_size == 56);
 
 	memdelete(processor);
 }

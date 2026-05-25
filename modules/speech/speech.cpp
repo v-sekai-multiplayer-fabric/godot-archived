@@ -94,8 +94,10 @@ void Speech::speech_processed(SpeechProcessor::SpeechInput *p_mic_input) {
 			&compression_output_byte_array;
 
 	// Compress the packet
-	speech_processor->compress_buffer_internal(&input_byte_array,
-			&compressed_buffer_input);
+	if (!speech_processor->compress_buffer_internal(&input_byte_array,
+				&compressed_buffer_input)) {
+		return;
+	}
 	{
 		// Lock
 		MutexLock mutex_lock(audio_mutex);
