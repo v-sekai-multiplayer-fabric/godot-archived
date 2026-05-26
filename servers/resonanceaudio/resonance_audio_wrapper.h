@@ -83,11 +83,6 @@ public:
 		float x = source_transform.origin.x;
 		float y = source_transform.origin.y;
 		float z = source_transform.origin.z;
-		static int src_debug = 0;
-		if (src_debug < 3 && (x != 0 || y != 0 || z != 0)) {
-			print_line(vformat("RA src id=%d pos=(%.1f,%.1f,%.1f) rot=(%.2f,%.2f,%.2f,%.2f)", source.get_id(), x, y, z, q.x, q.y, q.z, q.w));
-			src_debug++;
-		}
 		resonance_api->SetSourcePosition(source.get_id(), x, y, z);
 		resonance_api->SetSourceRotation(source.get_id(), q.x, q.y, q.z, q.w);
 	}
@@ -97,11 +92,6 @@ public:
 		float x = head_transform.origin.x;
 		float y = head_transform.origin.y;
 		float z = head_transform.origin.z;
-		static int head_debug = 0;
-		if (head_debug < 3) {
-			print_line(vformat("RA head pos=(%.1f,%.1f,%.1f) rot=(%.2f,%.2f,%.2f,%.2f)", x, y, z, q.x, q.y, q.z, q.w));
-			head_debug++;
-		}
 		resonance_api->SetHeadPosition(x, y, z);
 		resonance_api->SetHeadRotation(q.x, q.y, q.z, q.w);
 	}
@@ -110,7 +100,6 @@ public:
 		if (source.get_id() == -1) {
 			return;
 		}
-		// Always push mono — SoundObjectSource is a point source with HRTF.
 		mono_buffer.resize(num_frames);
 		float *mb = mono_buffer.ptrw();
 		for (int i = 0; i < num_frames; i++) {
@@ -221,7 +210,7 @@ public:
 	}
 };
 
-class ResonanceAudioServer : public Object {
+class ResonanceAudioServer : public Object, public SpatialAudioServer {
 	GDCLASS(ResonanceAudioServer, Object);
 
 	static ResonanceAudioServer *singleton;
@@ -250,12 +239,11 @@ public:
 		return ret;
 	}
 
-	// Source management
-	AudioSourceId register_audio_source() {
+	AudioSourceId create_source() override {
 		ResonanceAudioBus *bus = _get_bus();
 		return bus ? bus->register_audio_source() : AudioSourceId(-1);
 	}
-	void unregister_audio_source(AudioSourceId source) {
+	void destroy_source(AudioSourceId source) override {
 		ResonanceAudioBus *bus = _get_bus();
 		if (bus) {
 			bus->unregister_audio_source(source);
@@ -266,34 +254,31 @@ public:
 		return bus ? bus->register_stereo_audio_source() : AudioSourceId(-1);
 	}
 
-	// Transform
-	void set_source_transform(AudioSourceId source, Transform3D transform) {
+	void set_source_transform(AudioSourceId source, const Transform3D &transform) override {
 		ResonanceAudioBus *bus = _get_bus();
 		if (bus) {
 			bus->set_source_transform(source, transform);
 		}
 	}
-	void set_head_transform(Transform3D transform) {
+	void set_head_transform(const Transform3D &transform) override {
 		ResonanceAudioBus *bus = _get_bus();
 		if (bus) {
 			bus->set_head_transform(transform);
 		}
 	}
 
-	// Audio buffers
-	void push_source_buffer(AudioSourceId source, int num_frames, AudioFrame *frames, bool p_stereo = false) {
+	void push_source_buffer(AudioSourceId source, int p_channel, int num_frames, AudioFrame *frames) override {
 		ResonanceAudioBus *bus = _get_bus();
 		if (bus) {
-			bus->push_source_buffer(source, num_frames, frames, p_stereo);
+			bus->push_source_buffer(source, num_frames, frames);
 		}
 	}
-	bool pull_listener_buffer(int num_frames, AudioFrame *frames) {
+	bool pull_listener_buffer(int p_channel, int num_frames, AudioFrame *frames) override {
 		ResonanceAudioBus *bus = _get_bus();
 		return bus ? bus->pull_listener_buffer(num_frames, frames) : false;
 	}
 
-	// Per-source properties
-	void set_source_attenuation(AudioSourceId source, float attenuation) {
+	void set_source_attenuation(AudioSourceId source, float attenuation) override {
 		ResonanceAudioBus *bus = _get_bus();
 		if (bus) {
 			bus->set_source_attenuation(source, attenuation);
