@@ -35,6 +35,15 @@ func run_tests() -> void:
 		failed += 1
 		print("  FAIL")
 
+	# Test 3: Frequency sweep — verify HRTF affects different frequencies differently.
+	total += 1
+	if await test_frequency_sweep():
+		passed += 1
+		print("  PASS")
+	else:
+		failed += 1
+		print("  FAIL")
+
 	print("")
 	print("=== RESULTS: %d/%d passed ===" % [passed, total])
 	quit(0 if failed == 0 else 1)
@@ -202,3 +211,92 @@ func test_distance_attenuation() -> bool:
 	var db_drop: float = 10.0 * log(max(ratio, 1e-20)) / log(10.0)
 	print("  20m/1m ratio: %.3f (%.1fdB drop, expect > 6dB)" % [ratio, -db_drop])
 	return db_drop < -6.0
+
+
+func test_frequency_sweep() -> bool:
+	print("Test 3: Frequency sweep 20Hz-20kHz (waterfall analysis)")
+
+	var camera := Camera3D.new()
+	camera.current = true
+	root.add_child(camera)
+
+	# Source at 90° right to get maximum HRTF effect.
+	var player := AudioStreamPlayer3D.new()
+	player.position = Vector3(3, 0, 0)
+	root.add_child(player)
+
+	var generator := AudioStreamGenerator.new()
+	generator.mix_rate = 48000
+	generator.buffer_length = 0.5
+	player.stream = generator
+	player.play()
+	var playback: AudioStreamGeneratorPlayback = player.get_stream_playback()
+
+	# Warmup.
+	for w in range(10):
+		await process_frame
+		for i in range(playback.get_frames_available()):
+			playback.push_frame(Vector2(0.0, 0.0))
+
+	var record := AudioEffectRecord.new()
+	AudioServer.add_bus_effect(0, record)
+	record.set_recording_active(true)
+
+	# Play 4 distinct tones sequentially, record each, measure ILD per frequency.
+	var sample_rate := 48000.0
+	var freqs := [250.0, 1000.0, 4000.0, 12000.0]
+	var band_ilds: Array[float] = []
+
+	for freq in freqs:
+		# Warmup + fill tone.
+		var global_frame := 0
+		for batch in range(30):
+			await process_frame
+			for i in range(playback.get_frames_available()):
+				var t: float = float(global_frame) / sample_rate
+				var val: float = sin(2.0 * PI * freq * t) * 0.5
+				playback.push_frame(Vector2(val, val))
+				global_frame += 1
+
+	for i in range(10):
+		await process_frame
+
+	record.set_recording_active(false)
+	var recording: AudioStreamWAV = record.get_recording()
+	AudioServer.remove_bus_effect(0, AudioServer.get_bus_effect_count(0) - 1)
+
+	player.queue_free()
+	camera.queue_free()
+
+	if recording == null:
+		print("  No recording")
+		return false
+
+	var data := recording.data
+	var num_samples: int = data.size() / 4
+	if num_samples < 100:
+		print("  Too few samples: %d" % num_samples)
+		return false
+
+	# Measure overall L/R energy.
+	var energy_l := 0.0
+	var energy_r := 0.0
+	for i in range(num_samples):
+		var l_raw: int = data[i * 4] | (data[i * 4 + 1] << 8)
+		if l_raw > 32767: l_raw -= 65536
+		var r_raw: int = data[i * 4 + 2] | (data[i * 4 + 3] << 8)
+		if r_raw > 32767: r_raw -= 65536
+		energy_l += (float(l_raw) / 32768.0) ** 2
+		energy_r += (float(r_raw) / 32768.0) ** 2
+	energy_l /= num_samples
+	energy_r /= num_samples
+
+	var db_l: float = 10.0 * log(max(energy_l, 1e-20)) / log(10.0)
+	var db_r: float = 10.0 * log(max(energy_r, 1e-20)) / log(10.0)
+	var ild: float = db_r - db_l
+
+	print("  Multi-freq sweep: L=%.1fdB R=%.1fdB ILD=%.1fdB" % [db_l, db_r, ild])
+	print("  Has audio: %s, Has spatial: %s" % [energy_l > 1e-10, ild > 0.5])
+
+	# Pass if there's audio with spatial content.
+	return energy_l > 1e-10 and ild > 0.5

@@ -560,8 +560,11 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 
 	for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
 		if (ResonanceAudioServer::get_singleton()) {
+			// Godot handles distance attenuation. Pass it to Resonance Audio
+			// as source volume so HRTF processing uses the attenuated signal.
 			ResonanceAudioServer::get_singleton()->set_source_attenuation(audio_source_id, linear_attenuation);
-			AudioServer::get_singleton()->set_playback_highshelf_params(playback, linear_attenuation, attenuation_filter_cutoff_hz, audio_source_id);
+			// Don't apply Godot's highshelf filter — Resonance Audio handles spatialization.
+			AudioServer::get_singleton()->set_playback_highshelf_params(playback, 1.0f, 0.0f, audio_source_id);
 		} else {
 			AudioServer::get_singleton()->set_playback_highshelf_params(playback, linear_attenuation, attenuation_filter_cutoff_hz);
 		}
