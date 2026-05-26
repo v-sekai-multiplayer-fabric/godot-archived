@@ -90,13 +90,29 @@ public:
 			return;
 		}
 		Quaternion q = source_transform.basis.get_rotation_quaternion();
-		resonance_api->SetSourcePosition(source.get_id(), source_transform.origin.x, source_transform.origin.y, source_transform.origin.z);
+		float x = source_transform.origin.x;
+		float y = source_transform.origin.y;
+		float z = source_transform.origin.z;
+		static int src_debug = 0;
+		if (src_debug < 3 && (x != 0 || y != 0 || z != 0)) {
+			print_line(vformat("RA src id=%d pos=(%.1f,%.1f,%.1f) rot=(%.2f,%.2f,%.2f,%.2f)", source.get_id(), x, y, z, q.x, q.y, q.z, q.w));
+			src_debug++;
+		}
+		resonance_api->SetSourcePosition(source.get_id(), x, y, z);
 		resonance_api->SetSourceRotation(source.get_id(), q.x, q.y, q.z, q.w);
 	}
 
 	void set_head_transform(Transform3D head_transform) {
 		Quaternion q = head_transform.basis.get_rotation_quaternion();
-		resonance_api->SetHeadPosition(head_transform.origin.x, head_transform.origin.y, head_transform.origin.z);
+		float x = head_transform.origin.x;
+		float y = head_transform.origin.y;
+		float z = head_transform.origin.z;
+		static int head_debug = 0;
+		if (head_debug < 3) {
+			print_line(vformat("RA head pos=(%.1f,%.1f,%.1f) rot=(%.2f,%.2f,%.2f,%.2f)", x, y, z, q.x, q.y, q.z, q.w));
+			head_debug++;
+		}
+		resonance_api->SetHeadPosition(x, y, z);
 		resonance_api->SetHeadRotation(q.x, q.y, q.z, q.w);
 	}
 
@@ -104,18 +120,13 @@ public:
 		if (source.get_id() == -1) {
 			return;
 		}
-		if (p_stereo) {
-			// Stereo source (ambisonic mic, music): feed interleaved L/R.
-			resonance_api->SetInterleavedBuffer(source.get_id(), (const float *)frames, 2, num_frames);
-		} else {
-			// Mono source (VoIP): downmix to mono for full HRTF spatialization.
-			mono_buffer.resize(num_frames);
-			float *mb = mono_buffer.ptrw();
-			for (int i = 0; i < num_frames; i++) {
-				mb[i] = (frames[i].left + frames[i].right) * 0.5f;
-			}
-			resonance_api->SetInterleavedBuffer(source.get_id(), mono_buffer.ptr(), 1, num_frames);
+		// Always push mono — SoundObjectSource is a point source with HRTF.
+		mono_buffer.resize(num_frames);
+		float *mb = mono_buffer.ptrw();
+		for (int i = 0; i < num_frames; i++) {
+			mb[i] = (frames[i].left + frames[i].right) * 0.5f;
 		}
+		resonance_api->SetInterleavedBuffer(source.get_id(), mono_buffer.ptr(), 1, num_frames);
 	}
 
 	Vector<float> mono_buffer;

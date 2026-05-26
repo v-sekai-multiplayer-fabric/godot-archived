@@ -47,4 +47,5 @@ ResonanceAudioBus::ResonanceAudioBus() {
 		}
 	}
 	resonance_api = vraudio::CreateResonanceAudioApi(2, frames, sample_rate);
+	print_line(vformat("ResonanceAudioBus created: frames=%d sample_rate=%d", (int)frames, sample_rate));
 };
