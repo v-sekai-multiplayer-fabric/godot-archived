@@ -54,6 +54,12 @@ void SpeechProcessor::_bind_methods() {
 			&SpeechProcessor::set_streaming_bus);
 	ClassDB::bind_method(D_METHOD("set_audio_input_stream_player", "stream_player"),
 			&SpeechProcessor::set_audio_input_stream_player);
+	ClassDB::bind_method(D_METHOD("test_process_mono_audio_frames", "mono_frames", "input_sample_rate"),
+			&SpeechProcessor::test_process_mono_audio_frames);
+	ClassDB::bind_method(D_METHOD("encode_buffer", "pcm_buffer", "output_buffer"),
+			&SpeechProcessor::_encode_buffer_gdscript);
+	ClassDB::bind_method(D_METHOD("get_stats"), &SpeechProcessor::get_stats);
+	ClassDB::bind_method(D_METHOD("get_speech_decoder"), &SpeechProcessor::get_speech_decoder);
 	ADD_SIGNAL(MethodInfo("speech_processed",
 			PropertyInfo(Variant::DICTIONARY, "packet")));
 
@@ -263,7 +269,7 @@ SpeechProcessor::compress_buffer(const PackedByteArray &p_pcm_byte_array,
 	}
 
 	PackedByteArray *byte_array = nullptr;
-	if (!p_output_buffer.has("byte_array")) {
+	if (p_output_buffer.has("byte_array")) {
 		byte_array = (PackedByteArray *)&p_output_buffer["byte_array"];
 	}
 
@@ -508,6 +514,9 @@ SpeechProcessor::SpeechProcessor() {
 		ERR_PRINT("OpusCodec: could not create Opus encoder!");
 		print_opus_error(error);
 	} else {
+		opus_encoder_ctl(encoder, OPUS_SET_BITRATE(128000));
+		opus_encoder_ctl(encoder, OPUS_SET_COMPLEXITY(10));
+		opus_encoder_ctl(encoder, OPUS_SET_SIGNAL(OPUS_SIGNAL_MUSIC));
 		opus_encoder_ctl(encoder, OPUS_SET_INBAND_FEC(1));
 		opus_encoder_ctl(encoder, OPUS_SET_PACKET_LOSS_PERC(10));
 	}
@@ -530,6 +539,28 @@ SpeechProcessor::SpeechProcessor() {
 			SPEECH_SETTING_CHANNEL_COUNT, &libresample_error);
 	rnnoise_state = rnnoise_create(nullptr);
 	audio_server = AudioServer::get_singleton();
+}
+
+Dictionary SpeechProcessor::_encode_buffer_gdscript(const PackedByteArray &p_pcm_buffer, PackedByteArray p_output_buffer) {
+	Dictionary result;
+	result["buffer_size"] = -1;
+	result["byte_array"] = PackedByteArray();
+
+	if (p_pcm_buffer.size() != SPEECH_SETTING_PCM_BUFFER_SIZE) {
+		ERR_PRINT("SpeechProcessor: PCM buffer is incorrect size!");
+		return result;
+	}
+
+	if (p_output_buffer.size() < SPEECH_SETTING_PCM_BUFFER_SIZE) {
+		p_output_buffer.resize(SPEECH_SETTING_PCM_BUFFER_SIZE);
+	}
+
+	int encoded_bytes = encode_buffer(&p_pcm_buffer, &p_output_buffer);
+	if (encoded_bytes > 0) {
+		result["buffer_size"] = encoded_bytes;
+		result["byte_array"] = p_output_buffer.slice(0, encoded_bytes);
+	}
+	return result;
 }
 
 SpeechProcessor::~SpeechProcessor() {

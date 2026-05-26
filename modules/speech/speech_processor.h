@@ -64,7 +64,7 @@ public:
 		SPEECH_SETTING_MILLISECONDS_PER_PACKET = 20,
 		SPEECH_SETTING_BUFFER_BYTE_COUNT = sizeof(int16_t),
 		SPEECH_SETTING_SAMPLE_RATE = 48000,
-		SPEECH_SETTING_APPLICATION = OPUS_APPLICATION_VOIP,
+		SPEECH_SETTING_APPLICATION = OPUS_APPLICATION_AUDIO,
 		SPEECH_SETTING_BUFFER_FRAME_COUNT = (SPEECH_SETTING_SAMPLE_RATE / SPEECH_SETTING_MILLISECONDS_PER_SECOND) * SPEECH_SETTING_MILLISECONDS_PER_PACKET,
 		SPEECH_SETTING_VOICE_SAMPLE_RATE = SPEECH_SETTING_SAMPLE_RATE,
 		SPEECH_SETTING_VOICE_BUFFER_FRAME_COUNT = SPEECH_SETTING_BUFFER_FRAME_COUNT,
@@ -213,6 +213,8 @@ public:
 	}
 
 	void test_process_mono_audio_frames(const PackedFloat32Array &p_mono_frames, uint32_t p_input_sample_rate);
+
+	Dictionary _encode_buffer_gdscript(const PackedByteArray &p_pcm_buffer, PackedByteArray p_output_buffer);
 
 	uint32_t _resample_audio_buffer(const float *p_src,
 			const uint32_t p_src_frame_count,
