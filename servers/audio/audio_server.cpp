@@ -672,7 +672,7 @@ void AudioServer::_mix_step() {
 		}
 	}
 
-	if (GLOBAL_GET("audio/enable_resonance_audio")) {
+	if (ResonanceAudioServer::get_singleton()) {
 		AudioFrame *master_buf = thread_get_channel_mix_buffer(0, 0);
 		if (master_buf) {
 			for (uint32_t j = 0; j < buffer_size; j++) {
@@ -691,7 +691,7 @@ void AudioServer::_mix_step() {
 }
 
 void AudioServer::_mix_step_for_channel(AudioFrame *p_out_buf, AudioFrame *p_source_buf, AudioFrame p_vol_start, AudioFrame p_vol_final, float p_attenuation_filter_cutoff_hz, float p_highshelf_gain, AudioSourceId p_audio_source_id, AudioFilterSW::Processor *p_processor_l, AudioFilterSW::Processor *p_processor_r) {
-	if (GLOBAL_GET("audio/enable_resonance_audio") && p_audio_source_id.get_id() != -1) {
+	if (ResonanceAudioServer::get_singleton() && p_audio_source_id.get_id() != -1) {
 		for (unsigned int frame_idx = 0; frame_idx < buffer_size; frame_idx++) {
 			float lerp_param = (float)frame_idx / buffer_size;
 			p_out_buf[frame_idx] += (p_vol_final * lerp_param + (1 - lerp_param) * p_vol_start) * p_source_buf[frame_idx];

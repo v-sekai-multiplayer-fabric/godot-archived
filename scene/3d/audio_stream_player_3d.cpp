@@ -264,7 +264,7 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 	internal->notification(p_what);
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
-			if (GLOBAL_GET("audio/enable_resonance_audio")) {
+			if (ResonanceAudioServer::get_singleton()) {
 				audio_source_id = ResonanceAudioServer::get_singleton()->register_audio_source();
 			}
 			velocity_tracker->reset(get_global_transform().origin);
@@ -273,7 +273,7 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 
 		case NOTIFICATION_EXIT_TREE: {
 			AudioServer::get_singleton()->remove_listener_changed_callback(_listener_changed_cb, this);
-			if (GLOBAL_GET("audio/enable_resonance_audio")) {
+			if (ResonanceAudioServer::get_singleton()) {
 				ResonanceAudioServer::get_singleton()->unregister_audio_source(audio_source_id);
 			}
 		} break;
@@ -285,7 +285,7 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_INTERNAL_PHYSICS_PROCESS: {
-			if (GLOBAL_GET("audio/enable_resonance_audio")) {
+			if (ResonanceAudioServer::get_singleton()) {
 				ResonanceAudioServer::get_singleton()->set_source_transform(audio_source_id, get_global_transform());
 			}
 			Vector<AudioFrame> volume_vector;
@@ -559,7 +559,7 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 	}
 
 	for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
-		if (GLOBAL_GET("audio/enable_resonance_audio")) {
+		if (ResonanceAudioServer::get_singleton()) {
 			ResonanceAudioServer::get_singleton()->set_source_attenuation(audio_source_id, linear_attenuation);
 			AudioServer::get_singleton()->set_playback_highshelf_params(playback, linear_attenuation, attenuation_filter_cutoff_hz, audio_source_id);
 		} else {

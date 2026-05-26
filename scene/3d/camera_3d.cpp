@@ -221,7 +221,7 @@ void Camera3D::_notification(int p_what) {
 				}
 			}
 #endif
-			if (GLOBAL_GET("audio/enable_resonance_audio")) {
+			if (ResonanceAudioServer::get_singleton()) {
 				Viewport *vp = get_viewport();
 				if (vp && vp->is_audio_listener_3d()) {
 					ResonanceAudioServer::get_singleton()->set_head_transform(get_global_transform());

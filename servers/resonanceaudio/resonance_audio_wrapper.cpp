@@ -34,6 +34,17 @@
 ResonanceAudioServer *ResonanceAudioServer::singleton = nullptr;
 
 ResonanceAudioBus::ResonanceAudioBus() {
-	resonance_api = vraudio::CreateResonanceAudioApi(
-			/* num_channels= */ 2, AudioServer::get_singleton()->thread_get_mix_buffer_size(), AudioServer::get_singleton()->get_mix_rate());
+	size_t frames = 512;
+	int sample_rate = 48000;
+	if (AudioServer::get_singleton()) {
+		size_t buf_size = AudioServer::get_singleton()->thread_get_mix_buffer_size();
+		if (buf_size > 0) {
+			frames = buf_size;
+		}
+		int rate = AudioServer::get_singleton()->get_mix_rate();
+		if (rate > 0) {
+			sample_rate = rate;
+		}
+	}
+	resonance_api = vraudio::CreateResonanceAudioApi(2, frames, sample_rate);
 };
