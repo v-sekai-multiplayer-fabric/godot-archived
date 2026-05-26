@@ -69,6 +69,9 @@ public:
 	AudioSourceId register_audio_source() {
 		vraudio::ResonanceAudioApi::SourceId new_id =
 				resonance_api->CreateSoundObjectSource(vraudio::RenderingMode::kBinauralHighQuality);
+		resonance_api->SetSourceDistanceModel(
+				new_id, vraudio::DistanceRolloffModel::kLogarithmic,
+				1.0f, 500.0f);
 		return AudioSourceId(new_id);
 	}
 
