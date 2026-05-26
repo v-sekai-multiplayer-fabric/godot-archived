@@ -48,22 +48,21 @@ env_thirdparty = module_env.Clone()
 env_thirdparty.disable_warnings()
 thirdparty_dir = "thirdparty/opus/"
 thirdparty_sources = [
-    # Sync with opus_sources.mk
+    # Sync with opus_sources.mk (Opus 1.6.1)
     "opus.c",
     "opus_decoder.c",
     "opus_encoder.c",
+    "extensions.c",
     "opus_multistream.c",
     "opus_multistream_encoder.c",
     "opus_multistream_decoder.c",
+    "opus_projection_encoder.c",
+    "opus_projection_decoder.c",
+    "mapping_matrix.c",
     "repacketizer.c",
     "analysis.c",
     "mlp.c",
     "mlp_data.c",
-    # Sync with libopusfile Makefile.am
-    "info.c",
-    "internal.c",
-    "opusfile.c",
-    "stream.c",
     # Sync with celt_sources.mk
     "celt/bands.c",
     "celt/celt.c",
@@ -165,6 +164,7 @@ thirdparty_sources = [
     "silk/stereo_encode_pred.c",
     "silk/stereo_find_predictor.c",
     "silk/stereo_quant_pred.c",
+    "silk/LPC_fit.c",
 ]
 
 opus_sources_silk = []
@@ -181,12 +181,10 @@ if env["platform"] in ["android", "iphone", "javascript"]:
         "silk/fixed/find_pitch_lags_FIX.c",
         "silk/fixed/find_pred_coefs_FIX.c",
         "silk/fixed/noise_shape_analysis_FIX.c",
-        "silk/fixed/prefilter_FIX.c",
         "silk/fixed/process_gains_FIX.c",
         "silk/fixed/regularize_correlations_FIX.c",
         "silk/fixed/residual_energy16_FIX.c",
         "silk/fixed/residual_energy_FIX.c",
-        "silk/fixed/solve_LS_FIX.c",
         "silk/fixed/warped_autocorrelation_FIX.c",
         "silk/fixed/apply_sine_window_FIX.c",
         "silk/fixed/autocorr_FIX.c",
@@ -211,11 +209,9 @@ else:
         "silk/float/LTP_analysis_filter_FLP.c",
         "silk/float/LTP_scale_ctrl_FLP.c",
         "silk/float/noise_shape_analysis_FLP.c",
-        "silk/float/prefilter_FLP.c",
         "silk/float/process_gains_FLP.c",
         "silk/float/regularize_correlations_FLP.c",
         "silk/float/residual_energy_FLP.c",
-        "silk/float/solve_LS_FLP.c",
         "silk/float/warped_autocorrelation_FLP.c",
         "silk/float/wrappers_FLP.c",
         "silk/float/autocorrelation_FLP.c",
@@ -224,7 +220,6 @@ else:
         "silk/float/energy_FLP.c",
         "silk/float/inner_product_FLP.c",
         "silk/float/k2a_FLP.c",
-        "silk/float/levinsondurbin_FLP.c",
         "silk/float/LPC_inv_pred_gain_FLP.c",
         "silk/float/pitch_analysis_core_FLP.c",
         "silk/float/scale_copy_vector_FLP.c",
@@ -242,6 +237,7 @@ thirdparty_include_paths = [
     "silk",
     "silk/fixed",
     "silk/float",
+    "dnn",
 ]
 env_thirdparty.Prepend(CPPPATH=[thirdparty_dir + "/" + dir for dir in thirdparty_include_paths])
 
@@ -260,8 +256,33 @@ elif env["platform"] == "osx":
         env_thirdparty.Append(CPPDEFINES=["OPUS_ARM64_OPT"])
 
 env_thirdparty.add_source_files(env.modules_sources, Glob("thirdparty/libsamplerate/src/*.c"))
+opus_sources_dnn = [
+    "dnn/nnet.c",
+    "dnn/nnet_default.c",
+    "dnn/parse_lpcnet_weights.c",
+    "dnn/nndsp.c",
+    "dnn/freq.c",
+    "dnn/burg.c",
+    "dnn/lpcnet_enc.c",
+    "dnn/lpcnet_tables.c",
+    "dnn/pitchdnn.c",
+    "dnn/pitchdnn_data.c",
+    "dnn/osce.c",
+    "dnn/osce_features.c",
+    "dnn/lace_data.c",
+    "dnn/nolace_data.c",
+    "dnn/lpcnet_plc.c",
+    "dnn/plc_data.c",
+    "dnn/fargan.c",
+    "dnn/fargan_data.c",
+    "dnn/lossgen.c",
+    "dnn/lossgen_data.c",
+    "dnn/bbwenet_data.c",
+]
+
 env_thirdparty.add_source_files(env.modules_sources, [thirdparty_dir + s for s in thirdparty_sources])
 env_thirdparty.add_source_files(env.modules_sources, [thirdparty_dir + s for s in opus_sources_silk])
+env_thirdparty.add_source_files(env.modules_sources, [thirdparty_dir + s for s in opus_sources_dnn])
 
 # RNNoise — built in its own env to avoid header conflicts with opus
 rnnoise_dir = "thirdparty/rnnoise/"

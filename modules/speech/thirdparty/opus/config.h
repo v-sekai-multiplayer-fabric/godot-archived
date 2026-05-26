@@ -95,6 +95,11 @@
 /* This is a build of OPUS */
 #define OPUS_BUILD /**/
 
+#define PACKAGE_VERSION "1.6.1"
+
+/* Enable OSCE decoder-side speech enhancement */
+#define ENABLE_OSCE 1
+
 #ifndef WIN32
 	/* Use C99 variable-size arrays */
 	#define VAR_ARRAYS 1
