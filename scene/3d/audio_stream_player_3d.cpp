@@ -264,9 +264,9 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 	internal->notification(p_what);
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
-			if (ResonanceAudioServer::get_singleton()) {
-				audio_source_id = ResonanceAudioServer::get_singleton()->register_audio_source();
-				ResonanceAudioServer::get_singleton()->set_source_transform(audio_source_id, get_global_transform());
+			if (SpatialAudioServer::get_singleton()) {
+				audio_source_id = SpatialAudioServer::get_singleton()->create_source();
+				SpatialAudioServer::get_singleton()->set_source_transform(audio_source_id, get_global_transform());
 			}
 			velocity_tracker->reset(get_global_transform().origin);
 			AudioServer::get_singleton()->add_listener_changed_callback(_listener_changed_cb, this);
@@ -274,8 +274,8 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 
 		case NOTIFICATION_EXIT_TREE: {
 			AudioServer::get_singleton()->remove_listener_changed_callback(_listener_changed_cb, this);
-			if (ResonanceAudioServer::get_singleton()) {
-				ResonanceAudioServer::get_singleton()->unregister_audio_source(audio_source_id);
+			if (SpatialAudioServer::get_singleton()) {
+				SpatialAudioServer::get_singleton()->destroy_source(audio_source_id);
 			}
 		} break;
 
@@ -286,8 +286,8 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_INTERNAL_PHYSICS_PROCESS: {
-			if (ResonanceAudioServer::get_singleton()) {
-				ResonanceAudioServer::get_singleton()->set_source_transform(audio_source_id, get_global_transform());
+			if (SpatialAudioServer::get_singleton()) {
+				SpatialAudioServer::get_singleton()->set_source_transform(audio_source_id, get_global_transform());
 			}
 			Vector<AudioFrame> volume_vector;
 			if (setplay.get() > 0 || (internal->active.is_set() && last_mix_count != AudioServer::get_singleton()->get_mix_count()) || force_update_panning) {
@@ -502,7 +502,7 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 			frame = AudioFrame(0, 0);
 		}
 
-		if (ResonanceAudioServer::get_singleton()) {
+		if (SpatialAudioServer::get_singleton()) {
 			// Resonance Audio handles spatialization via HRTF.
 			// Bypass Godot's SPCAP panning — use flat equal-volume stereo.
 			listener_volume_vector[0] = AudioFrame(1.0f, 1.0f);
@@ -563,10 +563,10 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 	}
 
 	for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
-		if (ResonanceAudioServer::get_singleton()) {
+		if (SpatialAudioServer::get_singleton()) {
 			// Godot handles distance attenuation. Pass it to Resonance Audio
 			// as source volume so HRTF processing uses the attenuated signal.
-			ResonanceAudioServer::get_singleton()->set_source_attenuation(audio_source_id, linear_attenuation);
+			SpatialAudioServer::get_singleton()->set_source_attenuation(audio_source_id, linear_attenuation);
 			// Don't apply Godot's highshelf filter — Resonance Audio handles spatialization.
 			AudioServer::get_singleton()->set_playback_highshelf_params(playback, 1.0f, 0.0f, audio_source_id);
 		} else {

@@ -33,7 +33,7 @@
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/math/projection.h"
-#include "servers/resonanceaudio/resonance_audio_wrapper.h"
+#include "servers/audio/spatial_audio_server.h"
 #include "core/math/transform_interpolator.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
@@ -206,8 +206,8 @@ void Camera3D::_notification(int p_what) {
 				viewport->_camera_3d_set(this);
 			}
 
-			if (ResonanceAudioServer::get_singleton() && viewport->is_audio_listener_3d()) {
-				ResonanceAudioServer::get_singleton()->set_head_transform(get_global_transform());
+			if (SpatialAudioServer::get_singleton() && viewport->is_audio_listener_3d()) {
+				SpatialAudioServer::get_singleton()->set_head_transform(get_global_transform());
 			}
 
 #ifdef TOOLS_ENABLED
@@ -225,10 +225,10 @@ void Camera3D::_notification(int p_what) {
 				}
 			}
 #endif
-			if (ResonanceAudioServer::get_singleton()) {
+			if (SpatialAudioServer::get_singleton()) {
 				Viewport *vp = get_viewport();
 				if (vp && vp->is_audio_listener_3d()) {
-					ResonanceAudioServer::get_singleton()->set_head_transform(get_global_transform());
+					SpatialAudioServer::get_singleton()->set_head_transform(get_global_transform());
 				}
 			}
 			_request_camera_update();

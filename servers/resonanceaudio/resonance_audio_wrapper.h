@@ -44,18 +44,8 @@
 #include "core/templates/rid_owner.h"
 #include "core/variant/variant.h"
 
+#include "servers/audio/spatial_audio_server.h"
 #include "thirdparty/resonanceaudio/resonance_audio/api/resonance_audio_api.h"
-
-class AudioSourceId {
-	vraudio::ResonanceAudioApi::SourceId id = -1;
-
-public:
-	AudioSourceId(vraudio::ResonanceAudioApi::SourceId p_id = -1) :
-			id(p_id) {}
-	vraudio::ResonanceAudioApi::SourceId get_id() const {
-		return id;
-	}
-};
 
 class AudioServer;
 
