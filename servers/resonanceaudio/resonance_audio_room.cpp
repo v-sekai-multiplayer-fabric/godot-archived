@@ -53,7 +53,7 @@ void ResonanceAudioRoom::update_room_from_colliders() {
 		return;
 	}
 
-	// Collect AABB from all StaticBody3D in the scene (unless in steam_audio_exclude group).
+	// Collect AABB from all StaticBody3D in the scene (unless in resonance_audio_exclude group).
 	AABB room_aabb;
 	bool first = true;
 	Node *root = get_tree() ? get_tree()->get_current_scene() : nullptr;
@@ -64,7 +64,7 @@ void ResonanceAudioRoom::update_room_from_colliders() {
 	TypedArray<Node> bodies = root->find_children("*", "StaticBody3D", true, false);
 	for (int i = 0; i < bodies.size(); i++) {
 		Node *node = Object::cast_to<Node>(bodies[i]);
-		if (!node || node->is_in_group("steam_audio_exclude")) {
+		if (!node || node->is_in_group("resonance_audio_exclude")) {
 			continue;
 		}
 		Node3D *body = Object::cast_to<Node3D>(node);
