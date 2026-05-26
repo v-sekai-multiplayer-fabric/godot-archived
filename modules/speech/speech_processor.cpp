@@ -268,24 +268,19 @@ SpeechProcessor::compress_buffer(const PackedByteArray &p_pcm_byte_array,
 		return p_output_buffer;
 	}
 
-	PackedByteArray *byte_array = nullptr;
-	if (p_output_buffer.has("byte_array")) {
-		byte_array = (PackedByteArray *)&p_output_buffer["byte_array"];
-	}
-
-	if (!byte_array) {
+	if (!p_output_buffer.has("byte_array")) {
 		ERR_PRINT("SpeechProcessor: did not provide valid 'byte_array' in "
 				  "p_output_buffer argument!");
 		return p_output_buffer;
-	} else {
-		if (byte_array->size() == SPEECH_SETTING_PCM_BUFFER_SIZE) {
-			ERR_PRINT("SpeechProcessor: output byte array is incorrect size!");
-			return p_output_buffer;
-		}
+	}
+
+	PackedByteArray byte_array = p_output_buffer["byte_array"];
+	if (byte_array.size() < SPEECH_SETTING_PCM_BUFFER_SIZE) {
+		byte_array.resize(SPEECH_SETTING_PCM_BUFFER_SIZE);
 	}
 
 	CompressedSpeechBuffer compressed_speech_buffer;
-	compressed_speech_buffer.compressed_byte_array = byte_array;
+	compressed_speech_buffer.compressed_byte_array = &byte_array;
 
 	if (compress_buffer_internal(&p_pcm_byte_array, &compressed_speech_buffer)) {
 		p_output_buffer["buffer_size"] = compressed_speech_buffer.buffer_size;
@@ -293,8 +288,7 @@ SpeechProcessor::compress_buffer(const PackedByteArray &p_pcm_byte_array,
 		p_output_buffer["buffer_size"] = -1;
 	}
 
-	p_output_buffer["byte_array"] =
-			*compressed_speech_buffer.compressed_byte_array;
+	p_output_buffer["byte_array"] = byte_array;
 
 	return p_output_buffer;
 }
