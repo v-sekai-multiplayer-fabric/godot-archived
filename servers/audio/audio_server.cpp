@@ -692,6 +692,8 @@ void AudioServer::_mix_step() {
 
 void AudioServer::_mix_step_for_channel(AudioFrame *p_out_buf, AudioFrame *p_source_buf, AudioFrame p_vol_start, AudioFrame p_vol_final, float p_attenuation_filter_cutoff_hz, float p_highshelf_gain, AudioSourceId p_audio_source_id, AudioFilterSW::Processor *p_processor_l, AudioFilterSW::Processor *p_processor_r) {
 	if (ResonanceAudioServer::get_singleton() && p_audio_source_id.get_id() != -1) {
+		// Mix into bus AND push to Resonance Audio.
+		// Resonance Audio output is added on top in _mix_step.
 		for (unsigned int frame_idx = 0; frame_idx < buffer_size; frame_idx++) {
 			float lerp_param = (float)frame_idx / buffer_size;
 			p_out_buf[frame_idx] += (p_vol_final * lerp_param + (1 - lerp_param) * p_vol_start) * p_source_buf[frame_idx];

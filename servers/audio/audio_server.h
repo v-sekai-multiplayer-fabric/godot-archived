@@ -324,6 +324,7 @@ private:
 	Vector<Vector<AudioFrame>> temp_buffer; //temp_buffer for each level
 	Vector<AudioFrame> mix_buffer;
 	Vector<AudioFrame> spatial_pull_buffer;
+	Vector<AudioFrame> resonance_mix_buffer;
 	Vector<Bus *> buses;
 	HashMap<StringName, Bus *> bus_map;
 

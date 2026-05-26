@@ -100,20 +100,24 @@ public:
 		resonance_api->SetHeadRotation(q.x, q.y, q.z, q.w);
 	}
 
-	void push_source_buffer(AudioSourceId source, int num_frames, AudioFrame *frames) {
+	void push_source_buffer(AudioSourceId source, int num_frames, AudioFrame *frames, bool p_stereo = false) {
 		if (source.get_id() == -1) {
 			return;
 		}
-		// SoundObjectSource expects mono input for HRTF spatialization.
-		// Downmix stereo AudioFrame to mono.
-		mono_buffer.resize(num_frames);
-		for (int i = 0; i < num_frames; i++) {
-			mono_buffer[i] = (frames[i].left + frames[i].right) * 0.5f;
+		if (p_stereo) {
+			// Stereo source (ambisonic mic, music): feed interleaved L/R.
+			resonance_api->SetInterleavedBuffer(source.get_id(), (const float *)frames, 2, num_frames);
+		} else {
+			// Mono source (VoIP): downmix to mono for full HRTF spatialization.
+			mono_buffer.resize(num_frames);
+			float *mb = mono_buffer.ptrw();
+			for (int i = 0; i < num_frames; i++) {
+				mb[i] = (frames[i].left + frames[i].right) * 0.5f;
+			}
+			resonance_api->SetInterleavedBuffer(source.get_id(), mono_buffer.ptr(), 1, num_frames);
 		}
-		resonance_api->SetInterleavedBuffer(source.get_id(), mono_buffer.ptr(), 1, num_frames);
 	}
 
-private:
 	Vector<float> mono_buffer;
 
 	bool pull_listener_buffer(int num_frames, AudioFrame *frames) {
@@ -276,10 +280,10 @@ public:
 	}
 
 	// Audio buffers
-	void push_source_buffer(AudioSourceId source, int num_frames, AudioFrame *frames) {
+	void push_source_buffer(AudioSourceId source, int num_frames, AudioFrame *frames, bool p_stereo = false) {
 		ResonanceAudioBus *bus = _get_bus();
 		if (bus) {
-			bus->push_source_buffer(source, num_frames, frames);
+			bus->push_source_buffer(source, num_frames, frames, p_stereo);
 		}
 	}
 	bool pull_listener_buffer(int num_frames, AudioFrame *frames) {
