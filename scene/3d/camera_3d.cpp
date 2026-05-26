@@ -31,7 +31,9 @@
 #include "camera_3d.h"
 
 #include "core/config/engine.h"
+#include "core/config/project_settings.h"
 #include "core/math/projection.h"
+#include "servers/resonanceaudio/resonance_audio_wrapper.h"
 #include "core/math/transform_interpolator.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
@@ -219,6 +221,12 @@ void Camera3D::_notification(int p_what) {
 				}
 			}
 #endif
+			if (GLOBAL_GET("audio/enable_resonance_audio")) {
+				Viewport *vp = get_viewport();
+				if (vp && vp->is_audio_listener_3d()) {
+					ResonanceAudioServer::get_singleton()->set_head_transform(get_global_transform());
+				}
+			}
 			_request_camera_update();
 			if (doppler_tracking != DOPPLER_TRACKING_DISABLED) {
 				velocity_tracker->update_position(get_global_transform().origin);
