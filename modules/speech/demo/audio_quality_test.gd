@@ -311,7 +311,7 @@ func test_frequency_sweep() -> bool:
 		var dr: float = 10.0 * log(max(er, 1e-20)) / log(10.0)
 		var ild: float = dr - dl
 		band_ilds.append(ild)
-		print("  %7.0f  %7.1f  %7.1f  %7.1f" % [freq, dl, dr, ild])
+		print("  %7.0f  %8.3f  %8.3f  %8.3f" % [freq, dl, dr, ild])
 
 	camera.queue_free()
 
@@ -322,7 +322,7 @@ func test_frequency_sweep() -> bool:
 		if ild < min_ild: min_ild = ild
 		if ild > max_ild: max_ild = ild
 	var ild_range: float = max_ild - min_ild
-	print("  ILD range: %.1fdB (min=%.1f max=%.1f, expect variation)" % [ild_range, min_ild, max_ild])
+	print("  ILD range: %.3fdB (min=%.3f max=%.3f, expect variation)" % [ild_range, min_ild, max_ild])
 
 	# Pass if there's any spatial content and some frequency variation.
 	return max_ild > 0.5

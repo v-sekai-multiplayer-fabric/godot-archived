@@ -104,8 +104,17 @@ public:
 		if (source.get_id() == -1) {
 			return;
 		}
-		resonance_api->SetInterleavedBuffer(source.get_id(), (const float *)frames, 2, num_frames);
+		// SoundObjectSource expects mono input for HRTF spatialization.
+		// Downmix stereo AudioFrame to mono.
+		mono_buffer.resize(num_frames);
+		for (int i = 0; i < num_frames; i++) {
+			mono_buffer[i] = (frames[i].left + frames[i].right) * 0.5f;
+		}
+		resonance_api->SetInterleavedBuffer(source.get_id(), mono_buffer.ptr(), 1, num_frames);
 	}
+
+private:
+	Vector<float> mono_buffer;
 
 	bool pull_listener_buffer(int num_frames, AudioFrame *frames) {
 		bool success = resonance_api->FillInterleavedOutputBuffer(2, num_frames, (float *)frames);
