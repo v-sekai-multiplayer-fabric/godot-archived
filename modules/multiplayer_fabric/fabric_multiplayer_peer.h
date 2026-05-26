@@ -34,12 +34,14 @@
 #include "core/variant/callable.h"
 #include "scene/main/multiplayer_peer.h"
 
-// Three independent peer connections per neighbor, one per channel, each on
-// its own port (base+1/+2/+3). Channel identity is known from which peer
+// Independent peer connections per neighbor, one per channel, each on
+// its own port (base+1/+2/+3/+4). Channel identity is known from which peer
 // received the packet — no channel byte in the payload, no HOL blocking.
 static constexpr int CH_MIGRATION = 1; // reliable   — STAGING intents
 static constexpr int CH_INTEREST = 2; // unreliable — entity snapshots
 static constexpr int CH_PLAYER = 3; // unreliable — player state
+static constexpr int CH_AUDIO = 4; // unreliable — voice datagrams (128B fixed)
+static constexpr int NUM_FABRIC_CHANNELS = 4;
 
 /// Zone-fabric multiplayer peer driven by user-supplied peer factories.
 /// Works with any MultiplayerPeer backend (WebTransport, ENet, WebRTC …).
@@ -52,7 +54,10 @@ static constexpr int CH_PLAYER = 3; // unreliable — player state
 ///   fab.client_factory = func(host, port):
 ///       var p = WebTransportPeer.new(); p.create_client(host, port, "/wt"); return p
 ///   fab.create_server(7000)
-///   # Binds port 7000 (game clients) + 7001/7002/7003 (per-channel neighbor links)
+///   # Binds port 7000 (game clients) + per-channel neighbor links
+///   # NOTE: separate ports per channel is a legacy design; ENet supports
+///   # native channels and WT uses frame tags on a single connection.
+///   # Future: collapse to single port with channel multiplexing.
 ///
 /// Setup (ENet example):
 ///   fab.frame_channels = false         # ENet carries channel natively
@@ -99,13 +104,13 @@ private:
 
 	// Game-client server peer (base port).
 	Ref<MultiplayerPeer> server_peer;
-	// Inbound per-channel servers for zone-to-zone neighbor links (port+1/+2/+3).
-	Ref<MultiplayerPeer> channel_servers[3];
+	// Inbound per-channel servers for zone-to-zone neighbor links (port+1..+NUM_FABRIC_CHANNELS).
+	Ref<MultiplayerPeer> channel_servers[NUM_FABRIC_CHANNELS];
 
 	struct NeighborConn {
-		// channel_peers[0]=CH_MIGRATION(port+1), [1]=CH_INTEREST(port+2), [2]=CH_PLAYER(port+3).
-		Ref<MultiplayerPeer> channel_peers[3];
-		bool connected[3] = { false, false, false };
+		// channel_peers[0]=CH_MIGRATION(port+1), [1]=CH_INTEREST(port+2), [2]=CH_PLAYER(port+3), [3]=CH_AUDIO(port+4).
+		Ref<MultiplayerPeer> channel_peers[NUM_FABRIC_CHANNELS];
+		bool connected[NUM_FABRIC_CHANNELS] = {};
 	};
 	HashMap<int, NeighborConn> neighbors;
 
@@ -116,6 +121,7 @@ private:
 	LocalVector<Vector<uint8_t>> migration_inbox; // CH_MIGRATION (reliable)
 	LocalVector<Vector<uint8_t>> interest_inbox; // CH_INTEREST  (unreliable)
 	LocalVector<Vector<uint8_t>> player_inbox; // CH_PLAYER    (unreliable)
+	LocalVector<Vector<uint8_t>> audio_inbox; // CH_AUDIO     (unreliable)
 
 	// Current packet state for MultiplayerPeer interface.
 	Vector<uint8_t> current_packet_data;

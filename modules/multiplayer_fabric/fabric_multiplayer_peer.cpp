@@ -130,7 +130,7 @@ Error FabricMultiplayerPeer::create_server(int p_port) {
 	}
 	server_peer = sp;
 
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < NUM_FABRIC_CHANNELS; i++) {
 		Ref<MultiplayerPeer> ch = _make_server_peer(p_port + 1 + i);
 		if (ch.is_null()) {
 			server_peer->close();
@@ -170,7 +170,7 @@ void FabricMultiplayerPeer::connect_to_zone_at(int p_target_zone_id, int p_targe
 	HashMap<int, NeighborConn>::Iterator it = neighbors.find(p_target_zone_id);
 	if (it != neighbors.end()) {
 		bool any_active = false;
-		for (int i = 0; i < 3; i++) {
+		for (int i = 0; i < NUM_FABRIC_CHANNELS; i++) {
 			if (it->value.channel_peers[i].is_valid() &&
 					it->value.channel_peers[i]->get_connection_status() != CONNECTION_DISCONNECTED) {
 				any_active = true;
@@ -184,7 +184,7 @@ void FabricMultiplayerPeer::connect_to_zone_at(int p_target_zone_id, int p_targe
 	}
 
 	NeighborConn conn;
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < NUM_FABRIC_CHANNELS; i++) {
 		Ref<MultiplayerPeer> peer = _make_client_peer("127.0.0.1", p_target_port + 1 + i);
 		if (peer.is_null()) {
 			for (int j = 0; j < i; j++) {
@@ -199,8 +199,15 @@ void FabricMultiplayerPeer::connect_to_zone_at(int p_target_zone_id, int p_targe
 
 bool FabricMultiplayerPeer::is_zone_connected(int p_zone_id) const {
 	HashMap<int, NeighborConn>::ConstIterator it = neighbors.find(p_zone_id);
-	return it != neighbors.end() &&
-			it->value.connected[0] && it->value.connected[1] && it->value.connected[2];
+	if (it == neighbors.end()) {
+		return false;
+	}
+	for (int i = 0; i < NUM_FABRIC_CHANNELS; i++) {
+		if (!it->value.connected[i]) {
+			return false;
+		}
+	}
+	return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -210,13 +217,11 @@ bool FabricMultiplayerPeer::is_zone_connected(int p_zone_id) const {
 // Neighbor channel peer: channel is implicit from which slot, just set mode.
 void FabricMultiplayerPeer::_send_to_channel_peer(Ref<MultiplayerPeer> p_peer, int p_channel,
 		const uint8_t *p_data, int p_size) {
-	const bool reliable = (p_channel == CH_MIGRATION);
+	const bool reliable = (p_channel == CH_MIGRATION); // All other channels are unreliable.
 	p_peer->set_transfer_mode(reliable ? TRANSFER_MODE_RELIABLE : TRANSFER_MODE_UNRELIABLE);
 	p_peer->put_packet(p_data, p_size);
 }
 
-// Server peer (game clients): encode channel via wtd frame (WT) or native
-// set_transfer_channel (ENet / any transport with native channel support).
 void FabricMultiplayerPeer::_send_to_server_peer(int p_channel, const uint8_t *p_data, int p_size) {
 	if (!server_peer.is_valid()) {
 		return;
@@ -260,6 +265,9 @@ Array FabricMultiplayerPeer::drain_channel(int p_channel) {
 		case CH_PLAYER:
 			inbox_ptr = &player_inbox;
 			break;
+		case CH_AUDIO:
+			inbox_ptr = &audio_inbox;
+			break;
 		default:
 			return result;
 	}
@@ -286,8 +294,8 @@ void FabricMultiplayerPeer::send_to_zone_raw(int p_target_zone_id, int p_channel
 		return;
 	}
 	NeighborConn &conn = it->value;
-	int idx = p_channel - 1; // CH_MIGRATION=1→0, CH_INTEREST=2→1, CH_PLAYER=3→2
-	if (idx < 0 || idx >= 3 || !conn.connected[idx] || conn.channel_peers[idx].is_null()) {
+	int idx = p_channel - 1; // CH_MIGRATION=1→0, CH_INTEREST=2→1, CH_PLAYER=3→2, CH_AUDIO=4→3
+	if (idx < 0 || idx >= NUM_FABRIC_CHANNELS || !conn.connected[idx] || conn.channel_peers[idx].is_null()) {
 		return;
 	}
 	conn.channel_peers[idx]->set_target_peer(1);
@@ -321,6 +329,9 @@ LocalVector<Vector<uint8_t>> FabricMultiplayerPeer::drain_channel_raw(int p_chan
 			break;
 		case CH_PLAYER:
 			inbox_ptr = &player_inbox;
+			break;
+		case CH_AUDIO:
+			inbox_ptr = &audio_inbox;
 			break;
 		default:
 			return result;
@@ -402,6 +413,9 @@ void FabricMultiplayerPeer::_poll_peer(Ref<MultiplayerPeer> p_peer, int p_known_
 			case CH_PLAYER:
 				player_inbox.push_back(pkt);
 				break;
+			case CH_AUDIO:
+				audio_inbox.push_back(pkt);
+				break;
 			default:
 				break;
 		}
@@ -413,17 +427,17 @@ void FabricMultiplayerPeer::_poll_peer(Ref<MultiplayerPeer> p_peer, int p_known_
 // ---------------------------------------------------------------------------
 
 void FabricMultiplayerPeer::poll() {
-	static const int ch_by_idx[3] = { CH_MIGRATION, CH_INTEREST, CH_PLAYER };
+	static const int ch_by_idx[NUM_FABRIC_CHANNELS] = { CH_MIGRATION, CH_INTEREST, CH_PLAYER, CH_AUDIO };
 
 	_poll_peer(server_peer, 0);
 
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < NUM_FABRIC_CHANNELS; i++) {
 		_poll_peer(channel_servers[i], ch_by_idx[i]);
 	}
 
 	for (KeyValue<int, NeighborConn> &kv : neighbors) {
 		NeighborConn &conn = kv.value;
-		for (int i = 0; i < 3; i++) {
+		for (int i = 0; i < NUM_FABRIC_CHANNELS; i++) {
 			Ref<MultiplayerPeer> &peer = conn.channel_peers[i];
 			if (peer.is_null() || peer->get_connection_status() == MultiplayerPeer::CONNECTION_DISCONNECTED) {
 				continue;
@@ -471,14 +485,14 @@ void FabricMultiplayerPeer::close() {
 		server_peer->close();
 		server_peer.unref();
 	}
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < NUM_FABRIC_CHANNELS; i++) {
 		if (channel_servers[i].is_valid()) {
 			channel_servers[i]->close();
 			channel_servers[i].unref();
 		}
 	}
 	for (KeyValue<int, NeighborConn> &kv : neighbors) {
-		for (int i = 0; i < 3; i++) {
+		for (int i = 0; i < NUM_FABRIC_CHANNELS; i++) {
 			if (kv.value.channel_peers[i].is_valid()) {
 				kv.value.channel_peers[i]->close();
 			}
@@ -488,6 +502,7 @@ void FabricMultiplayerPeer::close() {
 	migration_inbox.clear();
 	interest_inbox.clear();
 	player_inbox.clear();
+	audio_inbox.clear();
 }
 
 int FabricMultiplayerPeer::get_unique_id() const {
@@ -519,6 +534,11 @@ Error FabricMultiplayerPeer::get_packet(const uint8_t **r_buffer, int &r_buffer_
 		player_inbox.remove_at(0);
 		current_packet_channel = CH_PLAYER;
 		current_packet_mode = TRANSFER_MODE_UNRELIABLE;
+	} else if (audio_inbox.size() > 0) {
+		current_packet_data = audio_inbox[0];
+		audio_inbox.remove_at(0);
+		current_packet_channel = CH_AUDIO;
+		current_packet_mode = TRANSFER_MODE_UNRELIABLE;
 	} else {
 		*r_buffer = nullptr;
 		r_buffer_size = 0;
@@ -535,7 +555,7 @@ Error FabricMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer_si
 }
 
 int FabricMultiplayerPeer::get_available_packet_count() const {
-	return migration_inbox.size() + interest_inbox.size() + player_inbox.size();
+	return migration_inbox.size() + interest_inbox.size() + player_inbox.size() + audio_inbox.size();
 }
 
 int FabricMultiplayerPeer::get_max_packet_size() const {
