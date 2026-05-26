@@ -56,10 +56,13 @@ func test_hrtf_panning() -> bool:
 	var camera := Camera3D.new()
 	camera.current = true
 	root.add_child(camera)
-
 	var player := AudioStreamPlayer3D.new()
 	player.position = Vector3(5, 0, 0)
 	root.add_child(player)
+
+	# Wait for transforms to propagate to Resonance Audio.
+	await process_frame
+	await process_frame
 
 	# Generate 440Hz sine wave.
 	var generator := AudioStreamGenerator.new()

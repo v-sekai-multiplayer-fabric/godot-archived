@@ -206,6 +206,10 @@ void Camera3D::_notification(int p_what) {
 				viewport->_camera_3d_set(this);
 			}
 
+			if (ResonanceAudioServer::get_singleton() && viewport->is_audio_listener_3d()) {
+				ResonanceAudioServer::get_singleton()->set_head_transform(get_global_transform());
+			}
+
 #ifdef TOOLS_ENABLED
 			if (Engine::get_singleton()->is_editor_hint()) {
 				viewport->connect(SNAME("size_changed"), callable_mp((Node3D *)this, &Camera3D::update_gizmos));

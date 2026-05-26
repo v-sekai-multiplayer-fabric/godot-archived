@@ -266,6 +266,7 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			if (ResonanceAudioServer::get_singleton()) {
 				audio_source_id = ResonanceAudioServer::get_singleton()->register_audio_source();
+				ResonanceAudioServer::get_singleton()->set_source_transform(audio_source_id, get_global_transform());
 			}
 			velocity_tracker->reset(get_global_transform().origin);
 			AudioServer::get_singleton()->add_listener_changed_callback(_listener_changed_cb, this);
@@ -501,10 +502,13 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 			frame = AudioFrame(0, 0);
 		}
 
-		if (AudioServer::get_singleton()->get_speaker_mode() == AudioServer::SPEAKER_MODE_STEREO) {
+		if (ResonanceAudioServer::get_singleton()) {
+			// Resonance Audio handles spatialization via HRTF.
+			// Bypass Godot's SPCAP panning — use flat equal-volume stereo.
+			listener_volume_vector[0] = AudioFrame(1.0f, 1.0f);
+		} else if (AudioServer::get_singleton()->get_speaker_mode() == AudioServer::SPEAKER_MODE_STEREO) {
 			listener_volume_vector[0] = _calc_output_vol_stereo(local_pos, cached_global_panning_strength * panning_strength);
 		} else {
-			// Bake in a constant factor here to allow the project setting defaults for 2d and 3d to be normalized to 1.0.
 			float tightness = cached_global_panning_strength * 2.0f;
 			tightness *= panning_strength;
 			_calc_output_vol(local_pos.normalized(), tightness, listener_volume_vector);
