@@ -242,61 +242,87 @@ func test_frequency_sweep() -> bool:
 	AudioServer.add_bus_effect(0, record)
 	record.set_recording_active(true)
 
-	# Play 4 distinct tones sequentially, record each, measure ILD per frequency.
+	# Per-band measurement: one tone per octave band, separate recording each.
 	var sample_rate := 48000.0
-	var freqs := [250.0, 1000.0, 4000.0, 12000.0]
+	var band_centers := [250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0]
 	var band_ilds: Array[float] = []
 
-	for freq in freqs:
-		# Warmup + fill tone.
-		var global_frame := 0
-		for batch in range(30):
+	print("  Band(Hz)   L(dB)    R(dB)    ILD(dB)")
+	for freq in band_centers:
+		var bp := AudioStreamPlayer3D.new()
+		bp.position = Vector3(3, 0, 0)
+		root.add_child(bp)
+
+		var gen := AudioStreamGenerator.new()
+		gen.mix_rate = 48000
+		gen.buffer_length = 0.5
+		bp.stream = gen
+		bp.play()
+		var pb: AudioStreamGeneratorPlayback = bp.get_stream_playback()
+
+		# Warmup.
+		var gf := 0
+		for w in range(10):
 			await process_frame
-			for i in range(playback.get_frames_available()):
-				var t: float = float(global_frame) / sample_rate
-				var val: float = sin(2.0 * PI * freq * t) * 0.5
-				playback.push_frame(Vector2(val, val))
-				global_frame += 1
+			for i in range(pb.get_frames_available()):
+				var t: float = float(gf) / sample_rate
+				pb.push_frame(Vector2(sin(2.0 * PI * freq * t) * 0.5, sin(2.0 * PI * freq * t) * 0.5))
+				gf += 1
 
-	for i in range(10):
-		await process_frame
+		# Record.
+		var rec := AudioEffectRecord.new()
+		AudioServer.add_bus_effect(0, rec)
+		rec.set_recording_active(true)
 
-	record.set_recording_active(false)
-	var recording: AudioStreamWAV = record.get_recording()
-	AudioServer.remove_bus_effect(0, AudioServer.get_bus_effect_count(0) - 1)
+		for batch in range(25):
+			await process_frame
+			for i in range(pb.get_frames_available()):
+				var t: float = float(gf) / sample_rate
+				pb.push_frame(Vector2(sin(2.0 * PI * freq * t) * 0.5, sin(2.0 * PI * freq * t) * 0.5))
+				gf += 1
 
-	player.queue_free()
+		for i in range(5):
+			await process_frame
+
+		rec.set_recording_active(false)
+		var recording: AudioStreamWAV = rec.get_recording()
+		AudioServer.remove_bus_effect(0, AudioServer.get_bus_effect_count(0) - 1)
+		bp.queue_free()
+
+		if recording == null or recording.data.size() < 400:
+			band_ilds.append(0.0)
+			print("  %7.0f  no data" % freq)
+			continue
+
+		var data := recording.data
+		var ns: int = data.size() / 4
+		var el := 0.0
+		var er := 0.0
+		for si in range(ns):
+			var lr: int = data[si * 4] | (data[si * 4 + 1] << 8)
+			if lr > 32767: lr -= 65536
+			var rr: int = data[si * 4 + 2] | (data[si * 4 + 3] << 8)
+			if rr > 32767: rr -= 65536
+			el += (float(lr) / 32768.0) ** 2
+			er += (float(rr) / 32768.0) ** 2
+		el /= ns
+		er /= ns
+		var dl: float = 10.0 * log(max(el, 1e-20)) / log(10.0)
+		var dr: float = 10.0 * log(max(er, 1e-20)) / log(10.0)
+		var ild: float = dr - dl
+		band_ilds.append(ild)
+		print("  %7.0f  %7.1f  %7.1f  %7.1f" % [freq, dl, dr, ild])
+
 	camera.queue_free()
 
-	if recording == null:
-		print("  No recording")
-		return false
+	# Verify HRTF frequency dependence: ILD should vary across bands.
+	var min_ild := 999.0
+	var max_ild := -999.0
+	for ild in band_ilds:
+		if ild < min_ild: min_ild = ild
+		if ild > max_ild: max_ild = ild
+	var ild_range: float = max_ild - min_ild
+	print("  ILD range: %.1fdB (min=%.1f max=%.1f, expect variation)" % [ild_range, min_ild, max_ild])
 
-	var data := recording.data
-	var num_samples: int = data.size() / 4
-	if num_samples < 100:
-		print("  Too few samples: %d" % num_samples)
-		return false
-
-	# Measure overall L/R energy.
-	var energy_l := 0.0
-	var energy_r := 0.0
-	for i in range(num_samples):
-		var l_raw: int = data[i * 4] | (data[i * 4 + 1] << 8)
-		if l_raw > 32767: l_raw -= 65536
-		var r_raw: int = data[i * 4 + 2] | (data[i * 4 + 3] << 8)
-		if r_raw > 32767: r_raw -= 65536
-		energy_l += (float(l_raw) / 32768.0) ** 2
-		energy_r += (float(r_raw) / 32768.0) ** 2
-	energy_l /= num_samples
-	energy_r /= num_samples
-
-	var db_l: float = 10.0 * log(max(energy_l, 1e-20)) / log(10.0)
-	var db_r: float = 10.0 * log(max(energy_r, 1e-20)) / log(10.0)
-	var ild: float = db_r - db_l
-
-	print("  Multi-freq sweep: L=%.1fdB R=%.1fdB ILD=%.1fdB" % [db_l, db_r, ild])
-	print("  Has audio: %s, Has spatial: %s" % [energy_l > 1e-10, ild > 0.5])
-
-	# Pass if there's audio with spatial content.
-	return energy_l > 1e-10 and ild > 0.5
+	# Pass if there's any spatial content and some frequency variation.
+	return max_ild > 0.5

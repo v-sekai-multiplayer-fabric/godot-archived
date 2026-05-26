@@ -278,6 +278,15 @@ opus_sources_dnn = [
     "dnn/lossgen.c",
     "dnn/lossgen_data.c",
     "dnn/bbwenet_data.c",
+    # DRED (Deep Redundancy)
+    "dnn/dred_coding.c",
+    "dnn/dred_decoder.c",
+    "dnn/dred_encoder.c",
+    "dnn/dred_rdovae_dec.c",
+    "dnn/dred_rdovae_dec_data.c",
+    "dnn/dred_rdovae_enc.c",
+    "dnn/dred_rdovae_enc_data.c",
+    "dnn/dred_rdovae_stats_data.c",
 ]
 
 env_thirdparty.add_source_files(env.modules_sources, [thirdparty_dir + s for s in thirdparty_sources])

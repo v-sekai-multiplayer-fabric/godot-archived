@@ -1,4 +1,4 @@
-/* Opus configuration header */
+﻿/* Opus configuration header */
 /* Based on the output of libopus configure script */
 
 /* Define to 1 if you have the <dlfcn.h> header file. */
@@ -99,6 +99,12 @@
 
 /* Enable OSCE decoder-side speech enhancement */
 #define ENABLE_OSCE 1
+
+/* Enable DRED (Deep Redundancy for packet loss recovery) */
+#define ENABLE_DRED 1
+
+/* Enable Deep PLC (packet loss concealment) */
+#define ENABLE_DEEP_PLC 1
 
 #ifndef WIN32
 	/* Use C99 variable-size arrays */
