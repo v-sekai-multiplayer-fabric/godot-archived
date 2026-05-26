@@ -29,7 +29,7 @@
 /**************************************************************************/
 
 #include "resonance_audio_wrapper.h"
-#include "servers/audio_server.h"
+#include "servers/audio/audio_server.h"
 
 ResonanceAudioServer *ResonanceAudioServer::singleton = nullptr;
 
