@@ -13,6 +13,11 @@ func _process(_delta: float) -> bool:
 	return false
 
 func run_tests() -> void:
+	AudioServer.add_bus(1)
+	AudioServer.set_bus_name(1, "Spatial")
+	AudioServer.set_bus_send(1, "Master")
+	AudioServer.set_bus_type(1, AudioServer.BUS_TYPE_SPATIAL_3D)
+
 	var passed := 0
 	var failed := 0
 	var total := 0
@@ -58,6 +63,7 @@ func test_hrtf_panning() -> bool:
 	root.add_child(camera)
 	var player := AudioStreamPlayer3D.new()
 	root.add_child(player)
+	player.bus = "Spatial"
 	player.global_position = Vector3(100, 0, 0)
 
 	# Wait for transforms to propagate to Resonance Audio.
@@ -150,6 +156,7 @@ func test_distance_attenuation() -> bool:
 	for dist in distances:
 		var player := AudioStreamPlayer3D.new()
 		player.position = Vector3(0, 0, -dist)
+		player.bus = "Spatial"
 		root.add_child(player)
 
 		var generator := AudioStreamGenerator.new()
@@ -226,6 +233,7 @@ func test_frequency_sweep() -> bool:
 	# Source at 90° right to get maximum HRTF effect.
 	var player := AudioStreamPlayer3D.new()
 	player.position = Vector3(3, 0, 0)
+	player.bus = "Spatial"
 	root.add_child(player)
 
 	var generator := AudioStreamGenerator.new()
@@ -254,6 +262,7 @@ func test_frequency_sweep() -> bool:
 	for freq in band_centers:
 		var bp := AudioStreamPlayer3D.new()
 		bp.position = Vector3(3, 0, 0)
+		bp.bus = "Spatial"
 		root.add_child(bp)
 
 		var gen := AudioStreamGenerator.new()
