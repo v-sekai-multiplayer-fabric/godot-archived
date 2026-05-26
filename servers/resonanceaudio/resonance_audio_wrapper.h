@@ -56,7 +56,9 @@ public:
 		return id;
 	}
 };
+
 class AudioServer;
+
 struct ResonanceAudioBus {
 	RID self;
 
@@ -65,15 +67,9 @@ private:
 
 public:
 	AudioSourceId register_audio_source() {
-		resonance_api->CreateSoundObjectSource(vraudio::RenderingMode::kBinauralHighQuality);
-		vraudio::ResonanceAudioApi::SourceId new_id = -1;
-		resonance_api->SetSourceDistanceModel(
-				new_id,
-				vraudio::DistanceRolloffModel::kNone,
-				/* min_distance= */ 0,
-				/* max_distance= */ 0);
-		AudioSourceId new_source = AudioSourceId(new_id);
-		return new_source;
+		vraudio::ResonanceAudioApi::SourceId new_id =
+				resonance_api->CreateSoundObjectSource(vraudio::RenderingMode::kBinauralHighQuality);
+		return AudioSourceId(new_id);
 	}
 
 	void unregister_audio_source(AudioSourceId audio_source) {
@@ -83,54 +79,122 @@ public:
 		resonance_api->DestroySource(audio_source.get_id());
 	}
 
+	AudioSourceId register_stereo_audio_source() {
+		return AudioSourceId(resonance_api->CreateStereoSource(2));
+	}
+
 	void set_source_transform(AudioSourceId source, Transform3D source_transform) {
-		Quaternion source_rotation = source_transform.basis.get_rotation_quaternion();
+		if (source.get_id() == -1) {
+			return;
+		}
+		Quaternion q = source_transform.basis.get_rotation_quaternion();
 		resonance_api->SetSourcePosition(source.get_id(), source_transform.origin.x, source_transform.origin.y, source_transform.origin.z);
-		resonance_api->SetSourceRotation(source.get_id(), source_rotation.x, source_rotation.y, source_rotation.z, source_rotation.w);
+		resonance_api->SetSourceRotation(source.get_id(), q.x, q.y, q.z, q.w);
 	}
 
 	void set_head_transform(Transform3D head_transform) {
-		Quaternion head_rotation = head_transform.basis.get_rotation_quaternion();
+		Quaternion q = head_transform.basis.get_rotation_quaternion();
 		resonance_api->SetHeadPosition(head_transform.origin.x, head_transform.origin.y, head_transform.origin.z);
-		resonance_api->SetHeadRotation(head_rotation.x, head_rotation.y, head_rotation.z, head_rotation.w);
+		resonance_api->SetHeadRotation(q.x, q.y, q.z, q.w);
 	}
 
 	void push_source_buffer(AudioSourceId source, int num_frames, AudioFrame *frames) {
-		// Frames are just interleaved floats.
-		resonance_api->SetInterleavedBuffer(source.get_id(), (const float *)frames, /* num_channels= */ 2, num_frames);
+		if (source.get_id() == -1) {
+			return;
+		}
+		resonance_api->SetInterleavedBuffer(source.get_id(), (const float *)frames, 2, num_frames);
 	}
 
 	bool pull_listener_buffer(int num_frames, AudioFrame *frames) {
-		// Frames are just interleaved floats.
-		bool success = resonance_api->FillInterleavedOutputBuffer(/* num_channels= */ 2, num_frames, (float *)frames);
+		bool success = resonance_api->FillInterleavedOutputBuffer(2, num_frames, (float *)frames);
 		if (!success) {
-			// Zero out the array because Resonance Audio fills buffers with garbage on error under some circumstances.
-			for (int32_t frame_i = 0; frame_i < num_frames; frame_i++) {
-				frames[frame_i] = {};
+			for (int32_t i = 0; i < num_frames; i++) {
+				frames[i] = {};
 			}
 		}
 		return success;
 	}
 
 	void set_source_attenuation(AudioSourceId source, float attenuation_linear) {
+		if (source.get_id() == -1) {
+			return;
+		}
 		resonance_api->SetSourceDistanceAttenuation(source.get_id(), attenuation_linear);
 	}
 
-	AudioSourceId register_stero_audio_source() {
-		AudioSourceId new_source = AudioSourceId(resonance_api->CreateStereoSource(2));
-		return new_source;
+	void set_source_volume(AudioSourceId source, float volume) {
+		if (source.get_id() == -1) {
+			return;
+		}
+		resonance_api->SetSourceVolume(source.get_id(), volume);
 	}
 
-	void set_linear_source_volume(AudioSourceId audio_source, real_t volume) {
-		resonance_api->SetSourceVolume(audio_source.get_id(), volume);
-	}
-	_FORCE_INLINE_ void set_self(const RID &p_self) {
-		self = p_self;
+	// --- New features ---
+
+	void set_source_directivity(AudioSourceId source, float alpha, float order) {
+		if (source.get_id() == -1) {
+			return;
+		}
+		resonance_api->SetSoundObjectDirectivity(source.get_id(), alpha, order);
 	}
 
-	_FORCE_INLINE_ RID get_self() const {
-		return self;
+	void set_source_spread(AudioSourceId source, float spread_deg) {
+		if (source.get_id() == -1) {
+			return;
+		}
+		resonance_api->SetSoundObjectSpread(source.get_id(), spread_deg);
 	}
+
+	void set_source_distance_model(AudioSourceId source, float min_distance, float max_distance) {
+		if (source.get_id() == -1) {
+			return;
+		}
+		resonance_api->SetSourceDistanceModel(source.get_id(),
+				vraudio::DistanceRolloffModel::kLogarithmic, min_distance, max_distance);
+	}
+
+	void set_source_occlusion(AudioSourceId source, float intensity) {
+		if (source.get_id() == -1) {
+			return;
+		}
+		resonance_api->SetSoundObjectOcclusionIntensity(source.get_id(), intensity);
+	}
+
+	void set_source_near_field_gain(AudioSourceId source, float gain) {
+		if (source.get_id() == -1) {
+			return;
+		}
+		resonance_api->SetSoundObjectNearFieldEffectGain(source.get_id(), gain);
+	}
+
+	void set_source_room_effects_gain(AudioSourceId source, float gain) {
+		if (source.get_id() == -1) {
+			return;
+		}
+		resonance_api->SetSourceRoomEffectsGain(source.get_id(), gain);
+	}
+
+	void enable_room_effects(bool enable) {
+		resonance_api->EnableRoomEffects(enable);
+	}
+
+	void set_reflection_properties(float gain) {
+		vraudio::ReflectionProperties props{};
+		props.gain = gain;
+		resonance_api->SetReflectionProperties(props);
+	}
+
+	void set_reverb_properties(float rt60_values[9], float gain) {
+		vraudio::ReverbProperties props{};
+		for (int i = 0; i < 9; i++) {
+			props.rt60_values[i] = rt60_values[i];
+		}
+		props.gain = gain;
+		resonance_api->SetReverbProperties(props);
+	}
+
+	_FORCE_INLINE_ void set_self(const RID &p_self) { self = p_self; }
+	_FORCE_INLINE_ RID get_self() const { return self; }
 
 	ResonanceAudioBus();
 	~ResonanceAudioBus() {
@@ -138,7 +202,7 @@ public:
 			delete resonance_api;
 			resonance_api = nullptr;
 		}
-	};
+	}
 };
 
 class ResonanceAudioServer : public Object {
@@ -147,17 +211,18 @@ class ResonanceAudioServer : public Object {
 	static ResonanceAudioServer *singleton;
 
 public:
-	static ResonanceAudioServer *get_singleton() {
-		return singleton;
-	}
+	static ResonanceAudioServer *get_singleton() { return singleton; }
 
 protected:
-	static void _bind_methods() {
-	}
+	static void _bind_methods() {}
 
 private:
 	RID_Owner<ResonanceAudioBus, true> bus_owner;
 	RID master_bus;
+
+	ResonanceAudioBus *_get_bus() {
+		return bus_owner.get_or_null(master_bus);
+	}
 
 public:
 	RID create_bus() {
@@ -166,83 +231,121 @@ public:
 		ERR_FAIL_NULL_V(ptr, RID());
 		ptr->set_self(ret);
 		master_bus = ret;
-
 		return ret;
 	}
 
+	// Source management
 	AudioSourceId register_audio_source() {
-		ResonanceAudioBus *ptr = bus_owner.get_or_null(master_bus);
-		if (ptr) {
-			AudioSourceId source = ptr->register_audio_source();
-			return source;
-		}
-		return AudioSourceId(-1);
+		ResonanceAudioBus *bus = _get_bus();
+		return bus ? bus->register_audio_source() : AudioSourceId(-1);
 	}
-	void unregister_audio_source(AudioSourceId audio_source) {
-		ResonanceAudioBus *ptr = bus_owner.get_or_null(master_bus);
-		if (ptr) {
-			ptr->unregister_audio_source(audio_source);
-			return;
+	void unregister_audio_source(AudioSourceId source) {
+		ResonanceAudioBus *bus = _get_bus();
+		if (bus) {
+			bus->unregister_audio_source(source);
 		}
-		return;
 	}
-	AudioSourceId register_stero_audio_source() {
-		ResonanceAudioBus *ptr = bus_owner.get_or_null(master_bus);
-		if (ptr) {
-			AudioSourceId source = ptr->register_stero_audio_source();
-			return source;
+	AudioSourceId register_stereo_audio_source() {
+		ResonanceAudioBus *bus = _get_bus();
+		return bus ? bus->register_stereo_audio_source() : AudioSourceId(-1);
+	}
+
+	// Transform
+	void set_source_transform(AudioSourceId source, Transform3D transform) {
+		ResonanceAudioBus *bus = _get_bus();
+		if (bus) {
+			bus->set_source_transform(source, transform);
 		}
-		return AudioSourceId(-1);
 	}
-	void set_source_transform(AudioSourceId audio_source, Transform3D source_transform) {
-		ResonanceAudioBus *ptr = bus_owner.get_or_null(master_bus);
-		if (ptr) {
-			ptr->set_source_transform(audio_source, source_transform);
-			return;
+	void set_head_transform(Transform3D transform) {
+		ResonanceAudioBus *bus = _get_bus();
+		if (bus) {
+			bus->set_head_transform(transform);
 		}
-		return;
 	}
-	void set_head_transform(Transform3D head_transform) {
-		ResonanceAudioBus *ptr = bus_owner.get_or_null(master_bus);
-		if (ptr) {
-			ptr->set_head_transform(head_transform);
-			return;
-		}
-		return;
-	}
+
+	// Audio buffers
 	void push_source_buffer(AudioSourceId source, int num_frames, AudioFrame *frames) {
-		ResonanceAudioBus *bus = bus_owner.get_or_null(master_bus);
+		ResonanceAudioBus *bus = _get_bus();
 		if (bus) {
 			bus->push_source_buffer(source, num_frames, frames);
-			return;
 		}
-		return;
 	}
 	bool pull_listener_buffer(int num_frames, AudioFrame *frames) {
-		ResonanceAudioBus *ptr = bus_owner.get_or_null(master_bus);
-		if (ptr) {
-			return ptr->pull_listener_buffer(num_frames, frames);
-		}
-		return false;
+		ResonanceAudioBus *bus = _get_bus();
+		return bus ? bus->pull_listener_buffer(num_frames, frames) : false;
 	}
 
-	void set_source_attenuation(AudioSourceId source, float attenuation_linear) {
-		ResonanceAudioBus *ptr = bus_owner.get_or_null(master_bus);
-		if (ptr) {
-			ptr->set_source_attenuation(source, attenuation_linear);
-			return;
+	// Per-source properties
+	void set_source_attenuation(AudioSourceId source, float attenuation) {
+		ResonanceAudioBus *bus = _get_bus();
+		if (bus) {
+			bus->set_source_attenuation(source, attenuation);
 		}
-		return;
+	}
+	void set_source_volume(AudioSourceId source, float volume) {
+		ResonanceAudioBus *bus = _get_bus();
+		if (bus) {
+			bus->set_source_volume(source, volume);
+		}
+	}
+	void set_source_directivity(AudioSourceId source, float alpha, float order) {
+		ResonanceAudioBus *bus = _get_bus();
+		if (bus) {
+			bus->set_source_directivity(source, alpha, order);
+		}
+	}
+	void set_source_spread(AudioSourceId source, float spread_deg) {
+		ResonanceAudioBus *bus = _get_bus();
+		if (bus) {
+			bus->set_source_spread(source, spread_deg);
+		}
+	}
+	void set_source_distance_model(AudioSourceId source, float min_distance, float max_distance) {
+		ResonanceAudioBus *bus = _get_bus();
+		if (bus) {
+			bus->set_source_distance_model(source, min_distance, max_distance);
+		}
+	}
+	void set_source_occlusion(AudioSourceId source, float intensity) {
+		ResonanceAudioBus *bus = _get_bus();
+		if (bus) {
+			bus->set_source_occlusion(source, intensity);
+		}
+	}
+	void set_source_near_field_gain(AudioSourceId source, float gain) {
+		ResonanceAudioBus *bus = _get_bus();
+		if (bus) {
+			bus->set_source_near_field_gain(source, gain);
+		}
+	}
+	void set_source_room_effects_gain(AudioSourceId source, float gain) {
+		ResonanceAudioBus *bus = _get_bus();
+		if (bus) {
+			bus->set_source_room_effects_gain(source, gain);
+		}
 	}
 
-	void set_linear_source_volume(AudioSourceId audio_source, real_t volume) {
-		ResonanceAudioBus *ptr = bus_owner.get_or_null(master_bus);
-		if (ptr) {
-			ptr->set_linear_source_volume(audio_source, volume);
-			return;
+	// Room effects
+	void enable_room_effects(bool enable) {
+		ResonanceAudioBus *bus = _get_bus();
+		if (bus) {
+			bus->enable_room_effects(enable);
 		}
-		return;
 	}
+	void set_reflection_properties(float gain) {
+		ResonanceAudioBus *bus = _get_bus();
+		if (bus) {
+			bus->set_reflection_properties(gain);
+		}
+	}
+	void set_reverb_properties(float rt60_values[9], float gain) {
+		ResonanceAudioBus *bus = _get_bus();
+		if (bus) {
+			bus->set_reverb_properties(rt60_values, gain);
+		}
+	}
+
 	ResonanceAudioServer() {
 		singleton = this;
 		master_bus = create_bus();
