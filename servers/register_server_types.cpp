@@ -54,6 +54,7 @@
 #include "servers/audio/effects/audio_effect_spectrum_analyzer.h"
 #include "servers/audio/effects/audio_effect_stereo_enhance.h"
 #include "servers/audio/effects/audio_stream_generator.h"
+#include "servers/resonanceaudio/resonance_audio_room.h"
 #include "servers/camera/camera_feed.h"
 #include "servers/camera/camera_server.h"
 #include "servers/debugger/servers_debugger.h"
@@ -200,6 +201,8 @@ void register_server_types() {
 		GDREGISTER_CLASS(AudioEffectBandLimitFilter);
 		GDREGISTER_CLASS(AudioEffectLowShelfFilter);
 		GDREGISTER_CLASS(AudioEffectHighShelfFilter);
+
+		GDREGISTER_CLASS(ResonanceAudioRoom);
 
 		GDREGISTER_CLASS(AudioEffectEQ6);
 		GDREGISTER_CLASS(AudioEffectEQ10);

@@ -89,6 +89,8 @@ thirdparty_sources = [
     "resonanceaudio/third_party/SADIE_hrtf_database/generated/hrtf_assets.cc",
     "pffft/fftpack.c",
     "pffft/pffft.c",
+    "resonanceaudio/platforms/common/room_effects_utils.cc",
+    "resonanceaudio/platforms/common/utils.cc",
 ]
 
 thirdparty_sources = [thirdparty_dir + src for src in thirdparty_sources]
@@ -97,6 +99,7 @@ env_resonance.Prepend(
     CPPPATH=[
         thirdparty_resonanceaudio_dir,
         thirdparty_resonanceaudio_root_dir,
+        thirdparty_resonanceaudio_root_dir + "/platforms/common",
         thirdparty_eigen_dir,
         thirdparty_pffft_dir,
         thirdparty_libogg_dir,
@@ -104,6 +107,7 @@ env_resonance.Prepend(
     ]
 )
 env_resonance.disable_warnings()
+env_resonance.Append(CPPDEFINES=["_USE_MATH_DEFINES"])
 env_thirdparty = env_resonance.Clone()
 
 env_thirdparty.Append(CPPDEFINES=["TASKING_INTERNAL"])
