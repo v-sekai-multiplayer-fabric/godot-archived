@@ -270,6 +270,9 @@ public:
 	uint64_t buffer_get_device_address(RID p_buffer);
 	uint8_t *buffer_persistent_map_advance(RID p_buffer);
 	void buffer_flush(RID p_buffer);
+	// TODO: benchmark performance of doing this
+	uint8_t *buffer_map(RID p_buffer);
+	void buffer_unmap(RID p_buffer);
 
 private:
 	/******************/
@@ -303,6 +306,7 @@ public:
 		CALLBACK_RESOURCE_USAGE_ATTACHMENT_DEPTH_STENCIL_READ_WRITE,
 		CALLBACK_RESOURCE_USAGE_ATTACHMENT_FRAGMENT_SHADING_RATE_READ,
 		CALLBACK_RESOURCE_USAGE_ATTACHMENT_FRAGMENT_DENSITY_MAP_READ,
+		CALLBACK_RESOURCE_USAGE_VIDEO_DECODE_DST,
 		CALLBACK_RESOURCE_USAGE_GENERAL,
 		CALLBACK_RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ,
 		CALLBACK_RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ_WRITE,
@@ -442,6 +446,7 @@ public:
 		TextureSwizzle swizzle_g = TEXTURE_SWIZZLE_G;
 		TextureSwizzle swizzle_b = TEXTURE_SWIZZLE_B;
 		TextureSwizzle swizzle_a = TEXTURE_SWIZZLE_A;
+		RID ycbcr_sampler;
 
 		bool operator==(const TextureView &p_other) const {
 			if (format_override != p_other.format_override) {
@@ -862,6 +867,7 @@ public:
 
 	enum StorageBufferUsage {
 		STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT = (1 << 0),
+		STORAGE_BUFFER_USAGE_VIDEO_DECODE_SRC = (1 << 1),
 	};
 
 	RID vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p_data = {}, BitField<BufferCreationBits> p_creation_bits = 0);
@@ -1683,6 +1689,51 @@ public:
 	void compute_list_end();
 
 private:
+	/**********************/
+	/**** VIDEO CODING ****/
+	/**********************/
+	// TODO: resize semaphores dynamically
+	static const size_t video_semaphore_count = 20;
+
+	struct VideoSession {
+		VideoProfile video_profile;
+		RDD::VideoSessionID driver_id;
+		RDD::TextureID dpb_id;
+		Vector<RDD::VideoReferenceSlot> reference_slots;
+		uint32_t target_reference_slot;
+		// Clear
+		RDD::CommandPoolID decode_pool;
+		uint32_t last_cmd_buffer;
+		Vector<RDD::CommandBufferID> cmd_buffers;
+		// The decode queue must wait for previous DPB to be written.
+		// The compute queue must wait for DST image to be written.
+		// TODO: use different indices for DPB and dst semaphores
+		uint32_t semaphore_index;
+		Vector<RDD::SemaphoreID> decode_signal_semaphores;
+		Vector<RDD::SemaphoreID> compute_signal_semaphores;
+		RDD::SemaphoreID decode_wait_semaphore;
+		RDD::SemaphoreID compute_wait_semaphore;
+		// CPU
+		RDD::FenceID final_fence;
+		// Queries
+		RDD::QueryPoolID timestamp_pool;
+		RDD::QueryPoolID status_query_pool;
+	};
+
+	RID_Owner<VideoSession, true> video_session_owner;
+
+public:
+	DataFormat video_profile_get_format(const VideoProfile &p_video_profile);
+
+	RID video_session_create(const VideoSessionProfile &p_session_info);
+	void video_session_add_h264_parameters(RID p_video_session, Vector<VideoCodingH264SequenceParameterSet> p_sps_sets, Vector<VideoCodingH264PictureParameterSet> p_pps_sets);
+	void video_session_add_av1_parameters(RID p_video_session, VideoCodingAV1SequenceHeader &p_sequence_header);
+	void video_session_add_vp9_parameters(RID p_video_session);
+
+	void video_session_decode(RID p_video_session, RID p_src_buffer, RID p_dst_texture, void *p_video_header, bool p_reset);
+	void video_session_submit(RID p_video_session);
+
+private:
 	/*************************/
 	/**** TRANSFER WORKER ****/
 	/*************************/
@@ -1755,9 +1806,11 @@ private:
 	RDD::CommandQueueFamilyID main_queue_family;
 	RDD::CommandQueueFamilyID transfer_queue_family;
 	RDD::CommandQueueFamilyID present_queue_family;
+	RDD::CommandQueueFamilyID decode_queue_family;
 	RDD::CommandQueueID main_queue;
 	RDD::CommandQueueID transfer_queue;
 	RDD::CommandQueueID present_queue;
+	RDD::CommandQueueID decode_queue;
 
 	/**************************/
 	/**** FRAME MANAGEMENT ****/

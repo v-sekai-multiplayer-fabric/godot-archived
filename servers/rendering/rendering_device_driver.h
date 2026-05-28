@@ -173,6 +173,7 @@ public:
 		BUFFER_USAGE_VERTEX_BIT = (1 << 7),
 		BUFFER_USAGE_INDIRECT_BIT = (1 << 8),
 		BUFFER_USAGE_SHADER_BINDING_TABLE_BIT = (1 << 10),
+		BUFFER_USAGE_VIDEO_DECODE_SRC_BIT = (1 << 13),
 		BUFFER_USAGE_DEVICE_ADDRESS_BIT = (1 << 17),
 		BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT = (1 << 19),
 		BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT = (1 << 20),
@@ -214,6 +215,7 @@ public:
 		TextureSwizzle swizzle_g = TEXTURE_SWIZZLE_G;
 		TextureSwizzle swizzle_b = TEXTURE_SWIZZLE_B;
 		TextureSwizzle swizzle_a = TEXTURE_SWIZZLE_A;
+		SamplerID ycbcr_sampler = SamplerID(nullptr);
 	};
 
 	enum TextureLayout {
@@ -230,6 +232,8 @@ public:
 		TEXTURE_LAYOUT_RESOLVE_DST_OPTIMAL,
 		TEXTURE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL,
 		TEXTURE_LAYOUT_FRAGMENT_DENSITY_MAP_ATTACHMENT_OPTIMAL,
+		TEXTURE_LAYOUT_VIDEO_DECODE_DST,
+		TEXTURE_LAYOUT_VIDEO_DECODE_DPB,
 		TEXTURE_LAYOUT_MAX
 	};
 
@@ -237,6 +241,8 @@ public:
 		TEXTURE_ASPECT_COLOR = 0,
 		TEXTURE_ASPECT_DEPTH = 1,
 		TEXTURE_ASPECT_STENCIL = 2,
+		TEXTURE_ASPECT_PLANE0 = 4,
+		TEXTURE_ASPECT_PLANE1 = 5,
 		TEXTURE_ASPECT_MAX
 	};
 
@@ -249,6 +255,8 @@ public:
 		TEXTURE_ASPECT_COLOR_BIT = (1 << TEXTURE_ASPECT_COLOR),
 		TEXTURE_ASPECT_DEPTH_BIT = (1 << TEXTURE_ASPECT_DEPTH),
 		TEXTURE_ASPECT_STENCIL_BIT = (1 << TEXTURE_ASPECT_STENCIL),
+		TEXTURE_ASPECT_PLANE0_BIT = (1 << TEXTURE_ASPECT_PLANE0),
+		TEXTURE_ASPECT_PLANE1_BIT = (1 << TEXTURE_ASPECT_PLANE1),
 	};
 
 	struct TextureSubresource {
@@ -312,6 +320,7 @@ public:
 	/******************/
 
 	enum PipelineStageBits {
+		PIPELINE_STAGE_NONE = 0,
 		PIPELINE_STAGE_TOP_OF_PIPE_BIT = (1 << 0),
 		PIPELINE_STAGE_DRAW_INDIRECT_BIT = (1 << 1),
 		PIPELINE_STAGE_VERTEX_INPUT_BIT = (1 << 2),
@@ -334,6 +343,7 @@ public:
 		PIPELINE_STAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT = (1 << 22),
 		PIPELINE_STAGE_FRAGMENT_DENSITY_PROCESS_BIT = (1 << 23),
 		PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT = (1 << 25),
+		PIPELINE_STAGE_VIDEO_DECODE_BIT = (1 << 26),
 	};
 
 	enum BarrierAccessBits {
@@ -361,6 +371,8 @@ public:
 		BARRIER_ACCESS_RESOLVE_READ_BIT = (1 << 25),
 		BARRIER_ACCESS_RESOLVE_WRITE_BIT = (1 << 26),
 		BARRIER_ACCESS_STORAGE_CLEAR_BIT = (1 << 27),
+		BARRIER_ACCESS_VIDEO_DECODE_READ = (1ULL << 28),
+		BARRIER_ACCESS_VIDEO_DECODE_WRITE = (1ULL << 29),
 	};
 
 	// https://github.com/godotengine/godot/pull/110360 - "MemoryBarrier" conflicts with Windows header defines
@@ -427,7 +439,8 @@ public:
 	enum CommandQueueFamilyBits {
 		COMMAND_QUEUE_FAMILY_GRAPHICS_BIT = 0x1,
 		COMMAND_QUEUE_FAMILY_COMPUTE_BIT = 0x2,
-		COMMAND_QUEUE_FAMILY_TRANSFER_BIT = 0x4
+		COMMAND_QUEUE_FAMILY_TRANSFER_BIT = 0x4,
+		COMMAND_QUEUE_FAMILY_DECODE_BIT = 0x20,
 	};
 
 	// The requested command queue family must support all specified bits or it'll fail to return a valid family otherwise. If a valid surface is specified, the queue must support presenting to it.
@@ -437,6 +450,7 @@ public:
 	// ----- QUEUE -----
 
 	virtual CommandQueueID command_queue_create(CommandQueueFamilyID p_cmd_queue_family, bool p_identify_as_main_queue = false) = 0;
+	virtual Error command_queue_execute(CommandQueueID p_cmd_queue, CommandBufferID p_cmd_buffer, FenceID p_fence) = 0;
 	virtual Error command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) = 0;
 	virtual void command_queue_free(CommandQueueID p_cmd_queue) = 0;
 
@@ -832,6 +846,11 @@ public:
 	virtual void command_timestamp_query_pool_reset(CommandBufferID p_cmd_buffer, QueryPoolID p_pool_id, uint32_t p_query_count) = 0;
 	virtual void command_timestamp_write(CommandBufferID p_cmd_buffer, QueryPoolID p_pool_id, uint32_t p_index) = 0;
 
+	// ----- VIDEO -----
+
+	// Basic.
+	virtual QueryPoolID video_query_pool_create(uint32_t p_query_count, const VideoProfile &p_video_profile) = 0;
+
 	/****************/
 	/**** LABELS ****/
 	/****************/
@@ -851,6 +870,27 @@ public:
 	virtual void begin_segment(uint32_t p_frame_index, uint32_t p_frames_drawn) = 0;
 	virtual void end_segment() = 0;
 
+	/**********************/
+	/**** VIDEO CODING ****/
+	/**********************/
+	DEFINE_ID(VideoSession);
+
+	struct VideoReferenceSlot {
+		size_t reference_index = 0;
+		TextureID reference_texture;
+		void *reference_meta = nullptr;
+	};
+
+	virtual Vector<DataFormat> video_profile_get_compatible_formats(const VideoProfile &p_profile, TextureUsageBits p_texture_usage) = 0;
+
+	virtual VideoSessionID video_session_create(const VideoSessionProfile &p_session_info) = 0;
+	virtual void video_session_add_h264_parameters(VideoSessionID p_video_session, Vector<VideoCodingH264SequenceParameterSet> p_sps_sets, Vector<VideoCodingH264PictureParameterSet> p_pps_sets) = 0;
+	virtual void video_session_add_av1_parameters(VideoSessionID p_video_session, VideoCodingAV1SequenceHeader &p_sequence_header) = 0;
+	virtual void video_session_add_vp9_parameters(VideoSessionID p_video_session) {}
+	virtual void video_session_free(VideoSessionID p_video_session) = 0;
+
+	virtual void command_video_session_decode(CommandBufferID p_cmd_buffer, VideoSessionID p_video_session, BufferID p_src_buffer, TextureID p_dst_texture, void *p_video_header, VectorView<VideoReferenceSlot> p_active_references, VideoReferenceSlot *r_target_reference) = 0;
+
 	/**************/
 	/**** MISC ****/
 	/**************/
@@ -862,6 +902,7 @@ public:
 		OBJECT_TYPE_SHADER,
 		OBJECT_TYPE_UNIFORM_SET,
 		OBJECT_TYPE_PIPELINE,
+		OBJECT_TYPE_VIDEO_SESSION,
 		OBJECT_TYPE_ACCELERATION_STRUCTURE,
 		OBJECT_TYPE_RAYTRACING_PIPELINE,
 	};
@@ -892,6 +933,35 @@ public:
 		bool non_subsampled_images_supported = false;
 		bool invocations_supported = false;
 		bool offset_supported = false;
+	};
+
+	// TODO: better types
+	struct VideoCapabilities {
+		uint32_t video_capability_flags = 0;
+		uint32_t min_bitstream_buffer_offset_alignment = 4096;
+		uint32_t min_bitstream_buffer_size_alignment = 4096;
+		Size2i picture_access_granularity;
+		Size2i min_coded_extent;
+		Size2i max_coded_extent;
+		uint32_t max_dpb_slots = 0;
+		uint32_t max_active_reference_pictures = 0;
+	};
+
+	struct VideoDecodeCapabilities {
+		uint32_t video_decode_capability_flags = 0;
+	};
+
+	struct VideoDecodeH264Capabilities {
+		uint32_t max_level_idc = 0;
+		Size2i field_offset_granularity;
+	};
+
+	struct VideoDecodeAV1Capabilities {
+		uint32_t max_level = 0;
+	};
+
+	struct VideoDecodeVP9Capabilities {
+		uint32_t max_level = 0;
 	};
 
 	enum ApiTrait {
@@ -942,6 +1012,7 @@ public:
 	virtual const MultiviewCapabilities &get_multiview_capabilities() = 0;
 	virtual const FragmentShadingRateCapabilities &get_fragment_shading_rate_capabilities() = 0;
 	virtual const FragmentDensityMapCapabilities &get_fragment_density_map_capabilities() = 0;
+	virtual const VideoCapabilities get_video_capabilities(const VideoProfile &p_profile, void *r_operation_capabilities, void *r_codec_capabilites) = 0;
 	virtual String get_api_name() const = 0;
 	virtual String get_api_version() const = 0;
 	virtual String get_pipeline_cache_uuid() const = 0;

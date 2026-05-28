@@ -1,0 +1,36 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+Import("env")
+Import("env_modules")
+
+env_native_media = env_modules.Clone()
+
+# Module-level sources (abstraction layer + Godot Resource wrappers).
+env_native_media.add_source_files(env.modules_sources, "*.cpp")
+
+# Per-platform backend selection.
+platform = env["platform"]
+
+if platform == "windows":
+    env_native_media.add_source_files(env.modules_sources, "backends/mediafoundation/*.cpp")
+    env.Append(LIBS=["mf", "mfplat", "mfreadwrite", "mfuuid", "ole32"])
+elif platform == "linuxbsd":
+    env_native_media.add_source_files(env.modules_sources, "backends/gstreamer/*.cpp")
+    # GStreamer libs are detected/linked via pkg-config at link time when the
+    # backend is fleshed out. Stub backend has no external deps.
+elif platform == "macos" or platform == "ios":
+    env_native_media.add_source_files(env.modules_sources, "backends/avfoundation/*.cpp")
+    env_native_media.add_source_files(env.modules_sources, "backends/avfoundation/*.mm")
+    env.Append(LINKFLAGS=["-framework", "AVFoundation", "-framework", "CoreMedia", "-framework", "AudioToolbox"])
+elif platform == "android":
+    env_native_media.add_source_files(env.modules_sources, "backends/mediacodec/*.cpp")
+    env.Append(LIBS=["mediandk"])
+elif platform == "web":
+    env_native_media.add_source_files(env.modules_sources, "backends/webcodecs/*.cpp")
+    # WebCodecs JavaScript bridge will be added when the backend is implemented
+    # (Emscripten EM_JS for VideoDecoder / AudioDecoder).
+else:
+    # Other / future platforms — NativeMediaBackend::create() returns nullptr
+    # until a native backend is added. Vulkan video remains primary.
+    pass

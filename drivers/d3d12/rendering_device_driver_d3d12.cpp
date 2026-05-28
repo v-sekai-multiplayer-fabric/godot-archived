@@ -2469,6 +2469,10 @@ RDD::CommandQueueID RenderingDeviceDriverD3D12::command_queue_create(CommandQueu
 	return CommandQueueID(command_queue);
 }
 
+Error RenderingDeviceDriverD3D12::command_queue_execute(CommandQueueID p_cmd_queue, CommandBufferID p_cmd_buffer, FenceID p_fence) {
+	return OK;
+}
+
 Error RenderingDeviceDriverD3D12::command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) {
 	CommandQueueInfo *command_queue = (CommandQueueInfo *)(p_cmd_queue.id);
 	for (uint32_t i = 0; i < p_wait_semaphores.size(); i++) {
@@ -5654,6 +5658,10 @@ void RenderingDeviceDriverD3D12::command_timestamp_write(CommandBufferID p_cmd_b
 	cmd_buf_info->cmd_list->ResolveQueryData(tqp_info->query_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, p_index, 1, results_buffer, p_index * sizeof(uint64_t));
 }
 
+RDD::QueryPoolID RenderingDeviceDriverD3D12::video_query_pool_create(uint32_t p_query_count, const VideoProfile &p_video_profile) {
+	return RDD::QueryPoolID(nullptr);
+}
+
 void RenderingDeviceDriverD3D12::command_begin_label(CommandBufferID p_cmd_buffer, const char *p_label_name, const Color &p_color) {
 #ifdef PIX_ENABLED
 	const CommandBufferInfo *cmd_buf_info = (const CommandBufferInfo *)p_cmd_buffer.id;
@@ -5696,6 +5704,29 @@ void RenderingDeviceDriverD3D12::end_segment() {
 	f.descriptor_allocations.resize(f.descriptor_allocation_count);
 
 	segment_begun = false;
+}
+
+/**********************/
+/**** VIDEO CODING ****/
+/**********************/
+Vector<RDD::DataFormat> RenderingDeviceDriverD3D12::video_profile_get_compatible_formats(const VideoProfile &p_profile, TextureUsageBits p_texture_usage) {
+	return Vector<RDD::DataFormat>();
+}
+
+RDD::VideoSessionID RenderingDeviceDriverD3D12::video_session_create(const VideoSessionProfile &p_session_info) {
+	return RDD::VideoSessionID();
+}
+
+void RenderingDeviceDriverD3D12::video_session_add_h264_parameters(VideoSessionID p_video_session, Vector<VideoCodingH264SequenceParameterSet> p_sps_sets, Vector<VideoCodingH264PictureParameterSet> p_pps_sets) {
+}
+
+void RenderingDeviceDriverD3D12::video_session_add_av1_parameters(VideoSessionID p_video_session, VideoCodingAV1SequenceHeader &p_sequence_header) {
+}
+
+void RenderingDeviceDriverD3D12::video_session_free(VideoSessionID p_video_session) {
+}
+
+void RenderingDeviceDriverD3D12::command_video_session_decode(CommandBufferID p_cmd_buffer, VideoSessionID p_video_session, BufferID p_src_buffer, TextureID p_dst_texture, void *p_video_header, VectorView<VideoReferenceSlot> p_active_references, VideoReferenceSlot *r_target_reference) {
 }
 
 /**************/
@@ -5916,6 +5947,10 @@ const RDD::FragmentShadingRateCapabilities &RenderingDeviceDriverD3D12::get_frag
 
 const RDD::FragmentDensityMapCapabilities &RenderingDeviceDriverD3D12::get_fragment_density_map_capabilities() {
 	return fdm_capabilities;
+}
+
+const RDD::VideoCapabilities RenderingDeviceDriverD3D12::get_video_capabilities(const VideoProfile &p_profile, void *r_operation_capabilities, void *r_codec_capabilites) {
+	return RDD::VideoCapabilities();
 }
 
 String RenderingDeviceDriverD3D12::get_api_name() const {

@@ -153,6 +153,28 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	FragmentDensityMapCapabilities fdm_capabilities;
 	ShaderCapabilities shader_capabilities;
 	StorageBufferCapabilities storage_buffer_capabilities;
+
+	struct {
+		VkExtensionProperties std_header_version = {};
+		VideoCapabilities video_capabilities;
+		VideoDecodeCapabilities video_decode_capabilities;
+		VideoDecodeH264Capabilities video_decode_h264_capabilities;
+	} video_decode_h264_capabilities;
+
+	struct {
+		VkExtensionProperties std_header_version = {};
+		VideoCapabilities video_capabilities;
+		VideoDecodeCapabilities video_decode_capabilities;
+		VideoDecodeAV1Capabilities video_decode_av1_capabilities;
+	} video_decode_av1_capabilities;
+
+	struct {
+		VkExtensionProperties std_header_version = {};
+		VideoCapabilities video_capabilities;
+		VideoDecodeCapabilities video_decode_capabilities;
+		VideoDecodeVP9Capabilities video_decode_vp9_capabilities;
+	} video_decode_vp9_capabilities;
+
 	RenderingShaderContainerFormatVulkan shader_container_format;
 	bool buffer_device_address_support = false;
 	bool vulkan_memory_model_support = false;
@@ -300,6 +322,11 @@ public:
 	/**** SAMPLER ****/
 	/*****************/
 public:
+	struct SamplerInfo {
+		VkSampler vk_sampler = VK_NULL_HANDLE;
+		VkSamplerYcbcrConversion vk_ycbcr_conversion = VK_NULL_HANDLE;
+	};
+
 	virtual SamplerID sampler_create(const SamplerState &p_state) final override;
 	virtual void sampler_free(SamplerID p_sampler) final override;
 	virtual bool sampler_is_format_supported_for_filter(DataFormat p_format, SamplerFilter p_filter) override final;
@@ -376,6 +403,7 @@ private:
 
 public:
 	virtual CommandQueueID command_queue_create(CommandQueueFamilyID p_cmd_queue_family, bool p_identify_as_main_queue = false) override final;
+	virtual Error command_queue_execute(CommandQueueID p_cmd_queue, CommandBufferID p_cmd_buffer, FenceID p_fence) override final;
 	virtual Error command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) override final;
 	virtual void command_queue_free(CommandQueueID p_cmd_queue) override final;
 
@@ -754,6 +782,8 @@ public:
 	virtual void command_timestamp_query_pool_reset(CommandBufferID p_cmd_buffer, QueryPoolID p_pool_id, uint32_t p_query_count) override final;
 	virtual void command_timestamp_write(CommandBufferID p_cmd_buffer, QueryPoolID p_pool_id, uint32_t p_index) override final;
 
+	virtual QueryPoolID video_query_pool_create(uint32_t p_query_count, const VideoProfile &p_video_profile) override final;
+
 	/****************/
 	/**** LABELS ****/
 	/****************/
@@ -776,6 +806,32 @@ public:
 	virtual void begin_segment(uint32_t p_frame_index, uint32_t p_frames_drawn) override final;
 	virtual void end_segment() override final;
 
+	/**********************/
+	/**** VIDEO CODING ****/
+	/**********************/
+	struct VideoSessionInfo {
+		VkVideoSessionKHR vk_session;
+		VkVideoSessionParametersKHR vk_session_parameters;
+		VkVideoCodecOperationFlagBitsKHR vk_video_operation;
+		Vector<VmaAllocation> allocation_handles;
+	};
+
+	Error _rd_to_vk_video_profile(const VideoProfile &p_profile, VkVideoProfileInfoKHR *r_profile);
+	void _rd_to_vk_h264_params(VideoDecodeH264SliceHeader *p_slice_header, StdVideoDecodeH264PictureInfo *r_picture_info, StdVideoDecodeH264ReferenceInfo *r_reference_info);
+	void _rd_to_vk_av1_params(VideoDecodeAV1Frame *p_frame_header, StdVideoDecodeAV1PictureInfo *r_picture_info, StdVideoDecodeAV1ReferenceInfo *r_reference_info);
+	void _rd_to_vk_vp9_params(VideoDecodeVP9Frame *p_frame_header, StdVideoDecodeVP9PictureInfo *r_picture_info);
+
+	virtual Vector<DataFormat> video_profile_get_compatible_formats(const VideoProfile &p_profile, TextureUsageBits p_texture_usage) override final;
+	VideoCapabilities _video_profile_get_video_capabilities(VkVideoProfileInfoKHR &p_profile, void *r_operation_capabilities, void *r_codec_capabilites);
+
+	virtual VideoSessionID video_session_create(const VideoSessionProfile &p_session_info) override final;
+	virtual void video_session_add_h264_parameters(VideoSessionID p_video_session, Vector<VideoCodingH264SequenceParameterSet> p_sps_sets, Vector<VideoCodingH264PictureParameterSet> p_pps_sets) override final;
+	virtual void video_session_add_av1_parameters(VideoSessionID p_video_session, VideoCodingAV1SequenceHeader &p_sequence_header) override final;
+	virtual void video_session_add_vp9_parameters(VideoSessionID p_video_session) override final;
+	virtual void video_session_free(VideoSessionID p_video_session) override final;
+
+	virtual void command_video_session_decode(CommandBufferID p_cmd_buffer, VideoSessionID p_video_session, BufferID p_src_buffer, TextureID p_dst_texture, void *p_video_header, VectorView<VideoReferenceSlot> p_active_references, VideoReferenceSlot *r_target_reference) override final;
+
 	/**************/
 	/**** MISC ****/
 	/**************/
@@ -790,6 +846,7 @@ public:
 	virtual const MultiviewCapabilities &get_multiview_capabilities() override final;
 	virtual const FragmentShadingRateCapabilities &get_fragment_shading_rate_capabilities() override final;
 	virtual const FragmentDensityMapCapabilities &get_fragment_density_map_capabilities() override final;
+	virtual const VideoCapabilities get_video_capabilities(const VideoProfile &p_profile, void *r_operation_capabilities, void *r_codec_capabilites) override final;
 	virtual String get_api_name() const override final;
 	virtual String get_api_version() const override final;
 	virtual String get_pipeline_cache_uuid() const override final;
@@ -810,7 +867,9 @@ private:
 			ShaderInfo,
 			UniformSetInfo,
 			RenderPassInfo,
-			CommandBufferInfo>;
+			CommandBufferInfo,
+			SamplerInfo,
+			VideoSessionInfo>;
 	PagedAllocator<VersatileResource, true> resources_allocator;
 
 	/******************/

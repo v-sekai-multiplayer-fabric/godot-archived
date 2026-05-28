@@ -1445,6 +1445,22 @@ void RenderingDevice::buffer_flush(RID p_buffer) {
 	driver->buffer_flush(buffer->driver_id);
 }
 
+uint8_t *RenderingDevice::buffer_map(RID p_buffer) {
+	ERR_RENDER_THREAD_GUARD_V(0);
+
+	Buffer *buffer = _get_buffer_from_owner(p_buffer);
+	ERR_FAIL_NULL_V_MSG(buffer, nullptr, "Buffer argument is not a valid buffer of any type.");
+	return driver->buffer_map(buffer->driver_id);
+}
+
+void RenderingDevice::buffer_unmap(RID p_buffer) {
+	ERR_RENDER_THREAD_GUARD();
+
+	Buffer *buffer = _get_buffer_from_owner(p_buffer);
+	ERR_FAIL_NULL_MSG(buffer, "Buffer argument is not a valid buffer of any type.");
+	driver->buffer_unmap(buffer->driver_id);
+}
+
 RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p_data, BitField<StorageBufferUsage> p_usage, BitField<BufferCreationBits> p_creation_bits) {
 	ERR_FAIL_COND_V(p_data.size() && (uint32_t)p_data.size() != p_size_bytes, RID());
 
@@ -1695,6 +1711,13 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
 	tv.swizzle_g = p_view.swizzle_g;
 	tv.swizzle_b = p_view.swizzle_b;
 	tv.swizzle_a = p_view.swizzle_a;
+
+	RDD::SamplerID *sampler = sampler_owner.get_or_null(p_view.ycbcr_sampler);
+	if (sampler != nullptr) {
+		tv.ycbcr_sampler = *sampler;
+	} else {
+		tv.ycbcr_sampler = RDD::SamplerID();
+	}
 
 	// Create.
 
@@ -2692,6 +2715,10 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
 		return driver->texture_get_data(tex->driver_id, p_layer);
 	} else {
 		RDD::TextureAspect aspect = tex->read_aspect_flags.has_flag(RDD::TEXTURE_ASPECT_DEPTH_BIT) ? RDD::TEXTURE_ASPECT_DEPTH : RDD::TEXTURE_ASPECT_COLOR;
+		if (tex->format == DATA_FORMAT_G8_B8R8_2PLANE_420_UNORM) {
+			aspect = RDD::TEXTURE_ASPECT_PLANE0;
+		}
+
 		uint32_t mip_alignment = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_TRANSFER_ALIGNMENT);
 		uint32_t buffer_size = 0;
 
@@ -4184,9 +4211,19 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
 		driver_sampler.type = source_sampler.uniform_type;
 		driver_sampler.binding = source_sampler.binding;
 
-		for (uint32_t j = 0; j < source_sampler.get_id_count(); j++) {
-			RDD::SamplerID *sampler_driver_id = sampler_owner.get_or_null(source_sampler.get_id(j));
-			driver_sampler.ids.push_back(*sampler_driver_id);
+		if (source_sampler.uniform_type == UNIFORM_TYPE_SAMPLER) {
+			for (uint32_t j = 0; j < source_sampler.get_id_count(); j++) {
+				RDD::SamplerID *sampler_driver_id = sampler_owner.get_or_null(source_sampler.get_id(j));
+				driver_sampler.ids.push_back(*sampler_driver_id);
+			}
+		} else if (source_sampler.uniform_type == UNIFORM_TYPE_SAMPLER_WITH_TEXTURE) {
+			for (uint32_t j = 0; j < source_sampler.get_id_count(); j += 2) {
+				RDD::SamplerID *sampler_driver_id = sampler_owner.get_or_null(source_sampler.get_id(j));
+				driver_sampler.ids.push_back(*sampler_driver_id);
+
+				Texture *texture_driver_id = texture_owner.get_or_null(source_sampler.get_id(j + 1));
+				driver_sampler.ids.push_back(texture_driver_id->driver_id);
+			}
 		}
 
 		driver_immutable_samplers.append(driver_sampler);
@@ -7077,6 +7114,267 @@ void RenderingDevice::compute_list_end() {
 	compute_list = ComputeList();
 }
 
+RD::DataFormat RenderingDevice::video_profile_get_format(const VideoProfile &p_video_profile) {
+	Vector<DataFormat> compatible_formats = driver->video_profile_get_compatible_formats(p_video_profile, TEXTURE_USAGE_VIDEO_DECODE_DST_BIT);
+	// TODO: prefer formats with bit-depth which match the profile
+	// (e.g. 8-bit = G8_B8R8_2PLANE, 10-bit = G10X6_R10X6B10X6_2PLANE)
+	return compatible_formats[0];
+}
+
+// TODO: need queue family capabilities (timestamp queue, status result queue)
+RID RenderingDevice::video_session_create(const VideoSessionProfile &p_session_info) {
+	RDD::VideoCapabilities video_capabilities;
+
+	//TODO: encode capabilities
+	RDD::VideoDecodeCapabilities decode_capabilities;
+	RDD::VideoDecodeH264Capabilities h264_decode_capabilities;
+	RDD::VideoDecodeAV1Capabilities av1_decode_capabilites;
+	RDD::VideoDecodeVP9Capabilities vp9_decode_capabilities;
+
+	if (p_session_info.profile.operation == VIDEO_OPERATION_DECODE_H264) {
+		video_capabilities = driver->get_video_capabilities(p_session_info.profile, &decode_capabilities, &h264_decode_capabilities);
+	} else if (p_session_info.profile.operation == VIDEO_OPERATION_DECODE_AV1) {
+		video_capabilities = driver->get_video_capabilities(p_session_info.profile, &decode_capabilities, &av1_decode_capabilites);
+		ERR_FAIL_V_MSG(RID(), "I broke AV1 video");
+	} else if (p_session_info.profile.operation == VIDEO_OPERATION_DECODE_VP9) {
+		video_capabilities = driver->get_video_capabilities(p_session_info.profile, &decode_capabilities, &vp9_decode_capabilities);
+	} else {
+		ERR_FAIL_V_MSG(RID(), "Unsupported video operation");
+	}
+
+	// TODO validate capabilities
+	if ((decode_capabilities.video_decode_capability_flags & VIDEO_DECODE_CAPABILITY_DPB_AND_OUTPUT_DISTINCT_BIT) == 0) {
+		ERR_FAIL_V_MSG(RID(), "DPB and output distinct is required");
+	}
+
+	VideoSession video_session;
+	video_session.video_profile = p_session_info.profile;
+	video_session.driver_id = driver->video_session_create(p_session_info);
+
+	Vector<VideoProfile> video_profiles;
+	video_profiles.push_back(p_session_info.profile);
+
+	RD::TextureFormat dpb_format;
+	dpb_format.format = p_session_info.dpb_format;
+	dpb_format.width = p_session_info.max_width;
+	dpb_format.height = p_session_info.max_height;
+	dpb_format.depth = 1;
+	dpb_format.array_layers = p_session_info.max_dpb_slots;
+	dpb_format.mipmaps = 1;
+	dpb_format.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+	dpb_format.samples = RD::TEXTURE_SAMPLES_1;
+	dpb_format.usage_bits = RD::TEXTURE_USAGE_VIDEO_DECODE_DPB_BIT;
+	dpb_format.shareable_formats.clear();
+	dpb_format.video_profiles = video_profiles;
+	dpb_format.is_resolve_buffer = false;
+	dpb_format.is_discardable = false;
+
+	RDD::TextureView dpb_view_format = {};
+	dpb_view_format.format = dpb_format.format;
+	dpb_view_format.swizzle_a = TEXTURE_SWIZZLE_IDENTITY;
+	dpb_view_format.swizzle_r = TEXTURE_SWIZZLE_IDENTITY;
+	dpb_view_format.swizzle_g = TEXTURE_SWIZZLE_IDENTITY;
+	dpb_view_format.swizzle_b = TEXTURE_SWIZZLE_IDENTITY;
+
+	video_session.dpb_id = driver->texture_create(dpb_format, dpb_view_format);
+
+	RDD::VideoReferenceSlot initial_slot;
+	initial_slot.reference_index = 0;
+	initial_slot.reference_texture = video_session.dpb_id;
+	initial_slot.reference_meta = nullptr;
+	video_session.reference_slots.push_back(initial_slot);
+
+	for (size_t i = 1; i < p_session_info.max_dpb_slots; i++) {
+		RDD::VideoReferenceSlot reference_slot;
+		reference_slot.reference_index = i;
+		reference_slot.reference_texture = driver->texture_create_shared_from_slice(video_session.dpb_id, dpb_view_format, TEXTURE_SLICE_2D, i, 1, 0, 1);
+		reference_slot.reference_meta = nullptr;
+		video_session.reference_slots.push_back(reference_slot);
+	}
+
+	video_session.target_reference_slot = 0;
+
+	video_session.decode_pool = driver->command_pool_create(decode_queue_family, RDD::COMMAND_BUFFER_TYPE_PRIMARY);
+
+	for (uint32_t i = 0; i < video_semaphore_count; i++) {
+		RDD::CommandBufferID cmd_buffer = driver->command_buffer_create(video_session.decode_pool);
+		video_session.cmd_buffers.push_back(cmd_buffer);
+	}
+
+	video_session.semaphore_index = 0;
+	video_session.decode_wait_semaphore = RDD::SemaphoreID(nullptr);
+	video_session.compute_wait_semaphore = RDD::SemaphoreID(nullptr);
+	for (uint32_t i = 0; i < video_semaphore_count; i++) {
+		video_session.decode_signal_semaphores.push_back(driver->semaphore_create());
+		video_session.compute_signal_semaphores.push_back(driver->semaphore_create());
+	}
+
+	// TODO: queue family supports timestamp pools
+	if (false) {
+		video_session.timestamp_pool = driver->timestamp_query_pool_create(video_semaphore_count);
+	}
+
+	// TODO: queue family supports status result pools
+	if (false) {
+		video_session.status_query_pool = driver->video_query_pool_create(video_semaphore_count, p_session_info.profile);
+	}
+
+	video_session.last_cmd_buffer = 0;
+	driver->command_pool_reset(video_session.decode_pool);
+
+	RDD::TextureBarrier dpb_barrier;
+	dpb_barrier.texture = video_session.dpb_id;
+	dpb_barrier.src_access = RDD::BARRIER_ACCESS_NONE;
+	dpb_barrier.dst_access = RDD::BARRIER_ACCESS_VIDEO_DECODE_WRITE;
+	dpb_barrier.prev_layout = RDD::TEXTURE_LAYOUT_UNDEFINED;
+	dpb_barrier.next_layout = RDD::TEXTURE_LAYOUT_VIDEO_DECODE_DPB;
+	dpb_barrier.subresources.aspect = RDD::TEXTURE_ASPECT_COLOR_BIT;
+	dpb_barrier.subresources.mipmap_count = 1;
+	dpb_barrier.subresources.layer_count = p_session_info.max_dpb_slots;
+
+	RDD::FenceID fence = driver->fence_create();
+
+	driver->command_buffer_begin(video_session.cmd_buffers[0]);
+	driver->command_pipeline_barrier(video_session.cmd_buffers[0], RDD::PIPELINE_STAGE_NONE, RDD::PIPELINE_STAGE_VIDEO_DECODE_BIT, {}, {}, dpb_barrier);
+	driver->command_buffer_end(video_session.cmd_buffers[0]);
+	driver->command_queue_execute_and_present(decode_queue, {}, video_session.cmd_buffers[0], {}, fence, {});
+
+	driver->fence_wait(fence);
+	driver->fence_free(fence);
+	driver->command_pool_reset(video_session.decode_pool);
+
+	RID id = video_session_owner.make_rid(video_session);
+#ifdef DEV_ENABLED
+	set_resource_name(id, "RID:" + itos(id.get_id()));
+#endif
+	return id;
+}
+
+// TODO validate everything is alright
+void RenderingDevice::video_session_add_h264_parameters(RID p_video_session, Vector<VideoCodingH264SequenceParameterSet> p_sps_sets, Vector<VideoCodingH264PictureParameterSet> p_pps_sets) {
+	VideoSession *video_session = video_session_owner.get_or_null(p_video_session);
+	ERR_FAIL_NULL(video_session);
+
+	driver->video_session_add_h264_parameters(video_session->driver_id, p_sps_sets, p_pps_sets);
+}
+
+// TODO validate everything is alright
+void RenderingDevice::video_session_add_av1_parameters(RID p_video_session, VideoCodingAV1SequenceHeader &p_sequence_header) {
+	VideoSession *video_session = video_session_owner.get_or_null(p_video_session);
+	ERR_FAIL_NULL(video_session);
+
+	driver->video_session_add_av1_parameters(video_session->driver_id, p_sequence_header);
+}
+
+void RenderingDevice::video_session_add_vp9_parameters(RID p_video_session) {
+	VideoSession *video_session = video_session_owner.get_or_null(p_video_session);
+	ERR_FAIL_NULL(video_session);
+
+	driver->video_session_add_vp9_parameters(video_session->driver_id);
+}
+
+void RenderingDevice::video_session_decode(RID p_video_session, RID p_src_buffer, RID p_dst_texture, void *p_video_header, bool p_reset) {
+	VideoSession *video_session = video_session_owner.get_or_null(p_video_session);
+	ERR_FAIL_NULL(video_session);
+
+	Buffer *src_buffer = storage_buffer_owner.get_or_null(p_src_buffer);
+	ERR_FAIL_NULL(src_buffer);
+
+	Texture *dst_texture = texture_owner.get_or_null(p_dst_texture);
+	ERR_FAIL_NULL(dst_texture);
+
+	if (p_reset) {
+		video_session->target_reference_slot = 0;
+		for (RDD::VideoReferenceSlot &reference_slot : video_session->reference_slots) {
+			reference_slot.reference_meta = nullptr;
+		}
+	}
+
+	//TODO: resize dynamically
+	RDD::CommandBufferID cmd_buffer = video_session->cmd_buffers[video_session->last_cmd_buffer];
+	driver->command_buffer_begin(cmd_buffer);
+
+	RDD::VideoReferenceSlot target_reference_slot = video_session->reference_slots[video_session->target_reference_slot];
+	Vector<RDD::VideoReferenceSlot> active_reference_slots;
+
+	for (int64_t i = 0; i < video_session->reference_slots.size(); i++) {
+		if (video_session->target_reference_slot == i) {
+			continue;
+		} else if (video_session->reference_slots[i].reference_meta == nullptr) {
+			continue;
+		} else {
+			active_reference_slots.push_back(video_session->reference_slots[i]);
+		}
+	}
+
+	if (video_session->timestamp_pool) {
+		driver->command_timestamp_query_pool_reset(cmd_buffer, video_session->timestamp_pool, video_session->cmd_buffers.size());
+	}
+
+	if (video_session->status_query_pool) {
+		// TODO: do something
+	}
+
+	// TODO: validate the video header
+	// TODO: image format layout transitions
+	driver->command_video_session_decode(cmd_buffer, video_session->driver_id, src_buffer->driver_id, dst_texture->driver_id, p_video_header, active_reference_slots, &target_reference_slot);
+
+	if (video_session->status_query_pool) {
+		// TODO: end something
+	}
+
+	if (video_session->timestamp_pool) {
+		driver->command_timestamp_write(cmd_buffer, video_session->timestamp_pool, video_session->last_cmd_buffer);
+	}
+
+	driver->command_buffer_end(cmd_buffer);
+
+	if (target_reference_slot.reference_meta != nullptr) {
+		video_session->reference_slots.set(video_session->target_reference_slot, target_reference_slot);
+		video_session->target_reference_slot = (video_session->target_reference_slot + 1) % video_session->reference_slots.size();
+	}
+
+	//TODO: don't leak fences
+	if (video_session->final_fence) {
+		//driver->fence_free(video_session->final_fence);
+	}
+
+	video_session->final_fence = driver->fence_create();
+
+	Vector<RDD::SemaphoreID> signal_semaphores;
+	signal_semaphores.push_back(video_session->decode_signal_semaphores[video_session->semaphore_index]);
+	signal_semaphores.push_back(video_session->compute_signal_semaphores[video_session->semaphore_index]);
+
+	Vector<RDD::SemaphoreID> wait_semaphores;
+	if (video_session->decode_wait_semaphore) {
+		wait_semaphores.push_back(video_session->decode_wait_semaphore);
+	}
+
+	if (video_session->compute_wait_semaphore) {
+		wait_semaphores.push_back(video_session->compute_wait_semaphore);
+	}
+
+	driver->command_queue_execute_and_present(decode_queue, wait_semaphores, cmd_buffer, signal_semaphores, video_session->final_fence, {});
+
+	// TODO: can we truly not use pipeline barriers for decode queue sync?
+	// TODO: is there a way to not stall the entire frame when we just want to execute a compute list?
+	video_session->decode_wait_semaphore = video_session->decode_signal_semaphores[video_session->semaphore_index];
+	frames[frame].semaphores_to_wait_on.push_back(video_session->compute_signal_semaphores[video_session->semaphore_index]);
+
+	video_session->last_cmd_buffer += 1;
+	video_session->semaphore_index = (video_session->semaphore_index + 1) % video_session->decode_signal_semaphores.size();
+}
+
+void RenderingDevice::video_session_submit(RID p_video_session) {
+	VideoSession *video_session = video_session_owner.get_or_null(p_video_session);
+	ERR_FAIL_NULL(video_session);
+
+	driver->fence_wait(video_session->final_fence);
+
+	video_session->last_cmd_buffer = 0;
+	driver->command_pool_reset(video_session->decode_pool);
+}
+
 #ifndef DISABLE_DEPRECATED
 void RenderingDevice::barrier(BitField<BarrierMask> p_from, BitField<BarrierMask> p_to) {
 	WARN_PRINT("Deprecated. Barriers are automatically inserted by RenderingDevice.");
@@ -7717,6 +8015,16 @@ void RenderingDevice::_free_internal(RID p_id) {
 		RDG::resource_tracker_free(hit_sbt->draw_tracker);
 		frames[frame].buffers_to_dispose_of.push_back(*hit_sbt);
 		hit_sbt_owner.free(p_id);
+	} else if (video_session_owner.owns(p_id)) {
+		VideoSession *video_session = video_session_owner.get_or_null(p_id);
+		driver->video_session_free(video_session->driver_id);
+		driver->texture_free(video_session->dpb_id);
+		driver->command_pool_free(video_session->decode_pool);
+		for (size_t i = 0; i < video_semaphore_count; i++) {
+			driver->semaphore_free(video_session->decode_signal_semaphores[i]);
+			driver->semaphore_free(video_session->compute_signal_semaphores[i]);
+		}
+		video_session_owner.free(p_id);
 	} else {
 #ifdef DEV_ENABLED
 		ERR_PRINT("Attempted to free invalid ID: " + itos(p_id.get_id()) + " " + resource_name);
@@ -8409,6 +8717,11 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 		present_queue_family = main_queue_family;
 	}
 
+	decode_queue_family = driver->command_queue_family_get(RDD::COMMAND_QUEUE_FAMILY_DECODE_BIT);
+	if (decode_queue_family) {
+		decode_queue = driver->command_queue_create(decode_queue_family);
+	}
+
 	// Use the processor count as the max amount of transfer workers that can be created.
 	transfer_worker_pool_max_size = OS::get_singleton()->get_processor_count();
 
@@ -8866,6 +9179,7 @@ void RenderingDevice::finalize() {
 	_free_rids(vertex_buffer_owner, "VertexBuffer");
 	_free_rids(framebuffer_owner, "Framebuffer");
 	_free_rids(sampler_owner, "Sampler");
+	_free_rids(video_session_owner, "VideoSession");
 	{
 		// For textures it's a bit more difficult because they may be shared.
 		LocalVector<RID> owned = texture_owner.get_owned_list();
@@ -8957,6 +9271,13 @@ void RenderingDevice::finalize() {
 	}
 
 	screen_swap_chains.clear();
+
+	if (decode_queue_family) {
+		if (decode_queue) {
+			driver->command_queue_free(decode_queue);
+			decode_queue = RDD::CommandQueueID();
+		}
+	}
 
 	// Delete the command queues.
 	if (present_queue) {
@@ -10249,5 +10570,6 @@ static_assert(ENUM_MEMBERS_EQUAL(RD::CALLBACK_RESOURCE_USAGE_STORAGE_IMAGE_READ,
 static_assert(ENUM_MEMBERS_EQUAL(RD::CALLBACK_RESOURCE_USAGE_STORAGE_IMAGE_READ_WRITE, RDG::RESOURCE_USAGE_STORAGE_IMAGE_READ_WRITE));
 static_assert(ENUM_MEMBERS_EQUAL(RD::CALLBACK_RESOURCE_USAGE_ATTACHMENT_COLOR_READ_WRITE, RDG::RESOURCE_USAGE_ATTACHMENT_COLOR_READ_WRITE));
 static_assert(ENUM_MEMBERS_EQUAL(RD::CALLBACK_RESOURCE_USAGE_ATTACHMENT_DEPTH_STENCIL_READ_WRITE, RDG::RESOURCE_USAGE_ATTACHMENT_DEPTH_STENCIL_READ_WRITE));
+static_assert(ENUM_MEMBERS_EQUAL(RD::CALLBACK_RESOURCE_USAGE_VIDEO_DECODE_DST, RDG::RESOURCE_USAGE_VIDEO_DECODE_DST));
 static_assert(ENUM_MEMBERS_EQUAL(RD::CALLBACK_RESOURCE_USAGE_GENERAL, RDG::RESOURCE_USAGE_GENERAL));
 static_assert(ENUM_MEMBERS_EQUAL(RD::CALLBACK_RESOURCE_USAGE_MAX, RDG::RESOURCE_USAGE_MAX));

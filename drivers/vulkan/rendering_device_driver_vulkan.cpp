@@ -337,10 +337,12 @@ static VkImageLayout RD_TO_VK_LAYOUT[RDD::TEXTURE_LAYOUT_MAX] = {
 	VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, // TEXTURE_LAYOUT_RESOLVE_DST_OPTIMAL
 	VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR, // TEXTURE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL
 	VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT, // TEXTURE_LAYOUT_FRAGMENT_DENSITY_MAP_ATTACHMENT_OPTIMAL
+	VK_IMAGE_LAYOUT_VIDEO_DECODE_DST_KHR, // TEXTURE_LAYOUT_VIDEO_DECODE_DST
+	VK_IMAGE_LAYOUT_VIDEO_DECODE_DPB_KHR, // TEXTURE_LAYOUT_VIDEO_DECODE_DPB
 };
 
-static VkPipelineStageFlags _rd_to_vk_pipeline_stages(BitField<RDD::PipelineStageBits> p_stages) {
-	VkPipelineStageFlags vk_flags = 0;
+static VkPipelineStageFlags2 _rd_to_vk_pipeline_stages(BitField<RDD::PipelineStageBits> p_stages) {
+	VkPipelineStageFlags2 vk_flags = 0;
 	if (p_stages.has_flag(RDD::PIPELINE_STAGE_COPY_BIT) || p_stages.has_flag(RDD::PIPELINE_STAGE_RESOLVE_BIT)) {
 		// Transfer has been split into copy and resolve bits. Clear them and merge them into one bit.
 		vk_flags |= VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -355,11 +357,11 @@ static VkPipelineStageFlags _rd_to_vk_pipeline_stages(BitField<RDD::PipelineStag
 	}
 
 	// The rest of the flags have compatible numeric values with Vulkan.
-	return VkPipelineStageFlags(p_stages) | vk_flags;
+	return VkPipelineStageFlags2(p_stages) | vk_flags;
 }
 
-static VkAccessFlags _rd_to_vk_access_flags(BitField<RDD::BarrierAccessBits> p_access) {
-	VkAccessFlags vk_flags = 0;
+static VkAccessFlags2 _rd_to_vk_access_flags(BitField<RDD::BarrierAccessBits> p_access) {
+	VkAccessFlags2 vk_flags = 0;
 	if (p_access.has_flag(RDD::BARRIER_ACCESS_COPY_READ_BIT) || p_access.has_flag(RDD::BARRIER_ACCESS_RESOLVE_READ_BIT)) {
 		vk_flags |= VK_ACCESS_TRANSFER_READ_BIT;
 		p_access.clear_flag(RDD::BARRIER_ACCESS_COPY_READ_BIT);
@@ -378,8 +380,18 @@ static VkAccessFlags _rd_to_vk_access_flags(BitField<RDD::BarrierAccessBits> p_a
 		p_access.clear_flag(RDD::BARRIER_ACCESS_STORAGE_CLEAR_BIT);
 	}
 
+	if (p_access.has_flag(RDD::BARRIER_ACCESS_VIDEO_DECODE_READ)) {
+		vk_flags |= VK_ACCESS_2_VIDEO_DECODE_READ_BIT_KHR;
+		p_access.clear_flag(RDD::BARRIER_ACCESS_VIDEO_DECODE_READ);
+	}
+
+	if (p_access.has_flag(RDD::BARRIER_ACCESS_VIDEO_DECODE_WRITE)) {
+		vk_flags |= VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR;
+		p_access.clear_flag(RDD::BARRIER_ACCESS_VIDEO_DECODE_WRITE);
+	}
+
 	// The rest of the flags have compatible numeric values with Vulkan.
-	return VkAccessFlags(p_access) | vk_flags;
+	return VkAccessFlags2(p_access) | vk_flags;
 }
 
 // RDD::CompareOperator == VkCompareOp.
@@ -601,6 +613,13 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	}
 #endif
 	_register_requested_device_extension(VK_EXT_DEVICE_FAULT_EXTENSION_NAME, false);
+
+	// Video decoding (all optional — capability probing skips codecs not enabled).
+	_register_requested_device_extension(VK_KHR_VIDEO_QUEUE_EXTENSION_NAME, false);
+	_register_requested_device_extension(VK_KHR_VIDEO_DECODE_QUEUE_EXTENSION_NAME, false);
+	_register_requested_device_extension(VK_KHR_VIDEO_DECODE_H264_EXTENSION_NAME, false);
+	_register_requested_device_extension(VK_KHR_VIDEO_DECODE_AV1_EXTENSION_NAME, false);
+	_register_requested_device_extension(VK_KHR_VIDEO_DECODE_VP9_EXTENSION_NAME, false);
 
 	{
 		// Debug marker extensions.
@@ -1199,6 +1218,60 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		}
 	}
 
+	if (enabled_device_extension_names.has(VK_KHR_VIDEO_DECODE_H264_EXTENSION_NAME)) {
+		// Use a common profile to get H.264 properties.
+		// TODO: is there any value in configuring this profile?
+		VkVideoProfileInfoKHR standard_profile = {};
+		standard_profile.sType = VK_STRUCTURE_TYPE_VIDEO_PROFILE_INFO_KHR;
+		standard_profile.videoCodecOperation = VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR;
+		standard_profile.chromaSubsampling = VK_VIDEO_CHROMA_SUBSAMPLING_420_BIT_KHR;
+		standard_profile.chromaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR;
+		standard_profile.lumaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR;
+
+		VkVideoDecodeH264ProfileInfoKHR h264_profile = {};
+		h264_profile.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_PROFILE_INFO_KHR;
+		h264_profile.stdProfileIdc = STD_VIDEO_H264_PROFILE_IDC_HIGH;
+		h264_profile.pictureLayout = VK_VIDEO_DECODE_H264_PICTURE_LAYOUT_PROGRESSIVE_KHR;
+		standard_profile.pNext = &h264_profile;
+
+		video_decode_h264_capabilities.video_capabilities = _video_profile_get_video_capabilities(standard_profile, &video_decode_h264_capabilities.video_decode_capabilities, &video_decode_h264_capabilities.video_decode_h264_capabilities);
+	}
+
+	if (enabled_device_extension_names.has(VK_KHR_VIDEO_DECODE_AV1_EXTENSION_NAME)) {
+		// Use a common profile to get AV1 properties.
+		// TODO: is there any value in configuring this profile?
+		VkVideoProfileInfoKHR standard_profile = {};
+		standard_profile.sType = VK_STRUCTURE_TYPE_VIDEO_PROFILE_INFO_KHR;
+		standard_profile.videoCodecOperation = VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR;
+		standard_profile.chromaSubsampling = VK_VIDEO_CHROMA_SUBSAMPLING_420_BIT_KHR;
+		standard_profile.chromaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR;
+		standard_profile.lumaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR;
+
+		VkVideoDecodeAV1ProfileInfoKHR av1_profile = {};
+		av1_profile.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_AV1_PROFILE_INFO_KHR;
+		av1_profile.stdProfile = STD_VIDEO_AV1_PROFILE_MAIN;
+		av1_profile.filmGrainSupport = false;
+		standard_profile.pNext = &av1_profile;
+
+		video_decode_av1_capabilities.video_capabilities = _video_profile_get_video_capabilities(standard_profile, &video_decode_av1_capabilities.video_decode_capabilities, &video_decode_av1_capabilities.video_decode_av1_capabilities);
+	}
+
+	if (enabled_device_extension_names.has(VK_KHR_VIDEO_DECODE_VP9_EXTENSION_NAME)) {
+		VkVideoProfileInfoKHR standard_profile = {};
+		standard_profile.sType = VK_STRUCTURE_TYPE_VIDEO_PROFILE_INFO_KHR;
+		standard_profile.videoCodecOperation = VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR;
+		standard_profile.chromaSubsampling = VK_VIDEO_CHROMA_SUBSAMPLING_420_BIT_KHR;
+		standard_profile.chromaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR;
+		standard_profile.lumaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR;
+
+		VkVideoDecodeVP9ProfileInfoKHR vp9_profile = {};
+		vp9_profile.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_VP9_PROFILE_INFO_KHR;
+		vp9_profile.stdProfile = STD_VIDEO_VP9_PROFILE_0;
+		standard_profile.pNext = &vp9_profile;
+
+		video_decode_vp9_capabilities.video_capabilities = _video_profile_get_video_capabilities(standard_profile, &video_decode_vp9_capabilities.video_decode_capabilities, &video_decode_vp9_capabilities.video_decode_vp9_capabilities);
+	}
+
 	return OK;
 }
 
@@ -1222,7 +1295,7 @@ Error RenderingDeviceDriverVulkan::_add_queue_create_info(LocalVector<VkDeviceQu
 	uint32_t queue_family_count = queue_family_properties.size();
 	queue_families.resize(queue_family_count);
 
-	VkQueueFlags queue_flags_mask = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
+	VkQueueFlags queue_flags_mask = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT | VK_QUEUE_VIDEO_DECODE_BIT_KHR;
 	const uint32_t max_queue_count_per_family = 1;
 	static const float queue_priorities[max_queue_count_per_family] = {};
 	for (uint32_t i = 0; i < queue_family_count; i++) {
@@ -1375,7 +1448,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		vulkan_1_1_features.variablePointersStorageBuffer = 0;
 		vulkan_1_1_features.variablePointers = 0;
 		vulkan_1_1_features.protectedMemory = 0;
-		vulkan_1_1_features.samplerYcbcrConversion = 0;
+		vulkan_1_1_features.samplerYcbcrConversion = 1;
 		vulkan_1_1_features.shaderDrawParameters = 0;
 		create_info_next = &vulkan_1_1_features;
 	} else {
@@ -1881,6 +1954,10 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 		// This shouldn't be a problem since it's often <= 16 bytes. But do it just in case.
 		alignment = MAX(alignment, physical_device_properties.limits.minStorageBufferOffsetAlignment);
 	}
+	if (p_usage.has_flag(BUFFER_USAGE_VIDEO_DECODE_SRC_BIT)) {
+		// Video alignments are typically quite large (128 bytes).
+		alignment = MAX(alignment, video_decode_h264_capabilities.video_capabilities.min_bitstream_buffer_size_alignment);
+	}
 	// Align the size. This is specially important for BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT buffers.
 	// For the rest, it should work thanks to VMA taking care of the details. But still align just in case.
 	p_size = STEPIFY(p_size, alignment);
@@ -1894,6 +1971,11 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 	create_info.size = p_size;
 	create_info.usage = p_usage & ~BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT;
 	create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+	if (p_usage.has_flag(BUFFER_USAGE_VIDEO_DECODE_SRC_BIT)) {
+		// TODO: determine if there are any performance benefits from using an explicit profile
+		create_info.flags |= VK_BUFFER_CREATE_VIDEO_PROFILE_INDEPENDENT_BIT_KHR;
+	}
 
 	VmaMemoryUsage vma_usage = VMA_MEMORY_USAGE_UNKNOWN;
 	uint32_t vma_flags_to_remove = 0;
@@ -1926,6 +2008,12 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 			}
 			if (p_usage.has_flag(BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT)) {
 				alloc_create_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+			}
+			if (p_usage.has_flag(BUFFER_USAGE_VIDEO_DECODE_SRC_BIT)) {
+				// TODO: how much does this really improve performance?
+				alloc_create_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+				alloc_create_info.requiredFlags |= VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+				alloc_create_info.requiredFlags |= VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 			}
 			alloc_create_info.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
 			if (p_size <= SMALL_ALLOCATION_MAX_SIZE) {
@@ -2167,6 +2255,7 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 	VkImageCreateInfo create_info = {};
 	create_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
 
+	void *create_info_next = nullptr;
 	if (p_format.shareable_formats.size()) {
 		create_info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
 
@@ -2179,12 +2268,30 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 			VkImageFormatListCreateInfoKHR *format_list_create_info = ALLOCA_SINGLE(VkImageFormatListCreateInfoKHR);
 			*format_list_create_info = {};
 			format_list_create_info->sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO_KHR;
+			format_list_create_info->pNext = create_info_next;
 			format_list_create_info->viewFormatCount = p_format.shareable_formats.size();
 			format_list_create_info->pViewFormats = vk_allowed_formats;
 
-			create_info.pNext = format_list_create_info;
+			create_info_next = format_list_create_info;
 		}
 	}
+
+	if (p_format.video_profiles.size()) {
+		VkVideoProfileInfoKHR *vk_video_profiles = ALLOCA_ARRAY(VkVideoProfileInfoKHR, p_format.video_profiles.size());
+		for (int64_t i = 0; i < p_format.video_profiles.size(); i++) {
+			_rd_to_vk_video_profile(p_format.video_profiles[i], &vk_video_profiles[i]);
+		}
+
+		VkVideoProfileListInfoKHR *video_profile_list = ALLOCA_SINGLE(VkVideoProfileListInfoKHR);
+		video_profile_list->sType = VK_STRUCTURE_TYPE_VIDEO_PROFILE_LIST_INFO_KHR;
+		video_profile_list->pNext = create_info_next;
+		video_profile_list->profileCount = p_format.video_profiles.size();
+		video_profile_list->pProfiles = vk_video_profiles;
+
+		create_info_next = video_profile_list;
+	}
+
+	create_info.pNext = create_info_next;
 
 	if (p_format.texture_type == TEXTURE_TYPE_CUBE || p_format.texture_type == TEXTURE_TYPE_CUBE_ARRAY) {
 		create_info.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
@@ -2246,6 +2353,12 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 	}
 	if ((p_format.usage_bits & TEXTURE_USAGE_CAN_COPY_TO_BIT)) {
 		create_info.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+	}
+	if ((p_format.usage_bits & TEXTURE_USAGE_VIDEO_DECODE_DST_BIT)) {
+		create_info.usage |= VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR;
+	}
+	if ((p_format.usage_bits & TEXTURE_USAGE_VIDEO_DECODE_DPB_BIT)) {
+		create_info.usage |= VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR;
 	}
 
 	create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -2325,15 +2438,30 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 		image_view_create_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 	}
 
+	void *image_view_create_info_next = nullptr;
+
 	VkImageViewASTCDecodeModeEXT decode_mode;
 	if (enabled_device_extension_names.has(VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME)) {
 		if (image_view_create_info.format >= VK_FORMAT_ASTC_4x4_UNORM_BLOCK && image_view_create_info.format <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK) {
 			decode_mode.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_ASTC_DECODE_MODE_EXT;
-			decode_mode.pNext = nullptr;
+			decode_mode.pNext = image_view_create_info_next;
 			decode_mode.decodeMode = VK_FORMAT_R8G8B8A8_UNORM;
-			image_view_create_info.pNext = &decode_mode;
+			image_view_create_info_next = &decode_mode;
 		}
 	}
+
+	VkSamplerYcbcrConversionInfo ycbcr_sampler_info = {};
+	if (p_view.ycbcr_sampler.id) {
+		SamplerInfo *sampler_info = (SamplerInfo *)p_view.ycbcr_sampler.id;
+
+		ycbcr_sampler_info.sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO;
+		ycbcr_sampler_info.pNext = image_view_create_info_next;
+		ycbcr_sampler_info.conversion = sampler_info->vk_ycbcr_conversion;
+
+		image_view_create_info_next = &ycbcr_sampler_info;
+	}
+
+	image_view_create_info.pNext = image_view_create_info_next;
 
 	VkImageView vk_image_view = VK_NULL_HANDLE;
 	VkResult err = vkCreateImageView(vk_device, &image_view_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_IMAGE_VIEW), &vk_image_view);
@@ -2687,6 +2815,8 @@ static_assert(ENUM_MEMBERS_EQUAL(RDD::SAMPLER_BORDER_COLOR_FLOAT_OPAQUE_WHITE, V
 static_assert(ENUM_MEMBERS_EQUAL(RDD::SAMPLER_BORDER_COLOR_INT_OPAQUE_WHITE, VK_BORDER_COLOR_INT_OPAQUE_WHITE));
 
 RDD::SamplerID RenderingDeviceDriverVulkan::sampler_create(const SamplerState &p_state) {
+	SamplerInfo *sampler_info = VersatileResource::allocate<SamplerInfo>(resources_allocator);
+
 	VkSamplerCreateInfo sampler_create_info = {};
 	sampler_create_info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
 	sampler_create_info.pNext = nullptr;
@@ -2778,6 +2908,7 @@ void RenderingDeviceDriverVulkan::vertex_format_free(VertexFormatID p_vertex_for
 /******************/
 
 // RDD::PipelineStageBits == VkPipelineStageFlagBits.
+static_assert(ENUM_MEMBERS_EQUAL(RDD::PIPELINE_STAGE_NONE, VK_PIPELINE_STAGE_2_NONE));
 static_assert(ENUM_MEMBERS_EQUAL(RDD::PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT));
 static_assert(ENUM_MEMBERS_EQUAL(RDD::PIPELINE_STAGE_DRAW_INDIRECT_BIT, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT));
 static_assert(ENUM_MEMBERS_EQUAL(RDD::PIPELINE_STAGE_VERTEX_INPUT_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT));
@@ -3109,6 +3240,34 @@ RDD::CommandQueueID RenderingDeviceDriverVulkan::command_queue_create(CommandQue
 	}
 
 	return CommandQueueID(command_queue);
+}
+
+Error RenderingDeviceDriverVulkan::command_queue_execute(CommandQueueID p_cmd_queue, CommandBufferID p_cmd_buffer, FenceID p_fence) {
+	CommandQueue *command_queue = (CommandQueue *)p_cmd_queue.id;
+	Queue &device_queue = queue_families[command_queue->queue_family][command_queue->queue_index];
+
+	const CommandBufferInfo *rdd_command_buffer = (const CommandBufferInfo *)(p_cmd_buffer.id);
+	Fence *fence_info = (Fence *)p_fence.id;
+
+	VkCommandBufferSubmitInfo cmd_buffer_submit = {};
+	cmd_buffer_submit.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+	cmd_buffer_submit.pNext = nullptr;
+	cmd_buffer_submit.commandBuffer = rdd_command_buffer->vk_command_buffer;
+	cmd_buffer_submit.deviceMask = 0;
+
+	VkSubmitInfo2 submit_info = {};
+	submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+	submit_info.pNext = nullptr;
+	submit_info.waitSemaphoreInfoCount = 0;
+	submit_info.pWaitSemaphoreInfos = nullptr;
+	submit_info.commandBufferInfoCount = 1;
+	submit_info.pCommandBufferInfos = &cmd_buffer_submit;
+	submit_info.signalSemaphoreInfoCount = 0;
+	submit_info.pSignalSemaphoreInfos = nullptr;
+
+	vkQueueSubmit2KHR(device_queue.queue, 1, &submit_info, fence_info->vk_fence);
+
+	return OK;
 }
 
 Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) {
@@ -4204,13 +4363,29 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 							}
 						}
 						if (immutable_bind_index >= 0) {
-							layout_binding.pImmutableSamplers = (VkSampler *)&p_immutable_samplers[immutable_bind_index].ids[0].id;
+							SamplerInfo *sampler_info = (SamplerInfo *)p_immutable_samplers[immutable_bind_index].ids[0].id;
+							layout_binding.pImmutableSamplers = &sampler_info->vk_sampler;
 						}
 					}
 				} break;
 				case UNIFORM_TYPE_SAMPLER_WITH_TEXTURE: {
 					layout_binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 					layout_binding.descriptorCount = uniform.length;
+
+					// Immutable samplers: here they get set in the layoutbinding, given that they will not be changed later.
+					int immutable_bind_index = -1;
+					if (immutable_samplers_enabled && p_immutable_samplers.size() > 0) {
+						for (int k = 0; k < p_immutable_samplers.size(); k++) {
+							if (p_immutable_samplers[k].binding == layout_binding.binding) {
+								immutable_bind_index = k;
+								break;
+							}
+						}
+						if (immutable_bind_index >= 0) {
+							SamplerInfo *sampler_info = (SamplerInfo *)p_immutable_samplers[immutable_bind_index].ids[0].id;
+							layout_binding.pImmutableSamplers = &sampler_info->vk_sampler;
+						}
+					}
 				} break;
 				case UNIFORM_TYPE_TEXTURE: {
 					layout_binding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
@@ -4643,7 +4818,7 @@ RDD::UniformSetID RenderingDeviceDriverVulkan::uniform_set_create(VectorView<Bou
 					}
 #endif
 					vk_img_infos[j] = {};
-					vk_img_infos[j].sampler = (VkSampler)uniform.ids[j * 2 + 0].id;
+					vk_img_infos[j].sampler = ((SamplerInfo *)uniform.ids[j * 2 + 0].id)->vk_sampler;
 					vk_img_infos[j].imageView = ((const TextureInfo *)uniform.ids[j * 2 + 1].id)->vk_view;
 					vk_img_infos[j].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 				}
@@ -4713,7 +4888,7 @@ RDD::UniformSetID RenderingDeviceDriverVulkan::uniform_set_create(VectorView<Bou
 
 				for (uint32_t j = 0; j < num_descriptors; j++) {
 					vk_img_infos[j] = {};
-					vk_img_infos[j].sampler = (VkSampler)uniform.ids[j * 2 + 0].id;
+					vk_img_infos[j].sampler = ((SamplerInfo *)uniform.ids[j * 2 + 0].id)->vk_sampler;
 
 					const BufferInfo *buf_info = (const BufferInfo *)uniform.ids[j * 2 + 1].id;
 					vk_buf_infos[j] = {};
@@ -6735,6 +6910,21 @@ void RenderingDeviceDriverVulkan::command_timestamp_write(CommandBufferID p_cmd_
 	vkCmdWriteTimestamp(command_buffer->vk_command_buffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, (VkQueryPool)p_pool_id.id, p_index);
 }
 
+RDD::QueryPoolID RenderingDeviceDriverVulkan::video_query_pool_create(uint32_t p_query_count, const VideoProfile &p_video_profile) {
+	VkVideoProfileInfoKHR vk_profile;
+	_rd_to_vk_video_profile(p_video_profile, &vk_profile);
+
+	VkQueryPoolCreateInfo query_pool_create_info = {};
+	query_pool_create_info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+	query_pool_create_info.pNext = &vk_profile;
+	query_pool_create_info.queryType = VK_QUERY_TYPE_RESULT_STATUS_ONLY_KHR;
+	query_pool_create_info.queryCount = p_query_count;
+
+	VkQueryPool vk_query_pool = VK_NULL_HANDLE;
+	vkCreateQueryPool(vk_device, &query_pool_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_QUERY_POOL), &vk_query_pool);
+	return RDD::QueryPoolID(vk_query_pool);
+}
+
 /****************/
 /**** LABELS ****/
 /****************/
@@ -7074,6 +7264,1229 @@ void RenderingDeviceDriverVulkan::end_segment() {
 	// Per-frame segments are not required in Vulkan.
 }
 
+Error RenderingDeviceDriverVulkan::_rd_to_vk_video_profile(const VideoProfile &p_profile, VkVideoProfileInfoKHR *r_profile) {
+	r_profile->sType = VK_STRUCTURE_TYPE_VIDEO_PROFILE_INFO_KHR;
+
+	r_profile->chromaSubsampling = p_profile.chroma_subsampling;
+
+	// TODO this will fail for monochrome video
+	if (p_profile.luma_bit_depth == 8) {
+		r_profile->lumaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR;
+	} else if (p_profile.luma_bit_depth == 10) {
+		r_profile->lumaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_10_BIT_KHR;
+	} else if (p_profile.luma_bit_depth == 12) {
+		r_profile->lumaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_12_BIT_KHR;
+	} else {
+		return ERR_INVALID_PARAMETER;
+	}
+
+	if (p_profile.chroma_bit_depth == 8) {
+		r_profile->chromaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR;
+	} else if (p_profile.chroma_bit_depth == 10) {
+		r_profile->chromaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_10_BIT_KHR;
+	} else if (p_profile.chroma_bit_depth == 12) {
+		r_profile->chromaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_12_BIT_KHR;
+	} else {
+		return ERR_INVALID_PARAMETER;
+	}
+
+	// TODO don't use c-style memory management
+	if (p_profile.operation == VIDEO_OPERATION_DECODE_H264) {
+		VkVideoDecodeH264ProfileInfoKHR *h264_decode_profile = (VkVideoDecodeH264ProfileInfoKHR *)malloc(sizeof(VkVideoDecodeH264ProfileInfoKHR));
+		h264_decode_profile->sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_PROFILE_INFO_KHR;
+		h264_decode_profile->pNext = nullptr;
+		h264_decode_profile->stdProfileIdc = StdVideoH264ProfileIdc(p_profile.h264_profile_idc);
+		h264_decode_profile->pictureLayout = VkVideoDecodeH264PictureLayoutFlagBitsKHR(p_profile.h264_picture_layout);
+
+		r_profile->pNext = h264_decode_profile;
+		r_profile->videoCodecOperation = VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR;
+	} else if (p_profile.operation == VIDEO_OPERATION_DECODE_AV1) {
+		VkVideoDecodeAV1ProfileInfoKHR *av1_decode_profile = (VkVideoDecodeAV1ProfileInfoKHR *)malloc(sizeof(VkVideoDecodeAV1ProfileInfoKHR));
+		av1_decode_profile->sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_AV1_PROFILE_INFO_KHR;
+		av1_decode_profile->pNext = nullptr;
+		av1_decode_profile->stdProfile = STD_VIDEO_AV1_PROFILE_MAIN;
+		av1_decode_profile->filmGrainSupport = false;
+
+		r_profile->pNext = av1_decode_profile;
+		r_profile->videoCodecOperation = VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR;
+	} else if (p_profile.operation == VIDEO_OPERATION_DECODE_VP9) {
+		VkVideoDecodeVP9ProfileInfoKHR *vp9_decode_profile = (VkVideoDecodeVP9ProfileInfoKHR *)malloc(sizeof(VkVideoDecodeVP9ProfileInfoKHR));
+		vp9_decode_profile->sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_VP9_PROFILE_INFO_KHR;
+		vp9_decode_profile->pNext = nullptr;
+		vp9_decode_profile->stdProfile = STD_VIDEO_VP9_PROFILE_0;
+
+		r_profile->pNext = vp9_decode_profile;
+		r_profile->videoCodecOperation = VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR;
+	} else {
+		// TODO support H.265
+		return ERR_INVALID_PARAMETER;
+	}
+
+	return OK;
+}
+
+void RenderingDeviceDriverVulkan::_rd_to_vk_h264_params(VideoDecodeH264SliceHeader *p_slice_header, StdVideoDecodeH264PictureInfo *r_picture_info, StdVideoDecodeH264ReferenceInfo *r_reference_info) {
+	r_picture_info->flags.field_pic_flag = p_slice_header->field_pic_flag;
+	r_picture_info->flags.is_intra = p_slice_header->is_intra;
+	r_picture_info->flags.IdrPicFlag = false;
+	r_picture_info->flags.bottom_field_flag = p_slice_header->bottom_field_flag;
+	r_picture_info->flags.is_reference = p_slice_header->is_reference;
+	r_picture_info->flags.complementary_field_pair = p_slice_header->complementary_field_pair;
+
+	r_picture_info->seq_parameter_set_id = p_slice_header->seq_parameter_set_id;
+	r_picture_info->pic_parameter_set_id = p_slice_header->pic_parameter_set_id;
+
+	r_picture_info->frame_num = p_slice_header->frame_num;
+	r_picture_info->idr_pic_id = p_slice_header->idr_pic_id;
+
+	r_picture_info->PicOrderCnt[0] = p_slice_header->pic_order_cnt_top_field;
+	r_picture_info->PicOrderCnt[1] = p_slice_header->pic_order_cnt_bottom_field;
+
+	// TODO: support interlaced video
+	r_reference_info->flags.bottom_field_flag = 0;
+	r_reference_info->flags.top_field_flag = 0;
+	r_reference_info->flags.is_non_existing = 0;
+	r_reference_info->flags.used_for_long_term_reference = 0;
+	r_reference_info->FrameNum = p_slice_header->frame_num;
+	r_reference_info->PicOrderCnt[0] = p_slice_header->pic_order_cnt_top_field;
+	r_reference_info->PicOrderCnt[1] = p_slice_header->pic_order_cnt_bottom_field;
+}
+
+void RenderingDeviceDriverVulkan::_rd_to_vk_av1_params(VideoDecodeAV1Frame *p_frame_header, StdVideoDecodeAV1PictureInfo *r_picture_info, StdVideoDecodeAV1ReferenceInfo *r_reference_info) {
+	r_picture_info->flags.error_resilient_mode = p_frame_header->error_resilient_mode_flag;
+	r_picture_info->flags.disable_cdf_update = p_frame_header->disable_cdf_update_flag;
+	r_picture_info->flags.use_superres = p_frame_header->use_superres;
+	r_picture_info->flags.render_and_frame_size_different = p_frame_header->render_and_frame_size_different;
+	r_picture_info->flags.allow_screen_content_tools = p_frame_header->allow_screen_content_tools_flag;
+	r_picture_info->flags.is_filter_switchable = p_frame_header->is_filter_switchable;
+	r_picture_info->flags.force_integer_mv = p_frame_header->force_integer_mv_flag;
+	r_picture_info->flags.frame_size_override_flag = p_frame_header->frame_size_override_flag;
+	r_picture_info->flags.buffer_removal_time_present_flag = p_frame_header->buffer_removal_time_present_flag;
+	r_picture_info->flags.allow_intrabc = p_frame_header->allow_intrabc;
+	r_picture_info->flags.frame_refs_short_signaling = p_frame_header->frame_refs_short_signaling;
+	r_picture_info->flags.allow_high_precision_mv = p_frame_header->allow_high_precision_mv;
+	r_picture_info->flags.is_motion_mode_switchable = p_frame_header->is_motion_mode_switchable;
+	r_picture_info->flags.use_ref_frame_mvs = p_frame_header->use_ref_frame_mvs;
+	r_picture_info->flags.disable_frame_end_update_cdf = p_frame_header->disable_frame_end_update_cdf;
+	r_picture_info->flags.allow_warped_motion = p_frame_header->allow_warped_motion;
+	r_picture_info->flags.reduced_tx_set = p_frame_header->reduced_tx_set;
+	r_picture_info->flags.reference_select = p_frame_header->reference_select;
+	r_picture_info->flags.skip_mode_present = p_frame_header->skip_mode_present;
+	r_picture_info->flags.delta_q_present = p_frame_header->delta_q_present;
+	r_picture_info->flags.delta_lf_present = p_frame_header->delta_lf_present;
+	r_picture_info->flags.delta_lf_multi = p_frame_header->delta_lf_multi;
+	r_picture_info->flags.segmentation_enabled = p_frame_header->segmentation.segmentation_enabled;
+	r_picture_info->flags.segmentation_update_map = p_frame_header->segmentation.segmentation_update_map;
+	r_picture_info->flags.segmentation_update_data = p_frame_header->segmentation.segmentation_update_data;
+	r_picture_info->flags.UsesLr = p_frame_header->loop_restoration.uses_lr;
+	r_picture_info->flags.usesChromaLr = p_frame_header->loop_restoration.uses_chroma_lr;
+	r_picture_info->flags.apply_grain = p_frame_header->film_grain.apply_grain;
+
+	r_picture_info->frame_type = (StdVideoAV1FrameType)p_frame_header->frame_type;
+	r_picture_info->current_frame_id = p_frame_header->current_frame_id;
+	r_picture_info->OrderHint = p_frame_header->order_hint;
+	r_picture_info->primary_ref_frame = p_frame_header->primary_ref_frame;
+	r_picture_info->refresh_frame_flags = p_frame_header->refresh_frame_flags;
+	r_picture_info->interpolation_filter = (StdVideoAV1InterpolationFilter)p_frame_header->interpolation_filter;
+	r_picture_info->TxMode = (StdVideoAV1TxMode)p_frame_header->tx_mode;
+	r_picture_info->delta_q_res = p_frame_header->delta_q_res;
+	r_picture_info->delta_lf_res = p_frame_header->delta_lf_res;
+	r_picture_info->SkipModeFrame[0] = p_frame_header->skip_mode_frame[0];
+	r_picture_info->SkipModeFrame[1] = p_frame_header->skip_mode_frame[1];
+	r_picture_info->coded_denom = p_frame_header->coded_denom;
+
+	for (uint32_t i = 0; i < STD_VIDEO_AV1_NUM_REF_FRAMES; i++) {
+		r_picture_info->OrderHints[i] = p_frame_header->order_hints[i];
+		r_picture_info->expectedFrameId[i] = p_frame_header->expected_frame_id[i];
+	}
+
+	StdVideoAV1TileInfo *tile_info = (StdVideoAV1TileInfo *)malloc(sizeof(StdVideoAV1TileInfo));
+	*tile_info = {};
+	tile_info->flags.uniform_tile_spacing_flag = p_frame_header->tile_info.uniform_tile_spacing_flag;
+
+	tile_info->TileCols = p_frame_header->tile_info.tile_cols;
+	tile_info->TileRows = p_frame_header->tile_info.tile_rows;
+	tile_info->context_update_tile_id = p_frame_header->tile_info.context_update_tile_id;
+	tile_info->tile_size_bytes_minus_1 = p_frame_header->tile_info.tile_size_bytes_minus_1;
+	tile_info->pMiColStarts = p_frame_header->tile_info.mi_col_starts.ptr();
+	tile_info->pMiRowStarts = p_frame_header->tile_info.mi_row_starts.ptr();
+	tile_info->pWidthInSbsMinus1 = p_frame_header->tile_info.width_in_sbs_minus_1.ptr();
+	tile_info->pHeightInSbsMinus1 = p_frame_header->tile_info.height_in_sbs_minus_1.ptr();
+
+	r_picture_info->pTileInfo = tile_info;
+
+	// Quantization.
+	StdVideoAV1Quantization *quantization = (StdVideoAV1Quantization *)malloc(sizeof(StdVideoAV1Quantization));
+	*quantization = {};
+	quantization->flags.using_qmatrix = p_frame_header->quantization.using_qmatrix;
+	quantization->flags.diff_uv_delta = p_frame_header->quantization.diff_uv_delta;
+
+	quantization->base_q_idx = p_frame_header->quantization.base_q_idx;
+	quantization->DeltaQYDc = p_frame_header->quantization.delta_q_y_dc;
+	quantization->DeltaQUDc = p_frame_header->quantization.delta_q_u_dc;
+	quantization->DeltaQUAc = p_frame_header->quantization.delta_q_u_ac;
+	quantization->DeltaQVDc = p_frame_header->quantization.delta_q_v_dc;
+	quantization->DeltaQVAc = p_frame_header->quantization.delta_q_v_ac;
+	quantization->qm_y = p_frame_header->quantization.qm_y;
+	quantization->qm_u = p_frame_header->quantization.qm_u;
+	quantization->qm_v = p_frame_header->quantization.qm_v;
+
+	r_picture_info->pQuantization = quantization;
+
+	// Segmentation.
+	StdVideoAV1Segmentation *segmentation = (StdVideoAV1Segmentation *)malloc(sizeof(StdVideoAV1Segmentation));
+	*segmentation = {};
+	for (uint32_t segment = 0; segment < STD_VIDEO_AV1_MAX_SEGMENTS; segment++) {
+		segmentation->FeatureEnabled[segment] = p_frame_header->segmentation.feature_enabled[segment];
+		for (uint32_t segment_level = 0; segment_level < STD_VIDEO_AV1_SEG_LVL_MAX; segment_level++) {
+			segmentation->FeatureData[segment][segment_level] = p_frame_header->segmentation.feature_data[segment][segment_level];
+		}
+	}
+
+	r_picture_info->pSegmentation = segmentation;
+
+	// Loop filter.
+	StdVideoAV1LoopFilter *loop_filter = (StdVideoAV1LoopFilter *)malloc(sizeof(StdVideoAV1LoopFilter));
+	*loop_filter = {};
+	loop_filter->flags.loop_filter_delta_enabled = p_frame_header->loop_filter.loop_filter_delta_enabled;
+	loop_filter->flags.loop_filter_delta_update = p_frame_header->loop_filter.loop_filter_delta_update;
+
+	for (uint32_t i = 0; i < STD_VIDEO_AV1_MAX_LOOP_FILTER_STRENGTHS; i++) {
+		loop_filter->loop_filter_level[i] = p_frame_header->loop_filter.loop_filter_level[i];
+	}
+
+	loop_filter->loop_filter_sharpness = p_frame_header->loop_filter.loop_filter_sharpness;
+	loop_filter->update_ref_delta = p_frame_header->loop_filter.update_ref_delta;
+	for (uint32_t i = 0; i < STD_VIDEO_AV1_TOTAL_REFS_PER_FRAME; i++) {
+		loop_filter->loop_filter_ref_deltas[i] = p_frame_header->loop_filter.loop_filter_ref_deltas[i];
+	}
+
+	loop_filter->update_mode_delta = p_frame_header->loop_filter.update_mode_delta;
+	for (uint32_t i = 0; i < STD_VIDEO_AV1_LOOP_FILTER_ADJUSTMENTS; i++) {
+		loop_filter->loop_filter_mode_deltas[i] = p_frame_header->loop_filter.loop_filter_mode_deltas[i];
+	}
+
+	r_picture_info->pLoopFilter = loop_filter;
+
+	// CDEF.
+	StdVideoAV1CDEF *cdef = (StdVideoAV1CDEF *)malloc(sizeof(StdVideoAV1CDEF));
+	*cdef = {};
+	cdef->cdef_damping_minus_3 = p_frame_header->cdef.cdef_damping_minus_3;
+	cdef->cdef_bits = p_frame_header->cdef.cdef_bits;
+	for (uint32_t i = 0; i < STD_VIDEO_AV1_MAX_CDEF_FILTER_STRENGTHS; i++) {
+		cdef->cdef_y_pri_strength[i] = p_frame_header->cdef.cdef_y_pri_strength[i];
+		cdef->cdef_y_sec_strength[i] = p_frame_header->cdef.cdef_y_sec_strength[i];
+		cdef->cdef_uv_pri_strength[i] = p_frame_header->cdef.cdef_uv_pri_strength[i];
+		cdef->cdef_uv_sec_strength[i] = p_frame_header->cdef.cdef_uv_sec_strength[i];
+	}
+
+	r_picture_info->pCDEF = cdef;
+
+	// Loop Restoration.
+	StdVideoAV1LoopRestoration *loop_restoration = (StdVideoAV1LoopRestoration *)malloc(sizeof(StdVideoAV1LoopRestoration));
+	*loop_restoration = {};
+	for (uint32_t i = 0; i < STD_VIDEO_AV1_MAX_NUM_PLANES; i++) {
+		loop_restoration->FrameRestorationType[i] = (StdVideoAV1FrameRestorationType)p_frame_header->loop_restoration.frame_restoration_type[i];
+		loop_restoration->LoopRestorationSize[i] = std::log2(p_frame_header->loop_restoration.loop_restoration_size[i]) - 5;
+	}
+
+	r_picture_info->pLoopRestoration = loop_restoration;
+
+	// Global Motion.
+	StdVideoAV1GlobalMotion *global_motion = (StdVideoAV1GlobalMotion *)malloc(sizeof(StdVideoAV1GlobalMotion));
+	*global_motion = {};
+	for (uint32_t ref = STD_VIDEO_AV1_REFERENCE_NAME_LAST_FRAME; ref <= STD_VIDEO_AV1_REFERENCE_NAME_ALTREF_FRAME; ref++) {
+		global_motion->GmType[ref] = p_frame_header->global_motion.gm_type[ref];
+		for (uint8_t i = 0; i < 6; i++) {
+			global_motion->gm_params[ref][i] = p_frame_header->global_motion.gm_params[ref][i];
+		}
+	}
+
+	r_picture_info->pGlobalMotion = global_motion;
+
+	// TODO Pray these aren't actually required
+	//TODO StdVideoAV1FilmGrain *film_grain = (StdVideoAV1FilmGrain *)malloc(sizeof(StdVideoAV1FilmGrain));
+	r_picture_info->pFilmGrain = nullptr;
+
+	r_reference_info->flags.disable_frame_end_update_cdf = p_frame_header->disable_frame_end_update_cdf;
+	r_reference_info->flags.segmentation_enabled = p_frame_header->segmentation.segmentation_enabled;
+
+	r_reference_info->frame_type = p_frame_header->frame_type;
+	r_reference_info->RefFrameSignBias = p_frame_header->ref_frame_sign_bias;
+	r_reference_info->OrderHint = p_frame_header->order_hint;
+
+	for (uint32_t i = 0; i < STD_VIDEO_AV1_NUM_REF_FRAMES; i++) {
+		// TODO: what even goes here?
+		r_reference_info->SavedOrderHints[i] = 0;
+	}
+}
+
+void RenderingDeviceDriverVulkan::_rd_to_vk_vp9_params(VideoDecodeVP9Frame *p_frame_header, StdVideoDecodeVP9PictureInfo *r_picture_info) {
+	r_picture_info->flags.error_resilient_mode = p_frame_header->error_resilient_mode;
+	r_picture_info->flags.intra_only = p_frame_header->intra_only;
+	r_picture_info->flags.allow_high_precision_mv = p_frame_header->allow_high_precision_mv;
+	r_picture_info->flags.refresh_frame_context = p_frame_header->refresh_frame_context;
+	r_picture_info->flags.frame_parallel_decoding_mode = p_frame_header->frame_parallel_decoding_mode;
+	r_picture_info->flags.segmentation_enabled = p_frame_header->segmentation.enabled;
+	r_picture_info->flags.show_frame = p_frame_header->show_frame;
+	r_picture_info->flags.UsePrevFrameMvs = 0;
+
+	r_picture_info->profile = (StdVideoVP9Profile)p_frame_header->profile;
+	r_picture_info->frame_type = (StdVideoVP9FrameType)p_frame_header->frame_type;
+	r_picture_info->frame_context_idx = p_frame_header->frame_context_idx;
+	r_picture_info->reset_frame_context = 0;
+	r_picture_info->refresh_frame_flags = p_frame_header->refresh_frame_flags;
+
+	// Pack ref_frame_sign_bias into a 4-bit mask (LAST/GOLDEN/ALTREF, indices 1..3).
+	uint8_t sign_bias_mask = 0;
+	for (uint32_t i = 0; i < 4; i++) {
+		if (p_frame_header->ref_frame_sign_bias[i]) {
+			sign_bias_mask |= (1 << i);
+		}
+	}
+	r_picture_info->ref_frame_sign_bias_mask = sign_bias_mask;
+
+	r_picture_info->interpolation_filter = (StdVideoVP9InterpolationFilter)p_frame_header->interpolation_filter;
+
+	r_picture_info->base_q_idx = p_frame_header->quantization.base_q_idx;
+	r_picture_info->delta_q_y_dc = p_frame_header->quantization.delta_q_y_dc;
+	r_picture_info->delta_q_uv_dc = p_frame_header->quantization.delta_q_uv_dc;
+	r_picture_info->delta_q_uv_ac = p_frame_header->quantization.delta_q_uv_ac;
+
+	r_picture_info->tile_cols_log2 = p_frame_header->tile_info.tile_cols_log2;
+	r_picture_info->tile_rows_log2 = p_frame_header->tile_info.tile_rows_log2;
+
+	// Color config.
+	StdVideoVP9ColorConfig *color_config = (StdVideoVP9ColorConfig *)malloc(sizeof(StdVideoVP9ColorConfig));
+	*color_config = {};
+	color_config->flags.color_range = p_frame_header->color_config.color_range_full;
+	color_config->BitDepth = p_frame_header->color_config.bit_depth;
+	color_config->subsampling_x = p_frame_header->color_config.subsampling_x;
+	color_config->subsampling_y = p_frame_header->color_config.subsampling_y;
+	color_config->color_space = (StdVideoVP9ColorSpace)p_frame_header->color_config.color_space;
+	r_picture_info->pColorConfig = color_config;
+
+	// Loop filter.
+	StdVideoVP9LoopFilter *loop_filter = (StdVideoVP9LoopFilter *)malloc(sizeof(StdVideoVP9LoopFilter));
+	*loop_filter = {};
+	loop_filter->flags.loop_filter_delta_enabled = p_frame_header->loop_filter.mode_ref_delta_enabled;
+	loop_filter->flags.loop_filter_delta_update = p_frame_header->loop_filter.mode_ref_delta_update;
+	loop_filter->loop_filter_level = p_frame_header->loop_filter.level;
+	loop_filter->loop_filter_sharpness = p_frame_header->loop_filter.sharpness;
+	loop_filter->update_ref_delta = 0;
+	for (uint32_t i = 0; i < STD_VIDEO_VP9_MAX_REF_FRAMES; i++) {
+		loop_filter->loop_filter_ref_deltas[i] = p_frame_header->loop_filter.ref_deltas[i];
+	}
+	loop_filter->update_mode_delta = 0;
+	for (uint32_t i = 0; i < STD_VIDEO_VP9_LOOP_FILTER_ADJUSTMENTS; i++) {
+		loop_filter->loop_filter_mode_deltas[i] = p_frame_header->loop_filter.mode_deltas[i];
+	}
+	r_picture_info->pLoopFilter = loop_filter;
+
+	// Segmentation.
+	StdVideoVP9Segmentation *segmentation = (StdVideoVP9Segmentation *)malloc(sizeof(StdVideoVP9Segmentation));
+	*segmentation = {};
+	segmentation->flags.segmentation_update_map = p_frame_header->segmentation.update_map;
+	segmentation->flags.segmentation_temporal_update = p_frame_header->segmentation.temporal_update;
+	segmentation->flags.segmentation_update_data = p_frame_header->segmentation.update_data;
+	segmentation->flags.segmentation_abs_or_delta_update = p_frame_header->segmentation.abs_delta;
+	for (uint32_t i = 0; i < STD_VIDEO_VP9_MAX_SEGMENTATION_TREE_PROBS; i++) {
+		segmentation->segmentation_tree_probs[i] = p_frame_header->segmentation.tree_probs[i];
+	}
+	for (uint32_t i = 0; i < STD_VIDEO_VP9_MAX_SEGMENTATION_PRED_PROB; i++) {
+		segmentation->segmentation_pred_prob[i] = p_frame_header->segmentation.pred_probs[i];
+	}
+	for (uint32_t seg = 0; seg < STD_VIDEO_VP9_MAX_SEGMENTS; seg++) {
+		uint8_t enabled_bits = 0;
+		for (uint32_t lvl = 0; lvl < STD_VIDEO_VP9_SEG_LVL_MAX; lvl++) {
+			if (p_frame_header->segmentation.feature_enabled[seg][lvl]) {
+				enabled_bits |= (1 << lvl);
+			}
+			segmentation->FeatureData[seg][lvl] = p_frame_header->segmentation.feature_data[seg][lvl];
+		}
+		segmentation->FeatureEnabled[seg] = enabled_bits;
+	}
+	r_picture_info->pSegmentation = segmentation;
+}
+
+Vector<RDD::DataFormat> RenderingDeviceDriverVulkan::video_profile_get_compatible_formats(const VideoProfile &p_profile, TextureUsageBits p_texture_usage) {
+	VkResult err;
+
+	VkVideoProfileInfoKHR vk_profile;
+	_rd_to_vk_video_profile(p_profile, &vk_profile);
+
+	VkVideoProfileListInfoKHR profile_list;
+	profile_list.sType = VK_STRUCTURE_TYPE_VIDEO_PROFILE_LIST_INFO_KHR;
+	profile_list.pNext = nullptr;
+	profile_list.profileCount = 1;
+	profile_list.pProfiles = &vk_profile;
+
+	VkPhysicalDeviceVideoFormatInfoKHR format_info;
+	format_info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_FORMAT_INFO_KHR;
+	format_info.pNext = &profile_list;
+	format_info.imageUsage = 0;
+
+	if ((p_texture_usage & TEXTURE_USAGE_VIDEO_DECODE_DST_BIT)) {
+		format_info.imageUsage |= VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR;
+	}
+	if ((p_texture_usage & TEXTURE_USAGE_VIDEO_DECODE_DPB_BIT)) {
+		format_info.imageUsage |= VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR;
+	}
+
+	uint32_t format_count;
+	err = vkGetPhysicalDeviceVideoFormatPropertiesKHR(physical_device, &format_info, &format_count, nullptr);
+	ERR_FAIL_COND_V_MSG(err, Vector<DataFormat>(), "Unsupported profile");
+
+	TightLocalVector<VkVideoFormatPropertiesKHR> formats;
+	formats.reserve(format_count);
+	for (uint32_t i = 0; i < format_count; i++) {
+		VkVideoFormatPropertiesKHR format_properties = {};
+		format_properties.sType = VK_STRUCTURE_TYPE_VIDEO_FORMAT_PROPERTIES_KHR;
+		format_properties.pNext = nullptr;
+		formats.push_back(format_properties);
+	}
+
+	err = vkGetPhysicalDeviceVideoFormatPropertiesKHR(physical_device, &format_info, &format_count, formats.ptr());
+	ERR_FAIL_COND_V_MSG(err, Vector<DataFormat>(), "Unsupported profile");
+
+	Vector<DataFormat> rd_formats;
+	rd_formats.reserve(format_count);
+	for (VkVideoFormatPropertiesKHR format_properties : formats) {
+		// TODO: support more (all?) formats
+		// TODO: expose more information?
+		if (format_properties.format == VK_FORMAT_G8_B8R8_2PLANE_420_UNORM) {
+			rd_formats.push_back(DATA_FORMAT_G8_B8R8_2PLANE_420_UNORM);
+		} else if (format_properties.format == VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16) {
+			rd_formats.push_back(DATA_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16);
+		} else {
+			WARN_PRINT(vformat("Unsupported image format %d", format_properties.format));
+		}
+	}
+
+	return rd_formats;
+}
+
+RDD::VideoCapabilities RenderingDeviceDriverVulkan::_video_profile_get_video_capabilities(VkVideoProfileInfoKHR &p_profile, void *r_operation_capabilities, void *r_codec_capabilites) {
+	RDD::VideoCapabilities video_capabilities;
+	if (p_profile.videoCodecOperation == VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR) {
+		RDD::VideoDecodeCapabilities *decode_capabilities = (RDD::VideoDecodeCapabilities *)r_operation_capabilities;
+		RDD::VideoDecodeH264Capabilities *h264_capabilities = (RDD::VideoDecodeH264Capabilities *)r_codec_capabilites;
+
+		VkVideoCapabilitiesKHR vk_video_capabilities = {};
+		vk_video_capabilities.sType = VK_STRUCTURE_TYPE_VIDEO_CAPABILITIES_KHR;
+
+		VkVideoDecodeCapabilitiesKHR vk_decode_capabilities = {};
+		vk_decode_capabilities.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_CAPABILITIES_KHR;
+		vk_video_capabilities.pNext = &vk_decode_capabilities;
+
+		VkVideoDecodeH264CapabilitiesKHR vk_h264_capabilities = {};
+		vk_h264_capabilities.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_CAPABILITIES_KHR;
+		vk_decode_capabilities.pNext = &vk_h264_capabilities;
+
+		vkGetPhysicalDeviceVideoCapabilitiesKHR(physical_device, &p_profile, &vk_video_capabilities);
+		video_decode_h264_capabilities.std_header_version = vk_video_capabilities.stdHeaderVersion;
+
+		// Video capabilities.
+		video_capabilities.video_capability_flags = vk_video_capabilities.flags;
+		video_capabilities.min_bitstream_buffer_offset_alignment = vk_video_capabilities.minBitstreamBufferOffsetAlignment;
+		video_capabilities.min_bitstream_buffer_size_alignment = vk_video_capabilities.minBitstreamBufferSizeAlignment;
+		video_capabilities.picture_access_granularity.x = vk_video_capabilities.pictureAccessGranularity.width;
+		video_capabilities.picture_access_granularity.y = vk_video_capabilities.pictureAccessGranularity.height;
+		video_capabilities.min_coded_extent.x = vk_video_capabilities.minCodedExtent.width;
+		video_capabilities.min_coded_extent.y = vk_video_capabilities.minCodedExtent.height;
+		video_capabilities.max_coded_extent.x = vk_video_capabilities.maxCodedExtent.width;
+		video_capabilities.max_coded_extent.y = vk_video_capabilities.maxCodedExtent.height;
+		video_capabilities.max_dpb_slots = vk_video_capabilities.maxDpbSlots;
+		video_capabilities.max_active_reference_pictures = vk_video_capabilities.maxActiveReferencePictures;
+
+		// Video Decode capabilities.
+		decode_capabilities->video_decode_capability_flags = vk_decode_capabilities.flags;
+
+		// H.264 Decode capabilities.
+		h264_capabilities->max_level_idc = vk_h264_capabilities.maxLevelIdc;
+		h264_capabilities->field_offset_granularity.x = vk_h264_capabilities.fieldOffsetGranularity.x;
+		h264_capabilities->field_offset_granularity.y = vk_h264_capabilities.fieldOffsetGranularity.y;
+	} else if (p_profile.videoCodecOperation == VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR) {
+		RDD::VideoDecodeCapabilities *decode_capabilities = (RDD::VideoDecodeCapabilities *)r_operation_capabilities;
+		RDD::VideoDecodeAV1Capabilities *av1_capabilities = (RDD::VideoDecodeAV1Capabilities *)r_codec_capabilites;
+
+		VkVideoCapabilitiesKHR vk_video_capabilities = {};
+		vk_video_capabilities.sType = VK_STRUCTURE_TYPE_VIDEO_CAPABILITIES_KHR;
+
+		VkVideoDecodeCapabilitiesKHR vk_decode_capabilities = {};
+		vk_decode_capabilities.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_CAPABILITIES_KHR;
+		vk_video_capabilities.pNext = &vk_decode_capabilities;
+
+		VkVideoDecodeAV1CapabilitiesKHR vk_av1_capabilities = {};
+		vk_av1_capabilities.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_AV1_CAPABILITIES_KHR;
+		vk_decode_capabilities.pNext = &vk_av1_capabilities;
+
+		vkGetPhysicalDeviceVideoCapabilitiesKHR(physical_device, &p_profile, &vk_video_capabilities);
+		video_decode_av1_capabilities.std_header_version = vk_video_capabilities.stdHeaderVersion;
+
+		// Video capabilities.
+		video_capabilities.video_capability_flags = vk_video_capabilities.flags;
+		video_capabilities.min_bitstream_buffer_offset_alignment = vk_video_capabilities.minBitstreamBufferOffsetAlignment;
+		video_capabilities.min_bitstream_buffer_size_alignment = vk_video_capabilities.minBitstreamBufferSizeAlignment;
+		video_capabilities.picture_access_granularity.x = vk_video_capabilities.pictureAccessGranularity.width;
+		video_capabilities.picture_access_granularity.y = vk_video_capabilities.pictureAccessGranularity.height;
+		video_capabilities.min_coded_extent.x = vk_video_capabilities.minCodedExtent.width;
+		video_capabilities.min_coded_extent.y = vk_video_capabilities.minCodedExtent.height;
+		video_capabilities.max_coded_extent.x = vk_video_capabilities.maxCodedExtent.width;
+		video_capabilities.max_coded_extent.y = vk_video_capabilities.maxCodedExtent.height;
+		video_capabilities.max_dpb_slots = vk_video_capabilities.maxDpbSlots;
+		video_capabilities.max_active_reference_pictures = vk_video_capabilities.maxActiveReferencePictures;
+
+		// Video Decode capabilities.
+		decode_capabilities->video_decode_capability_flags = vk_decode_capabilities.flags;
+
+		// AV1 Decode capabilities.
+		av1_capabilities->max_level = vk_av1_capabilities.maxLevel;
+	} else if (p_profile.videoCodecOperation == VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR) {
+		RDD::VideoDecodeCapabilities *decode_capabilities = (RDD::VideoDecodeCapabilities *)r_operation_capabilities;
+		RDD::VideoDecodeVP9Capabilities *vp9_capabilities = (RDD::VideoDecodeVP9Capabilities *)r_codec_capabilites;
+
+		VkVideoCapabilitiesKHR vk_video_capabilities = {};
+		vk_video_capabilities.sType = VK_STRUCTURE_TYPE_VIDEO_CAPABILITIES_KHR;
+
+		VkVideoDecodeCapabilitiesKHR vk_decode_capabilities = {};
+		vk_decode_capabilities.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_CAPABILITIES_KHR;
+		vk_video_capabilities.pNext = &vk_decode_capabilities;
+
+		VkVideoDecodeVP9CapabilitiesKHR vk_vp9_capabilities = {};
+		vk_vp9_capabilities.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_VP9_CAPABILITIES_KHR;
+		vk_decode_capabilities.pNext = &vk_vp9_capabilities;
+
+		vkGetPhysicalDeviceVideoCapabilitiesKHR(physical_device, &p_profile, &vk_video_capabilities);
+		video_decode_vp9_capabilities.std_header_version = vk_video_capabilities.stdHeaderVersion;
+
+		// Video capabilities.
+		video_capabilities.video_capability_flags = vk_video_capabilities.flags;
+		video_capabilities.min_bitstream_buffer_offset_alignment = vk_video_capabilities.minBitstreamBufferOffsetAlignment;
+		video_capabilities.min_bitstream_buffer_size_alignment = vk_video_capabilities.minBitstreamBufferSizeAlignment;
+		video_capabilities.picture_access_granularity.x = vk_video_capabilities.pictureAccessGranularity.width;
+		video_capabilities.picture_access_granularity.y = vk_video_capabilities.pictureAccessGranularity.height;
+		video_capabilities.min_coded_extent.x = vk_video_capabilities.minCodedExtent.width;
+		video_capabilities.min_coded_extent.y = vk_video_capabilities.minCodedExtent.height;
+		video_capabilities.max_coded_extent.x = vk_video_capabilities.maxCodedExtent.width;
+		video_capabilities.max_coded_extent.y = vk_video_capabilities.maxCodedExtent.height;
+		video_capabilities.max_dpb_slots = vk_video_capabilities.maxDpbSlots;
+		video_capabilities.max_active_reference_pictures = vk_video_capabilities.maxActiveReferencePictures;
+
+		// Video Decode capabilities.
+		decode_capabilities->video_decode_capability_flags = vk_decode_capabilities.flags;
+
+		// VP9 Decode capabilities.
+		vp9_capabilities->max_level = vk_vp9_capabilities.maxLevel;
+	} else {
+		ERR_PRINT("Bad video operation");
+	}
+
+	return video_capabilities;
+}
+
+RDD::VideoSessionID RenderingDeviceDriverVulkan::video_session_create(const VideoSessionProfile &p_session_info) {
+	VkVideoProfileInfoKHR video_profile = {};
+	_rd_to_vk_video_profile(p_session_info.profile, &video_profile);
+
+	// TODO: allow using encode queues
+	CommandQueueFamilyID command_queue_family = command_queue_family_get(COMMAND_QUEUE_FAMILY_DECODE_BIT);
+	uint32_t command_queue_family_index = command_queue_family.id - 1;
+
+	VkExtensionProperties *std_header_version;
+	if (video_profile.videoCodecOperation == VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR) {
+		std_header_version = &video_decode_h264_capabilities.std_header_version;
+	} else if (video_profile.videoCodecOperation == VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR) {
+		std_header_version = &video_decode_av1_capabilities.std_header_version;
+	} else if (video_profile.videoCodecOperation == VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR) {
+		std_header_version = &video_decode_vp9_capabilities.std_header_version;
+	} else {
+		ERR_FAIL_V_MSG(VideoSessionID(), "Unsupported video operation");
+	}
+
+	VkVideoSessionCreateInfoKHR session_info = {};
+	session_info.sType = VK_STRUCTURE_TYPE_VIDEO_SESSION_CREATE_INFO_KHR;
+	session_info.pNext = nullptr;
+	session_info.queueFamilyIndex = command_queue_family_index;
+	session_info.flags = VK_VIDEO_SESSION_CREATE_INLINE_QUERIES_BIT_KHR;
+	session_info.pVideoProfile = &video_profile;
+	session_info.pictureFormat = RD_TO_VK_FORMAT[p_session_info.inout_format];
+	session_info.maxCodedExtent.width = p_session_info.max_width;
+	session_info.maxCodedExtent.height = p_session_info.max_height;
+	session_info.referencePictureFormat = RD_TO_VK_FORMAT[p_session_info.dpb_format];
+	session_info.maxDpbSlots = p_session_info.max_dpb_slots;
+	session_info.maxActiveReferencePictures = p_session_info.max_active_references;
+	session_info.pStdHeaderVersion = std_header_version;
+
+	VkVideoSessionKHR video_session;
+	VkResult err = vkCreateVideoSessionKHR(vk_device, &session_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_VIDEO_SESSION_KHR), &video_session);
+	ERR_FAIL_COND_V_MSG(err, VideoSessionID(), "vkCreateVideoSessionKHR failed with error " + itos(err) + ".");
+
+	uint32_t memory_requirements_count;
+	err = vkGetVideoSessionMemoryRequirementsKHR(vk_device, video_session, &memory_requirements_count, nullptr);
+	ERR_FAIL_COND_V_MSG(err, VideoSessionID(), "vkGetVideoSessionMemoryRequirementsKHR failed with error " + itos(err) + ".");
+
+	TightLocalVector<VkVideoSessionMemoryRequirementsKHR> memory_requirements;
+	memory_requirements.resize(memory_requirements_count);
+	for (uint64_t i = 0; i < memory_requirements_count; i++) {
+		memory_requirements[i].sType = VK_STRUCTURE_TYPE_VIDEO_SESSION_MEMORY_REQUIREMENTS_KHR;
+		memory_requirements[i].pNext = nullptr;
+	}
+
+	err = vkGetVideoSessionMemoryRequirementsKHR(vk_device, video_session, &memory_requirements_count, memory_requirements.ptr());
+	ERR_FAIL_COND_V_MSG(err, VideoSessionID(), "vkGetVideoSessionMemoryRequirementsKHR failed with error " + itos(err) + ".");
+
+	VideoSessionInfo *video_session_info = VersatileResource::allocate<VideoSessionInfo>(resources_allocator);
+	video_session_info->vk_video_operation = video_profile.videoCodecOperation;
+
+	LocalVector<VkBindVideoSessionMemoryInfoKHR> memory_infos;
+	for (VkVideoSessionMemoryRequirementsKHR memory_requirement : memory_requirements) {
+		VmaAllocationCreateInfo allocation_create_info = {};
+		allocation_create_info.flags = 0;
+		allocation_create_info.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+		allocation_create_info.requiredFlags = 0;
+		allocation_create_info.preferredFlags = 0;
+		allocation_create_info.memoryTypeBits = memory_requirement.memoryRequirements.memoryTypeBits;
+		allocation_create_info.pool = nullptr;
+		allocation_create_info.pUserData = nullptr;
+		allocation_create_info.priority = 0.0;
+
+		VmaAllocation allocation = nullptr;
+		VmaAllocationInfo allocation_info = {};
+
+		err = vmaAllocateMemory(allocator, &memory_requirement.memoryRequirements, &allocation_create_info, &allocation, &allocation_info);
+		ERR_FAIL_COND_V_MSG(err, VideoSessionID(), "vkGetVideoSessionMemoryRequirementsKHR failed with error " + itos(err) + ".");
+		video_session_info->allocation_handles.push_back(allocation);
+
+		VkBindVideoSessionMemoryInfoKHR memory;
+		memory.sType = VK_STRUCTURE_TYPE_BIND_VIDEO_SESSION_MEMORY_INFO_KHR;
+		memory.pNext = nullptr;
+		memory.memoryBindIndex = memory_requirement.memoryBindIndex;
+		memory.memory = allocation_info.deviceMemory;
+		memory.memoryOffset = allocation_info.offset;
+		memory.memorySize = allocation_info.size;
+
+		memory_infos.push_back(memory);
+	}
+
+	err = vkBindVideoSessionMemoryKHR(vk_device, video_session, memory_infos.size(), memory_infos.ptr());
+	ERR_FAIL_COND_V_MSG(err, VideoSessionID(), "vkBindVideoSessionMemoryKHR failed with error " + itos(err) + ".");
+	video_session_info->vk_session = video_session;
+
+	return RDD::VideoSessionID(video_session_info);
+}
+
+void RenderingDeviceDriverVulkan::video_session_add_h264_parameters(VideoSessionID p_video_session, Vector<VideoCodingH264SequenceParameterSet> p_sps_sets, Vector<VideoCodingH264PictureParameterSet> p_pps_sets) {
+	VideoSessionInfo *video_session_info = (VideoSessionInfo *)p_video_session.id;
+
+	TightLocalVector<StdVideoH264SequenceParameterSet> sps_sets;
+	for (VideoCodingH264SequenceParameterSet rd_sps : p_sps_sets) {
+		StdVideoH264SequenceParameterSet vk_sps = {};
+
+		vk_sps.flags.constraint_set0_flag = rd_sps.constraint_set0_flag;
+		vk_sps.flags.constraint_set1_flag = rd_sps.constraint_set1_flag;
+		vk_sps.flags.constraint_set2_flag = rd_sps.constraint_set2_flag;
+		vk_sps.flags.constraint_set3_flag = rd_sps.constraint_set3_flag;
+		vk_sps.flags.constraint_set4_flag = rd_sps.constraint_set4_flag;
+		vk_sps.flags.constraint_set5_flag = rd_sps.constraint_set5_flag;
+		vk_sps.flags.direct_8x8_inference_flag = rd_sps.direct_8x8_inference_flag;
+		vk_sps.flags.mb_adaptive_frame_field_flag = rd_sps.mb_adaptive_frame_field_flag;
+		vk_sps.flags.frame_mbs_only_flag = rd_sps.frame_mbs_only_flag;
+		vk_sps.flags.delta_pic_order_always_zero_flag = rd_sps.delta_pic_order_always_zero_flag;
+		vk_sps.flags.separate_colour_plane_flag = rd_sps.separate_colour_plane_flag;
+		vk_sps.flags.gaps_in_frame_num_value_allowed_flag = rd_sps.gaps_in_frame_num_value_allowed_flag;
+		vk_sps.flags.qpprime_y_zero_transform_bypass_flag = rd_sps.qpprime_y_zero_transform_bypass_flag;
+		vk_sps.flags.frame_cropping_flag = rd_sps.frame_cropping_flag;
+		vk_sps.flags.seq_scaling_matrix_present_flag = rd_sps.seq_scaling_matrix_present_flag;
+		vk_sps.flags.vui_parameters_present_flag = rd_sps.vui_parameters_present_flag;
+
+		vk_sps.profile_idc = StdVideoH264ProfileIdc(rd_sps.profile_idc);
+		switch (rd_sps.level_idc) {
+			case 10: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_1_0;
+			} break;
+
+			case 11: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_1_1;
+			} break;
+
+			case 12: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_1_2;
+			} break;
+
+			case 13: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_1_3;
+			} break;
+
+			case 20: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_2_0;
+			} break;
+
+			case 21: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_2_1;
+			} break;
+
+			case 22: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_2_2;
+			} break;
+
+			case 30: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_3_0;
+			} break;
+
+			case 31: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_3_1;
+			} break;
+
+			case 32: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_3_2;
+			} break;
+
+			case 40: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_4_0;
+			} break;
+
+			case 41: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_4_1;
+			} break;
+
+			case 42: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_4_2;
+			} break;
+
+			case 50: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_5_0;
+			} break;
+
+			case 51: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_5_1;
+			} break;
+
+			case 52: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_5_2;
+			} break;
+
+			case 60: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_6_0;
+			} break;
+
+			case 61: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_6_1;
+			} break;
+
+			case 62: {
+				vk_sps.level_idc = STD_VIDEO_H264_LEVEL_IDC_6_2;
+			} break;
+
+			default: {
+				ERR_PRINT(vformat("Invalid level %d", rd_sps.level_idc));
+			}
+		}
+
+		vk_sps.chroma_format_idc = StdVideoH264ChromaFormatIdc(rd_sps.chroma_format_idc);
+
+		vk_sps.seq_parameter_set_id = rd_sps.seq_parameter_set_id;
+
+		vk_sps.bit_depth_luma_minus8 = rd_sps.bit_depth_luma_minus8;
+		vk_sps.bit_depth_chroma_minus8 = rd_sps.bit_depth_chroma_minus8;
+
+		vk_sps.log2_max_frame_num_minus4 = rd_sps.log2_max_frame_num_minus4;
+		vk_sps.pic_order_cnt_type = StdVideoH264PocType(rd_sps.pic_order_cnt_type);
+
+		// H.264 POC type 0
+		vk_sps.log2_max_pic_order_cnt_lsb_minus4 = rd_sps.log2_max_pic_order_cnt_lsb_minus4;
+
+		// H.264 POC type 1
+		vk_sps.offset_for_non_ref_pic = 0;
+		vk_sps.offset_for_top_to_bottom_field = 0;
+		vk_sps.num_ref_frames_in_pic_order_cnt_cycle = 0;
+		vk_sps.pOffsetForRefFrame = nullptr;
+
+		vk_sps.max_num_ref_frames = rd_sps.max_num_ref_frames;
+
+		vk_sps.pic_width_in_mbs_minus1 = rd_sps.pic_width_in_mbs_minus1;
+		vk_sps.pic_height_in_map_units_minus1 = rd_sps.pic_height_in_map_units_minus1;
+
+		vk_sps.frame_crop_left_offset = rd_sps.frame_crop_left_offset;
+		vk_sps.frame_crop_right_offset = rd_sps.frame_crop_right_offset;
+		vk_sps.frame_crop_top_offset = rd_sps.frame_crop_top_offset;
+		vk_sps.frame_crop_bottom_offset = rd_sps.frame_crop_bottom_offset;
+
+		// TODO scaling lists
+		vk_sps.pScalingLists = nullptr;
+
+		StdVideoH264SequenceParameterSetVui *vk_sps_vui = ALLOCA_SINGLE(StdVideoH264SequenceParameterSetVui);
+		*vk_sps_vui = {};
+		vk_sps_vui->pHrdParameters = nullptr;
+
+		vk_sps_vui->flags.aspect_ratio_info_present_flag = rd_sps.vui.aspect_ratio_info_present_flag;
+		vk_sps_vui->flags.overscan_info_present_flag = rd_sps.vui.overscan_info_present_flag;
+		vk_sps_vui->flags.overscan_appropriate_flag = rd_sps.vui.overscan_appropriate_flag;
+		vk_sps_vui->flags.video_signal_type_present_flag = rd_sps.vui.video_signal_type_present_flag;
+		vk_sps_vui->flags.video_full_range_flag = rd_sps.vui.video_full_range_flag;
+		vk_sps_vui->flags.color_description_present_flag = rd_sps.vui.color_description_present_flag;
+		vk_sps_vui->flags.chroma_loc_info_present_flag = rd_sps.vui.chroma_loc_info_present_flag;
+		vk_sps_vui->flags.timing_info_present_flag = rd_sps.vui.timing_info_present_flag;
+		vk_sps_vui->flags.fixed_frame_rate_flag = rd_sps.vui.fixed_frame_rate_flag;
+		vk_sps_vui->flags.bitstream_restriction_flag = rd_sps.vui.bitstream_restriction_flag;
+		vk_sps_vui->flags.nal_hrd_parameters_present_flag = rd_sps.vui.nal_hrd_parameters_present_flag;
+		vk_sps_vui->flags.vcl_hrd_parameters_present_flag = rd_sps.vui.vcl_hrd_parameters_present_flag;
+
+		vk_sps_vui->aspect_ratio_idc = StdVideoH264AspectRatioIdc(rd_sps.vui.aspect_ratio_idc);
+
+		vk_sps_vui->sar_width = rd_sps.vui.sar_width;
+		vk_sps_vui->sar_height = rd_sps.vui.sar_height;
+
+		vk_sps_vui->video_format = rd_sps.vui.video_format;
+
+		vk_sps_vui->colour_primaries = rd_sps.vui.colour_primaries;
+		vk_sps_vui->transfer_characteristics = rd_sps.vui.transfer_characteristics;
+		vk_sps_vui->matrix_coefficients = rd_sps.vui.matrix_coefficients;
+
+		vk_sps_vui->num_units_in_tick = rd_sps.vui.num_units_in_tick;
+		vk_sps_vui->time_scale = rd_sps.vui.time_scale;
+
+		vk_sps_vui->max_num_reorder_frames = rd_sps.vui.max_num_reorder_frames;
+		vk_sps_vui->max_dec_frame_buffering = rd_sps.vui.max_dec_frame_buffering;
+
+		vk_sps_vui->chroma_sample_loc_type_top_field = rd_sps.vui.chroma_sample_loc_type_top_field;
+		vk_sps_vui->chroma_sample_loc_type_bottom_field = rd_sps.vui.chroma_sample_loc_type_bottom_field;
+
+		vk_sps.pSequenceParameterSetVui = vk_sps_vui;
+
+		sps_sets.push_back(vk_sps);
+	}
+
+	TightLocalVector<StdVideoH264PictureParameterSet> pps_sets;
+	for (VideoCodingH264PictureParameterSet rd_pps : p_pps_sets) {
+		StdVideoH264PictureParameterSet vk_pps = {};
+
+		vk_pps.flags.transform_8x8_mode_flag = rd_pps.transform_8x8_mode_flag;
+		vk_pps.flags.redundant_pic_cnt_present_flag = rd_pps.redundant_pic_cnt_present_flag;
+		vk_pps.flags.constrained_intra_pred_flag = rd_pps.constrained_intra_pred_flag;
+		vk_pps.flags.deblocking_filter_control_present_flag = rd_pps.deblocking_filter_control_present_flag;
+		vk_pps.flags.weighted_pred_flag = rd_pps.weighted_pred_flag;
+		vk_pps.flags.bottom_field_pic_order_in_frame_present_flag = rd_pps.bottom_field_pic_order_in_frame_present_flag;
+		vk_pps.flags.entropy_coding_mode_flag = rd_pps.entropy_coding_mode_flag;
+		vk_pps.flags.pic_scaling_matrix_present_flag = rd_pps.bottom_field_pic_order_in_frame_present_flag;
+
+		vk_pps.seq_parameter_set_id = rd_pps.seq_parameter_set_id;
+		vk_pps.pic_parameter_set_id = rd_pps.pic_parameter_set_id;
+
+		vk_pps.num_ref_idx_l0_default_active_minus1 = rd_pps.num_ref_idx_l0_default_active_minus1;
+		vk_pps.num_ref_idx_l1_default_active_minus1 = rd_pps.num_ref_idx_l1_default_active_minus1;
+
+		vk_pps.weighted_bipred_idc = StdVideoH264WeightedBipredIdc(rd_pps.weighted_bipred_idc);
+
+		vk_pps.pic_init_qp_minus26 = rd_pps.pic_init_qp_minus26;
+		vk_pps.pic_init_qs_minus26 = rd_pps.pic_init_qs_minus26;
+
+		vk_pps.chroma_qp_index_offset = rd_pps.chroma_qp_index_offset;
+		vk_pps.second_chroma_qp_index_offset = rd_pps.second_chroma_qp_index_offset;
+
+		vk_pps.pScalingLists = nullptr;
+
+		pps_sets.push_back(vk_pps);
+	}
+
+	VkVideoDecodeH264SessionParametersAddInfoKHR h264_add_info = {};
+	h264_add_info.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_SESSION_PARAMETERS_ADD_INFO_KHR;
+	h264_add_info.pNext = nullptr;
+	h264_add_info.stdSPSCount = sps_sets.size();
+	h264_add_info.pStdSPSs = sps_sets.ptr();
+	h264_add_info.stdPPSCount = pps_sets.size();
+	h264_add_info.pStdPPSs = pps_sets.ptr();
+
+	if (video_session_info->vk_session_parameters == VK_NULL_HANDLE) {
+		VkVideoDecodeH264SessionParametersCreateInfoKHR h264_parameter_info = {};
+		h264_parameter_info.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_SESSION_PARAMETERS_CREATE_INFO_KHR;
+		h264_parameter_info.pNext = nullptr;
+		h264_parameter_info.maxStdSPSCount = 1;
+		h264_parameter_info.maxStdPPSCount = 1;
+		h264_parameter_info.pParametersAddInfo = &h264_add_info;
+
+		VkVideoSessionParametersCreateInfoKHR parameter_info = {};
+		parameter_info.sType = VK_STRUCTURE_TYPE_VIDEO_SESSION_PARAMETERS_CREATE_INFO_KHR;
+		parameter_info.pNext = &h264_parameter_info;
+		parameter_info.flags = 0;
+		parameter_info.videoSessionParametersTemplate = VK_NULL_HANDLE;
+		parameter_info.videoSession = video_session_info->vk_session;
+
+		VkVideoSessionParametersKHR session_parameters;
+		VkResult err = vkCreateVideoSessionParametersKHR(vk_device, &parameter_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_VIDEO_SESSION_PARAMETERS_KHR), &session_parameters);
+		if (err != VK_SUCCESS) {
+			ERR_FAIL_MSG("Failed to create parameters");
+		}
+
+		video_session_info->vk_session_parameters = session_parameters;
+	} else {
+		VkVideoSessionParametersUpdateInfoKHR update_info;
+		update_info.sType = VK_STRUCTURE_TYPE_VIDEO_SESSION_PARAMETERS_UPDATE_INFO_KHR;
+		update_info.pNext = &h264_add_info;
+		update_info.updateSequenceCount = 1;
+
+		vkUpdateVideoSessionParametersKHR(vk_device, video_session_info->vk_session_parameters, &update_info);
+	}
+}
+
+void RenderingDeviceDriverVulkan::video_session_add_av1_parameters(VideoSessionID p_video_session, VideoCodingAV1SequenceHeader &p_sequence_header) {
+	VideoSessionInfo *video_session_info = (VideoSessionInfo *)p_video_session.id;
+
+	StdVideoAV1SequenceHeader av1_sequence_header = {};
+	av1_sequence_header.flags.still_picture = p_sequence_header.still_picture_flag;
+	av1_sequence_header.flags.reduced_still_picture_header = p_sequence_header.reduced_still_picture_header_flag;
+	av1_sequence_header.flags.use_128x128_superblock = p_sequence_header.use_128x128_superblock_flag;
+	av1_sequence_header.flags.enable_filter_intra = p_sequence_header.enable_filter_intra_flag;
+	av1_sequence_header.flags.enable_intra_edge_filter = p_sequence_header.enable_intra_edge_filter_flag;
+	av1_sequence_header.flags.enable_interintra_compound = p_sequence_header.enable_interintra_compound_flag;
+	av1_sequence_header.flags.enable_masked_compound = p_sequence_header.enable_masked_compound_flag;
+	av1_sequence_header.flags.enable_warped_motion = p_sequence_header.enable_warped_motion_flag;
+	av1_sequence_header.flags.enable_dual_filter = p_sequence_header.enable_dual_filter_flag;
+	av1_sequence_header.flags.enable_order_hint = p_sequence_header.enable_order_hint_flag;
+	av1_sequence_header.flags.enable_jnt_comp = p_sequence_header.enable_jnt_comp_flag;
+	av1_sequence_header.flags.enable_ref_frame_mvs = p_sequence_header.enable_ref_frame_mvs_flag;
+	av1_sequence_header.flags.frame_id_numbers_present_flag = p_sequence_header.frame_id_numbers_present_flag;
+	av1_sequence_header.flags.enable_superres = p_sequence_header.enable_superres_flag;
+	av1_sequence_header.flags.enable_cdef = p_sequence_header.enable_cdef_flag;
+	av1_sequence_header.flags.enable_restoration = p_sequence_header.enable_restoration_flag;
+	av1_sequence_header.flags.film_grain_params_present = p_sequence_header.film_grain_params_present_flag;
+	av1_sequence_header.flags.timing_info_present_flag = p_sequence_header.timing_info_present_flag;
+	av1_sequence_header.flags.initial_display_delay_present_flag = p_sequence_header.initial_display_delay_present_flag;
+
+	av1_sequence_header.seq_profile = StdVideoAV1Profile(p_sequence_header.seq_profile);
+
+	av1_sequence_header.frame_width_bits_minus_1 = p_sequence_header.frame_width_bits_minus_1;
+	av1_sequence_header.frame_height_bits_minus_1 = p_sequence_header.frame_height_bits_minus_1;
+	av1_sequence_header.max_frame_width_minus_1 = p_sequence_header.max_frame_width_minus_1;
+	av1_sequence_header.max_frame_height_minus_1 = p_sequence_header.max_frame_height_minus_1;
+
+	av1_sequence_header.delta_frame_id_length_minus_2 = p_sequence_header.delta_frame_id_length_minus_2;
+	av1_sequence_header.additional_frame_id_length_minus_1 = p_sequence_header.additional_frame_id_length_minus_1;
+
+	av1_sequence_header.order_hint_bits_minus_1 = p_sequence_header.order_hint_bits - 1;
+
+	av1_sequence_header.seq_force_integer_mv = p_sequence_header.seq_force_integer_mv;
+	av1_sequence_header.seq_force_screen_content_tools = p_sequence_header.seq_force_screen_content_tools;
+
+	StdVideoAV1ColorConfig *vk_color_config = ALLOCA_SINGLE(StdVideoAV1ColorConfig);
+	vk_color_config->flags.mono_chrome = p_sequence_header.color_config.monochrome_flag;
+	vk_color_config->flags.color_range = p_sequence_header.color_config.color_range_flag;
+	vk_color_config->flags.separate_uv_delta_q = p_sequence_header.color_config.separate_uv_delta_q;
+	vk_color_config->flags.color_description_present_flag = p_sequence_header.color_config.color_description_present_flag;
+
+	vk_color_config->BitDepth = p_sequence_header.color_config.bit_depth;
+
+	vk_color_config->subsampling_x = p_sequence_header.color_config.subsampling_x;
+	vk_color_config->subsampling_y = p_sequence_header.color_config.subsampling_y;
+
+	vk_color_config->color_primaries = StdVideoAV1ColorPrimaries(p_sequence_header.color_config.color_primaries);
+	vk_color_config->transfer_characteristics = StdVideoAV1TransferCharacteristics(p_sequence_header.color_config.transfer_characteristics);
+	vk_color_config->matrix_coefficients = StdVideoAV1MatrixCoefficients(p_sequence_header.color_config.matrix_coefficients);
+	vk_color_config->chroma_sample_position = StdVideoAV1ChromaSamplePosition(p_sequence_header.color_config.chroma_sample_position);
+
+	av1_sequence_header.pColorConfig = vk_color_config;
+
+	av1_sequence_header.pTimingInfo = nullptr;
+
+	VkVideoDecodeAV1SessionParametersCreateInfoKHR av1_parameter_info = {};
+	av1_parameter_info.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_AV1_SESSION_PARAMETERS_CREATE_INFO_KHR;
+	av1_parameter_info.pNext = nullptr;
+	av1_parameter_info.pStdSequenceHeader = &av1_sequence_header;
+
+	VkVideoSessionParametersCreateInfoKHR parameter_info = {};
+	parameter_info.sType = VK_STRUCTURE_TYPE_VIDEO_SESSION_PARAMETERS_CREATE_INFO_KHR;
+	parameter_info.pNext = &av1_parameter_info;
+	parameter_info.flags = 0;
+	parameter_info.videoSessionParametersTemplate = VK_NULL_HANDLE;
+	parameter_info.videoSession = video_session_info->vk_session;
+
+	VkVideoSessionParametersKHR session_parameters;
+	VkResult err = vkCreateVideoSessionParametersKHR(vk_device, &parameter_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_VIDEO_SESSION_PARAMETERS_KHR), &session_parameters);
+	if (err != VK_SUCCESS) {
+		ERR_FAIL_MSG("Failed to create AV1 Session Parameters.");
+	}
+
+	video_session_info->vk_session_parameters = session_parameters;
+}
+
+void RenderingDeviceDriverVulkan::video_session_add_vp9_parameters(VideoSessionID p_video_session) {
+	// VP9 has no session parameter sets — all per-frame info is in VkVideoDecodeVP9PictureInfoKHR.
+	VideoSessionInfo *video_session_info = (VideoSessionInfo *)p_video_session.id;
+	video_session_info->vk_session_parameters = VK_NULL_HANDLE;
+}
+
+void RenderingDeviceDriverVulkan::video_session_free(VideoSessionID p_video_session) {
+	VideoSessionInfo *video_session_info = (VideoSessionInfo *)p_video_session.id;
+
+	if (video_session_info->vk_session_parameters != VK_NULL_HANDLE) {
+		vkDestroyVideoSessionParametersKHR(vk_device, video_session_info->vk_session_parameters, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_VIDEO_SESSION_PARAMETERS_KHR));
+	}
+
+	if (video_session_info->vk_session != VK_NULL_HANDLE) {
+		vkDestroyVideoSessionKHR(vk_device, video_session_info->vk_session, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_VIDEO_SESSION_KHR));
+		for (VmaAllocation allocation_handle : video_session_info->allocation_handles) {
+			vmaFreeMemory(allocator, allocation_handle);
+		}
+	}
+
+	VersatileResource::free(resources_allocator, video_session_info);
+}
+
+// TODO: [2] allow for decoding several frame slices in one vkCmdDecodeVideo
+// TODO: [3] allow for decoding several frames within one video session
+void RenderingDeviceDriverVulkan::command_video_session_decode(CommandBufferID p_cmd_buffer, VideoSessionID p_video_session, BufferID p_src_buffer, TextureID p_dst_texture, void *p_video_header, VectorView<VideoReferenceSlot> p_active_references, VideoReferenceSlot *r_target_reference) {
+	CommandBufferInfo *cmd_buffer_info = (CommandBufferInfo *)p_cmd_buffer.id;
+	VideoSessionInfo *video_session_info = (VideoSessionInfo *)p_video_session.id;
+	BufferInfo *src_buffer_info = (BufferInfo *)p_src_buffer.id;
+	TextureInfo *dst_texture_info = (TextureInfo *)p_dst_texture.id;
+
+	// TODO: is offset ever not (0, 0)? (Maybe interlaced video?)
+	VkOffset2D frame_offset = { 0, 0 };
+	VkExtent2D frame_extent = {
+		dst_texture_info->vk_create_info.extent.width,
+		dst_texture_info->vk_create_info.extent.height,
+	};
+
+	bool is_key_frame = false;
+	bool is_reference_frame = false;
+	void *video_header = nullptr;
+	void *video_slot_info = nullptr;
+	void *std_reference_info = nullptr;
+
+	// TODO: clean up
+	uint32_t offsets = 0;
+
+	VkVideoDecodeH264PictureInfoKHR h264_video_header = {};
+	VkVideoDecodeH264DpbSlotInfoKHR h264_slot_info = {};
+	StdVideoDecodeH264PictureInfo h264_picture_info = {};
+	if (video_session_info->vk_video_operation == VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR) {
+		VideoDecodeH264SliceHeader *rd_slice_header = (VideoDecodeH264SliceHeader *)p_video_header;
+
+		is_key_frame = rd_slice_header->is_intra;
+		is_reference_frame = rd_slice_header->is_reference;
+
+		StdVideoDecodeH264ReferenceInfo *h264_reference_info;
+		if (is_reference_frame) {
+			h264_reference_info = (StdVideoDecodeH264ReferenceInfo *)malloc(sizeof(StdVideoDecodeH264ReferenceInfo));
+		} else {
+			h264_reference_info = ALLOCA_SINGLE(StdVideoDecodeH264ReferenceInfo);
+		}
+
+		_rd_to_vk_h264_params(rd_slice_header, &h264_picture_info, h264_reference_info);
+
+		h264_video_header.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_PICTURE_INFO_KHR;
+		h264_video_header.pNext = nullptr;
+		h264_video_header.pStdPictureInfo = &h264_picture_info;
+		// TODO: [3] could interlaced video decode several slices at once?
+		// (non-reference frames would all decode to the same target frame)
+		h264_video_header.sliceCount = 1;
+		h264_video_header.pSliceOffsets = &offsets;
+
+		h264_slot_info.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_DPB_SLOT_INFO_KHR;
+		h264_slot_info.pNext = nullptr;
+		h264_slot_info.pStdReferenceInfo = h264_reference_info;
+
+		video_header = &h264_video_header;
+		video_slot_info = &h264_slot_info;
+		std_reference_info = h264_reference_info;
+	}
+
+	VkVideoDecodeAV1PictureInfoKHR av1_video_header = {};
+	VkVideoDecodeAV1DpbSlotInfoKHR av1_slot_info = {};
+	StdVideoDecodeAV1PictureInfo av1_picture_info = {};
+	if (video_session_info->vk_video_operation == VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR) {
+		VideoDecodeAV1Frame *rd_frame_header = (VideoDecodeAV1Frame *)p_video_header;
+
+		is_key_frame = rd_frame_header->frame_type == VIDEO_CODING_AV1_FRAME_TYPE_KEY;
+		is_reference_frame = rd_frame_header->refresh_frame_flags != 0;
+
+		StdVideoDecodeAV1ReferenceInfo *av1_reference_info;
+		if (is_reference_frame) {
+			av1_reference_info = (StdVideoDecodeAV1ReferenceInfo *)malloc(sizeof(StdVideoDecodeAV1ReferenceInfo));
+		} else {
+			av1_reference_info = ALLOCA_SINGLE(StdVideoDecodeAV1ReferenceInfo);
+		}
+
+		_rd_to_vk_av1_params(rd_frame_header, &av1_picture_info, av1_reference_info);
+
+		av1_video_header.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_AV1_PICTURE_INFO_KHR;
+		av1_video_header.pNext = nullptr;
+		av1_video_header.pStdPictureInfo = &av1_picture_info;
+
+		// TODO: unbreak AV1 decoding
+		for (uint32_t i = 0; i < VK_MAX_VIDEO_AV1_REFERENCES_PER_FRAME_KHR; i++) {
+			//size_t ref_frame = rd_frame_header->ref_frame_idx[i];
+			av1_video_header.referenceNameSlotIndices[i] = -1;
+		}
+
+		av1_video_header.frameHeaderOffset = 0;
+		av1_video_header.tileCount = 1;
+		av1_video_header.pTileOffsets = &rd_frame_header->tile_start;
+		av1_video_header.pTileSizes = &rd_frame_header->tile_size;
+
+		av1_slot_info.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_AV1_DPB_SLOT_INFO_KHR;
+		av1_slot_info.pNext = nullptr;
+		av1_slot_info.pStdReferenceInfo = av1_reference_info;
+
+		video_header = &av1_video_header;
+		video_slot_info = &av1_slot_info;
+		std_reference_info = av1_reference_info;
+	}
+
+	VkVideoDecodeVP9PictureInfoKHR vp9_video_header = {};
+	StdVideoDecodeVP9PictureInfo vp9_picture_info = {};
+	if (video_session_info->vk_video_operation == VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR) {
+		VideoDecodeVP9Frame *rd_frame_header = (VideoDecodeVP9Frame *)p_video_header;
+
+		is_key_frame = rd_frame_header->frame_type == VIDEO_CODING_VP9_KEY_FRAME;
+		is_reference_frame = rd_frame_header->refresh_frame_flags != 0;
+
+		_rd_to_vk_vp9_params(rd_frame_header, &vp9_picture_info);
+
+		vp9_video_header.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_VP9_PICTURE_INFO_KHR;
+		vp9_video_header.pNext = nullptr;
+		vp9_video_header.pStdPictureInfo = &vp9_picture_info;
+
+		// TODO: map active reference slots to LAST/GOLDEN/ALTREF correctly.
+		// VP9 ref_frame_idx[0..2] selects from the 8-slot reference pool — needs
+		// translation to active_references slot indices.
+		for (uint32_t i = 0; i < VK_MAX_VIDEO_VP9_REFERENCES_PER_FRAME_KHR; i++) {
+			vp9_video_header.referenceNameSlotIndices[i] = -1;
+		}
+
+		vp9_video_header.uncompressedHeaderOffset = 0;
+		vp9_video_header.compressedHeaderOffset = rd_frame_header->uncompressed_header_size;
+		vp9_video_header.tilesOffset = rd_frame_header->uncompressed_header_size + rd_frame_header->first_partition_size;
+
+		video_header = &vp9_video_header;
+		// VP9 has no per-slot DPB info struct.
+		video_slot_info = nullptr;
+		// VP9 has no per-frame reference info struct either.
+		std_reference_info = nullptr;
+	}
+
+	if (is_reference_frame) {
+		r_target_reference->reference_meta = std_reference_info;
+	} else {
+		r_target_reference->reference_meta = nullptr;
+	}
+
+	VkVideoPictureResourceInfoKHR setup_picture_resource_info = {};
+	setup_picture_resource_info.sType = VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR;
+	setup_picture_resource_info.pNext = nullptr;
+	setup_picture_resource_info.codedOffset = frame_offset;
+	setup_picture_resource_info.codedExtent = frame_extent;
+	setup_picture_resource_info.baseArrayLayer = 0; // TODO: is this ever useful?
+	setup_picture_resource_info.imageViewBinding = ((TextureInfo *)r_target_reference->reference_texture.id)->vk_view;
+
+	VkVideoReferenceSlotInfoKHR setup_reference_slot = {};
+	setup_reference_slot.sType = VK_STRUCTURE_TYPE_VIDEO_REFERENCE_SLOT_INFO_KHR;
+	setup_reference_slot.pNext = video_slot_info;
+	setup_reference_slot.slotIndex = -1;
+	setup_reference_slot.pPictureResource = &setup_picture_resource_info;
+
+	// Rebuild previous references.
+	// The setup target slot will always be at [0].
+	Vector<VkVideoReferenceSlotInfoKHR> reference_slots;
+	reference_slots.push_back(setup_reference_slot);
+
+	for (int64_t i = 0; i < p_active_references.size(); i++) {
+		void *next_dpb_info = nullptr;
+
+		VkVideoDecodeH264DpbSlotInfoKHR *h264_dpb_info = nullptr;
+		if (video_session_info->vk_video_operation == VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR) {
+			h264_dpb_info = ALLOCA_SINGLE(VkVideoDecodeH264DpbSlotInfoKHR);
+			h264_dpb_info->sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_DPB_SLOT_INFO_KHR;
+			h264_dpb_info->pNext = nullptr;
+			h264_dpb_info->pStdReferenceInfo = (StdVideoDecodeH264ReferenceInfo *)p_active_references[i].reference_meta;
+
+			next_dpb_info = h264_dpb_info;
+		}
+
+		VkVideoDecodeAV1DpbSlotInfoKHR *av1_dpb_info = nullptr;
+		if (video_session_info->vk_video_operation == VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR) {
+			av1_dpb_info = ALLOCA_SINGLE(VkVideoDecodeAV1DpbSlotInfoKHR);
+			av1_dpb_info->sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_AV1_DPB_SLOT_INFO_KHR;
+			av1_dpb_info->pNext = nullptr;
+			av1_dpb_info->pStdReferenceInfo = (StdVideoDecodeAV1ReferenceInfo *)p_active_references[i].reference_meta;
+
+			next_dpb_info = av1_dpb_info;
+		}
+
+		VkVideoPictureResourceInfoKHR *picture_resource_info = ALLOCA_SINGLE(VkVideoPictureResourceInfoKHR);
+		picture_resource_info->sType = VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR;
+		picture_resource_info->pNext = nullptr;
+		picture_resource_info->codedOffset = frame_offset;
+		picture_resource_info->codedExtent = frame_extent;
+		picture_resource_info->baseArrayLayer = 0; // TODO: is this ever useful?
+		picture_resource_info->imageViewBinding = ((TextureInfo *)p_active_references[i].reference_texture.id)->vk_view;
+
+		VkVideoReferenceSlotInfoKHR reference_slot = {};
+		reference_slot.sType = VK_STRUCTURE_TYPE_VIDEO_REFERENCE_SLOT_INFO_KHR;
+		reference_slot.pNext = next_dpb_info;
+		reference_slot.slotIndex = p_active_references[i].reference_index;
+		reference_slot.pPictureResource = picture_resource_info;
+		reference_slots.push_back(reference_slot);
+	}
+
+	VkVideoBeginCodingInfoKHR video_begin_info = {};
+	video_begin_info.sType = VK_STRUCTURE_TYPE_VIDEO_BEGIN_CODING_INFO_KHR;
+	video_begin_info.pNext = nullptr;
+	video_begin_info.flags = 0;
+	video_begin_info.videoSession = video_session_info->vk_session;
+	video_begin_info.videoSessionParameters = video_session_info->vk_session_parameters;
+	video_begin_info.referenceSlotCount = reference_slots.size();
+	video_begin_info.pReferenceSlots = reference_slots.ptr();
+
+	// TODO: [2] non-reference frames do not change the video begin info
+	// Could we execute several vkCmdVideoDecodes within one video session?
+	vkCmdBeginVideoCodingKHR(cmd_buffer_info->vk_command_buffer, &video_begin_info);
+
+	if (is_key_frame) {
+		VkVideoCodingControlInfoKHR video_control_info = {};
+		video_control_info.sType = VK_STRUCTURE_TYPE_VIDEO_CODING_CONTROL_INFO_KHR;
+		video_control_info.pNext = nullptr;
+		video_control_info.flags = VK_VIDEO_CODING_CONTROL_RESET_BIT_KHR;
+
+		vkCmdControlVideoCodingKHR(cmd_buffer_info->vk_command_buffer, &video_control_info);
+	}
+
+	VkVideoPictureResourceInfoKHR dst_picture_resource_info = {};
+	dst_picture_resource_info.sType = VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR;
+	dst_picture_resource_info.pNext = nullptr;
+	dst_picture_resource_info.codedOffset = frame_offset;
+	dst_picture_resource_info.codedExtent = frame_extent;
+	dst_picture_resource_info.baseArrayLayer = 0; // TODO: is this ever useful?
+	dst_picture_resource_info.imageViewBinding = dst_texture_info->vk_view;
+
+	VkVideoReferenceSlotInfoKHR target_reference_slot = {};
+	target_reference_slot.sType = VK_STRUCTURE_TYPE_VIDEO_REFERENCE_SLOT_INFO_KHR;
+	target_reference_slot.pNext = video_slot_info;
+	target_reference_slot.slotIndex = r_target_reference->reference_index;
+	target_reference_slot.pPictureResource = &setup_picture_resource_info;
+
+	VkVideoDecodeInfoKHR video_decode_info = {};
+	video_decode_info.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_INFO_KHR;
+	video_decode_info.pNext = video_header;
+	video_decode_info.flags = 0;
+	video_decode_info.srcBuffer = src_buffer_info->vk_buffer;
+	video_decode_info.srcBufferOffset = 0;
+	video_decode_info.srcBufferRange = src_buffer_info->size;
+	video_decode_info.dstPictureResource = dst_picture_resource_info;
+	video_decode_info.pSetupReferenceSlot = &target_reference_slot;
+	video_decode_info.referenceSlotCount = reference_slots.size() - 1;
+	video_decode_info.pReferenceSlots = reference_slots.ptr() + 1;
+
+	vkCmdDecodeVideoKHR(cmd_buffer_info->vk_command_buffer, &video_decode_info);
+
+	VkVideoEndCodingInfoKHR video_end_info = {};
+	video_end_info.sType = VK_STRUCTURE_TYPE_VIDEO_END_CODING_INFO_KHR;
+	video_end_info.pNext = nullptr;
+	video_end_info.flags = 0;
+
+	vkCmdEndVideoCodingKHR(cmd_buffer_info->vk_command_buffer, &video_end_info);
+}
+
 /**************/
 /**** MISC ****/
 /**************/
@@ -7088,7 +8501,11 @@ void RenderingDeviceDriverVulkan::set_object_name(ObjectType p_type, ID p_driver
 			_set_object_name(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)tex_info->vk_view, p_name + " View");
 		} break;
 		case OBJECT_TYPE_SAMPLER: {
-			_set_object_name(VK_OBJECT_TYPE_SAMPLER, p_driver_id.id, p_name);
+			const SamplerInfo *sampler_info = (const SamplerInfo *)p_driver_id.id;
+			_set_object_name(VK_OBJECT_TYPE_SAMPLER, (uint64_t)sampler_info->vk_sampler, p_name);
+			if (sampler_info->vk_ycbcr_conversion) {
+				_set_object_name(VK_OBJECT_TYPE_SAMPLER_YCBCR_CONVERSION, (uint64_t)sampler_info->vk_ycbcr_conversion, p_name + "YCbCr Conversion");
+			}
 		} break;
 		case OBJECT_TYPE_BUFFER: {
 			const BufferInfo *buf_info = (const BufferInfo *)p_driver_id.id;
@@ -7117,6 +8534,10 @@ void RenderingDeviceDriverVulkan::set_object_name(ObjectType p_type, ID p_driver
 		} break;
 		case OBJECT_TYPE_RAYTRACING_PIPELINE: {
 			_set_object_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)p_driver_id.id, p_name);
+		} break;
+		case OBJECT_TYPE_VIDEO_SESSION: {
+			const VideoSessionInfo *video_session = (const VideoSessionInfo *)p_driver_id.id;
+			_set_object_name(VK_OBJECT_TYPE_VIDEO_SESSION_KHR, (uint64_t)video_session->vk_session, p_name + " Video Session");
 		} break;
 		default: {
 			DEV_ASSERT(false);
@@ -7358,6 +8779,14 @@ const RDD::FragmentShadingRateCapabilities &RenderingDeviceDriverVulkan::get_fra
 
 const RDD::FragmentDensityMapCapabilities &RenderingDeviceDriverVulkan::get_fragment_density_map_capabilities() {
 	return fdm_capabilities;
+}
+
+// TODO: cache based on VideoProfile?
+const RDD::VideoCapabilities RenderingDeviceDriverVulkan::get_video_capabilities(const VideoProfile &p_profile, void *r_operation_capabilities, void *r_codec_capabilites) {
+	VkVideoProfileInfoKHR vk_profile;
+	_rd_to_vk_video_profile(p_profile, &vk_profile);
+
+	return _video_profile_get_video_capabilities(vk_profile, r_operation_capabilities, r_codec_capabilites);
 }
 
 String RenderingDeviceDriverVulkan::get_api_name() const {
