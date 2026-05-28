@@ -392,12 +392,17 @@ void MediaFoundationBackend::_on_video_sample(DWORD dwStreamFlags, IMFSample *pS
 		return;
 	}
 
-	// Zero-copy fast path: when the MFT delivers the decoded NV12 surface
-	// as an IMFDXGIBuffer-backed sample, import it into Vulkan via the
-	// D3D11VulkanBridge with a single GPU-to-GPU CopySubresourceRegion.
-	// Falls through to CPU staging when the bridge isn't available (no
-	// shared adapter LUID, external-memory extensions not loaded, or the
-	// MFT didn't produce a DXGI-backed buffer).
+	// TODO(zero-copy): re-enable the IMFDXGIBuffer fast path once
+	// Godot's RenderingDevice::texture_create_shared supports per-plane
+	// views from multi-planar VkImages (G8_B8R8_2PLANE_420_UNORM →
+	// R8_UNORM + R8G8_UNORM views via VK_IMAGE_ASPECT_PLANE_0/1).
+	// Current behaviour: texture_create_shared returns superficially
+	// valid RIDs that fail to bind in uniform sets, producing green
+	// screen + "Attempted to free invalid ID" errors on pool teardown.
+	// The bridge init + pool infrastructure is kept alive so the WMF
+	// source reader still gets an IMFDXGIDeviceManager — hardware MFTs
+	// accelerate decode without the zero-copy import.
+#if 0
 	if (bridge.is_valid() && bridge->is_available()) {
 		IMFMediaBuffer *raw_buffer = nullptr;
 		if (SUCCEEDED(pSample->GetBufferByIndex(0, &raw_buffer)) && raw_buffer) {
@@ -429,7 +434,9 @@ void MediaFoundationBackend::_on_video_sample(DWORD dwStreamFlags, IMFSample *pS
 			raw_buffer->Release();
 		}
 	}
-	// Zero-copy path consumed the sample — nothing to stage.
+#endif
+	// CPU staging path — always used when the zero-copy bridge is
+	// disabled (see #if 0 above).
 	static int cpu_trace = 0;
 	if (cpu_trace < 5) {
 		print_verbose("native_media: WMF CPU staging path frame " + itos(cpu_trace));

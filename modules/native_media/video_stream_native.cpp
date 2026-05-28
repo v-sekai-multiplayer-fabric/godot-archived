@@ -287,8 +287,6 @@ void VideoStreamPlaybackNative::_present_imported(RID p_imported_nv12_rid) {
 	const uint32_t w = video_info.width;
 	const uint32_t h = video_info.height;
 
-	// VkImageAspectFlagBits — kept as literals so the module doesn't
-	// pin a compile-time dependency on vulkan.h.
 	constexpr uint32_t VK_IMAGE_ASPECT_PLANE_0 = 0x00000010;
 	constexpr uint32_t VK_IMAGE_ASPECT_PLANE_1 = 0x00000020;
 
@@ -329,6 +327,8 @@ void VideoStreamPlaybackNative::_present_imported(RID p_imported_nv12_rid) {
 			rd_imported_source = RID();
 			return;
 		}
+
+		print_verbose("native_media: _present_imported per-plane views built successfully.");
 
 		// Build a uniform set binding the per-plane views to the same
 		// ycbcr_sampler compute pipeline used by the CPU staging path.
