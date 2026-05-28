@@ -1789,8 +1789,13 @@ RID RenderingDevice::texture_create_shared(const TextureView &p_view, RID p_with
 	} else {
 		ERR_FAIL_INDEX_V(p_view.format_override, DATA_FORMAT_MAX, RID());
 
-		ERR_FAIL_COND_V_MSG(!texture.allowed_shared_formats.has(p_view.format_override), RID(),
-				"Format override is not in the list of allowed shareable formats for original texture.");
+		// When aspect_mask is set the caller is requesting a per-plane view
+		// of a multi-planar image — allowed_shared_formats tracks whole-image
+		// compatible formats, not per-plane single-plane formats.
+		if (p_view.aspect_mask == 0) {
+			ERR_FAIL_COND_V_MSG(!texture.allowed_shared_formats.has(p_view.format_override), RID(),
+					"Format override is not in the list of allowed shareable formats for original texture.");
+		}
 		tv.format = p_view.format_override;
 		create_shared = driver->texture_can_make_shared_with_format(texture.driver_id, p_view.format_override, raw_reintepretation);
 	}
@@ -1798,6 +1803,7 @@ RID RenderingDevice::texture_create_shared(const TextureView &p_view, RID p_with
 	tv.swizzle_g = p_view.swizzle_g;
 	tv.swizzle_b = p_view.swizzle_b;
 	tv.swizzle_a = p_view.swizzle_a;
+	tv.aspect_mask = p_view.aspect_mask;
 
 	if (create_shared) {
 		texture.driver_id = driver->texture_create_shared(texture.driver_id, tv);

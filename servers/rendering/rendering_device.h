@@ -442,6 +442,7 @@ public:
 		TextureSwizzle swizzle_g = TEXTURE_SWIZZLE_G;
 		TextureSwizzle swizzle_b = TEXTURE_SWIZZLE_B;
 		TextureSwizzle swizzle_a = TEXTURE_SWIZZLE_A;
+		uint32_t aspect_mask = 0; // 0 = inherit; non-zero overrides subresourceRange.aspectMask.
 
 		bool operator==(const TextureView &p_other) const {
 			if (format_override != p_other.format_override) {
@@ -453,6 +454,8 @@ public:
 			} else if (swizzle_b != p_other.swizzle_b) {
 				return false;
 			} else if (swizzle_a != p_other.swizzle_a) {
+				return false;
+			} else if (aspect_mask != p_other.aspect_mask) {
 				return false;
 			} else {
 				return true;
