@@ -392,14 +392,12 @@ void MediaFoundationBackend::_on_video_sample(DWORD dwStreamFlags, IMFSample *pS
 		return;
 	}
 
-	// TODO(zero-copy): re-enable the IMFDXGIBuffer fast path once
-	// VideoStreamPlaybackNative routes the imported NV12 RID through the
-	// ycbcr_sampler compute shader (right now update() only consumes the
-	// CPU-bytes queue, so any sample taken by the fast path is silently
-	// swallowed and decode_video_frame returns ERR_BUSY forever).
-	// Path #if 0'd rather than deleted so the import wiring stays compiled
-	// — task #20 turns this back on.
-#if 0
+	// Zero-copy fast path: when the MFT delivers the decoded NV12 surface
+	// as an IMFDXGIBuffer-backed sample, import it into Vulkan via the
+	// D3D11VulkanBridge with a single GPU-to-GPU CopySubresourceRegion.
+	// Falls through to CPU staging when the bridge isn't available (no
+	// shared adapter LUID, external-memory extensions not loaded, or the
+	// MFT didn't produce a DXGI-backed buffer).
 	if (bridge.is_valid() && bridge->is_available()) {
 		IMFMediaBuffer *raw_buffer = nullptr;
 		if (SUCCEEDED(pSample->GetBufferByIndex(0, &raw_buffer)) && raw_buffer) {
@@ -431,8 +429,7 @@ void MediaFoundationBackend::_on_video_sample(DWORD dwStreamFlags, IMFSample *pS
 			raw_buffer->Release();
 		}
 	}
-#endif
-
+	// Zero-copy path consumed the sample — nothing to stage.
 	static int cpu_trace = 0;
 	if (cpu_trace < 5) {
 		print_verbose("native_media: WMF CPU staging path frame " + itos(cpu_trace));

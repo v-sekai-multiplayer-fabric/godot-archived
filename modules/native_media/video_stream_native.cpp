@@ -253,16 +253,7 @@ void VideoStreamPlaybackNative::_present_nv12(const uint8_t *p_y, const uint8_t 
 	const uint32_t w = video_info.width;
 	const uint32_t h = video_info.height;
 
-	// TODO(zero-copy): swap these texture_update calls for a
-	// RenderingDevice::texture_create_from_extension import of the OS
-	// decoder's GPU surface. On Windows this is the ID3D11Texture2D produced
-	// by a hardware MFT under IMFDXGIDeviceManager, shared into Vulkan via
-	// VK_KHR_external_memory_win32. On Linux it's a VA-API surface exported
-	// as a DMA-BUF (VK_EXT_external_memory_dma_buf). On macOS / iOS, a
-	// CVPixelBuffer's IOSurface bridged to MTLTexture. On Android, an
-	// AHardwareBuffer (VK_ANDROID_external_memory_android_hardware_buffer).
-	// The current CPU staging path is fine up to ~4K; at 8K we burn memory
-	// bandwidth (see feedback_video-perf-8k).
+	// CPU staging upload (used when the zero-copy bridge is unavailable).
 	Vector<uint8_t> y_bytes;
 	y_bytes.resize(w * h);
 	memcpy(y_bytes.ptrw(), p_y, w * h);
@@ -535,13 +526,21 @@ void VideoStreamPlaybackNative::update(double p_delta) {
 			: 1.0 / 30.0;
 
 	while (playback_position >= pending_pts) {
-		// TODO: prefer decode_video_frame_imported once _present_imported
-		// runs the imported NV12 multi-planar VkImage through the
-		// ycbcr_sampler compute shader. Direct Texture2DRD wrap of an
-		// imported NV12 multi-planar image shows up as garbage because the
-		// canvas pipeline samples it as if it were RGBA. Forcing the CPU
-		// staging path keeps the picture correct until that's wired.
 		double pts = 0.0;
+
+		// Prefer zero-copy imported NV12 when the backend has a GPU RID.
+		// _present_imported creates per-plane Vulkan views into the
+		// D3D11-shared image and dispatches the ycbcr_sampler compute
+		// shader — one GPU-to-GPU copy, no CPU staging.
+		RID imported = backend->decode_video_frame_imported(&pts);
+		if (imported.is_valid()) {
+			_present_imported(imported);
+			pending_pts = pts > 0.0 ? pts + frame_interval : pending_pts + frame_interval;
+			continue;
+		}
+
+		// Fall back to CPU staging when the bridge isn't active on this
+		// system or the MFT delivered a non-DXGI sample.
 		Error err = backend->decode_video_frame(&nv12_scratch, &pts);
 		if (err == ERR_BUSY) {
 			break;
