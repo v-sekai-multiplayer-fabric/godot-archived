@@ -32,29 +32,13 @@
 
 #include "core/os/memory.h"
 
-#if defined(WINDOWS_ENABLED)
+#ifdef WINDOWS_ENABLED
 #include "backends/mediafoundation/mediafoundation_backend.h"
-#elif defined(LINUXBSD_ENABLED)
-#include "backends/gstreamer/gstreamer_backend.h"
-#elif defined(MACOS_ENABLED) || defined(IOS_ENABLED)
-#include "backends/avfoundation/avfoundation_backend.h"
-#elif defined(ANDROID_ENABLED)
-#include "backends/mediacodec/mediacodec_backend.h"
-#elif defined(WEB_ENABLED)
-#include "backends/webcodecs/webcodecs_backend.h"
 #endif
 
 NativeMediaBackend *NativeMediaBackend::create() {
-#if defined(WINDOWS_ENABLED)
+#ifdef WINDOWS_ENABLED
 	return memnew(MediaFoundationBackend);
-#elif defined(LINUXBSD_ENABLED)
-	return memnew(GStreamerBackend);
-#elif defined(MACOS_ENABLED) || defined(IOS_ENABLED)
-	return memnew(AVFoundationBackend);
-#elif defined(ANDROID_ENABLED)
-	return memnew(MediaCodecBackend);
-#elif defined(WEB_ENABLED)
-	return memnew(WebCodecsBackend);
 #else
 	return nullptr;
 #endif
