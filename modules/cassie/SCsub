@@ -25,6 +25,11 @@ env_cassie.Append(CPPDEFINES=[
 
 # --- Source files ---
 mwt_sources = Glob("#thirdparty/multipolygon_triangulator/*.cpp")
-sources = ["register_types.cpp"] + Glob("src/*.cpp") + mwt_sources
+sources = (["register_types.cpp"]
+    + Glob("src/*.cpp")
+    + Glob("src/curves/*.cpp")
+    + Glob("src/sketch/*.cpp")
+    + Glob("src/constraints/*.cpp")
+    + mwt_sources)
 
 env_cassie.add_source_files(env.modules_sources, sources)

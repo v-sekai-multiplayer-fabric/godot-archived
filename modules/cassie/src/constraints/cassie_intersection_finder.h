@@ -1,0 +1,54 @@
+#pragma once
+
+#include "cassie_intersection_constraint.h"
+#include "cassie_mirror_plane_constraint.h"
+
+#include "../sketch/cassie_final_stroke.h"
+
+#include "core/math/plane.h"
+#include "core/math/vector3.h"
+#include "core/templates/local_vector.h"
+#include "core/templates/vector.h"
+#include "core/variant/callable.h"
+#include "core/variant/typed_array.h"
+#include "scene/resources/curve.h"
+
+// Tier 2 constraint detection helpers.
+// Free functions in the global namespace, matching the cassie_remesh /
+// cassie_fit_curve style established in modules/cassie/src/.
+
+// Walks p_new tessellated into a polyline, then for each existing stroke
+// tessellated similarly, finds segment-segment proximities below
+// p_proximity_threshold and emits one IntersectionConstraint per cluster.
+// When an intersection lies within p_snap_to_node_threshold of an anchor
+// on the existing curve, snap-to-node is recorded on the constraint.
+TypedArray<CassieIntersectionConstraint> cassie_find_intersections(
+		const Ref<Curve3D> &p_new,
+		const TypedArray<CassieFinalStroke> &p_existing,
+		real_t p_proximity_threshold,
+		real_t p_snap_to_node_threshold,
+		int p_tessellate_max_stages = 5,
+		real_t p_tessellate_tolerance = 0.05f);
+
+// If the new curve crosses the mirror plane within p_proximity_threshold of
+// the plane (segment endpoints straddle the plane within tolerance),
+// returns a single MirrorPlaneConstraint at the crossing point. Otherwise
+// returns null.
+Ref<CassieMirrorPlaneConstraint> cassie_detect_mirror_plane_intersection(
+		const Ref<Curve3D> &p_new,
+		const Plane &p_mirror,
+		real_t p_proximity_threshold,
+		int p_tessellate_max_stages = 5,
+		real_t p_tessellate_tolerance = 0.05f);
+
+// Surface-proximity detection. p_patch_projection_callback is a Callable
+// of the form `func(Vector3 point) -> Dictionary { "on_surface": bool,
+// "patch_id": int, "projected": Vector3 }`. Returns a list of patch IDs the
+// stroke entered along with the entry positions; the Tier 2 implementation
+// is conservative and only fires one event per contiguous run of samples on
+// the same patch.
+TypedArray<Vector3> cassie_detect_surface_proximity(
+		const Ref<Curve3D> &p_new,
+		const Callable &p_patch_projection_callback,
+		int p_tessellate_max_stages = 5,
+		real_t p_tessellate_tolerance = 0.05f);

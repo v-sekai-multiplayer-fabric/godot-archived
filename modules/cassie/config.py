@@ -6,8 +6,14 @@ def configure(env):
 
 def get_doc_classes():
     return [
+        "CassieConstraint",
+        "CassieFinalStroke",
+        "CassieInputStroke",
+        "CassieIntersectionConstraint",
+        "CassieMirrorPlaneConstraint",
         "CassiePath3D",
         "CassieSurface",
+        "CassieSurfaceConstraint",
         "CassieTriangulator",
         "IntrinsicTriangulation",
         "PolygonTriangulation",

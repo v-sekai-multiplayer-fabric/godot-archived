@@ -1,0 +1,308 @@
+#include "cassie_curve_fit.h"
+
+#include "rdp_simplify.h"
+
+#include "core/templates/vector.h"
+
+namespace {
+
+// Internal absolute-coordinate cubic Bezier. Mirrors the Cassie CubicBezier
+// class. Storage is kept private to this file; output curves are emitted as
+// Godot Curve3D via the anchor + offset conversion (see header).
+struct CubicBezier {
+	Vector3 p0;
+	Vector3 p1;
+	Vector3 p2;
+	Vector3 p3;
+
+	// Polynomial coefficients for fast eval: B(t) = c0 + c1 t + c2 t^2 + c3 t^3.
+	Vector3 c0;
+	Vector3 c1;
+	Vector3 c2;
+	Vector3 c3;
+
+	void update() {
+		c0 = p0;
+		c1 = real_t(3.0) * (p1 - p0);
+		c2 = real_t(3.0) * (p0 - real_t(2.0) * p1 + p2);
+		c3 = -p0 + real_t(3.0) * p1 - real_t(3.0) * p2 + p3;
+	}
+
+	CubicBezier() = default;
+	CubicBezier(const Vector3 &v0, const Vector3 &v1, const Vector3 &v2, const Vector3 &v3) :
+			p0(v0), p1(v1), p2(v2), p3(v3) {
+		update();
+	}
+
+	Vector3 calculate(real_t t) const {
+		const real_t t2 = t * t;
+		const real_t t3 = t2 * t;
+		return c0 + c1 * t + c2 * t2 + c3 * t3;
+	}
+
+	Vector3 derivative1(real_t t) const {
+		const real_t t2 = t * t;
+		return c1 + real_t(2.0) * c2 * t + real_t(3.0) * c3 * t2;
+	}
+
+	Vector3 derivative2(real_t t) const {
+		return real_t(2.0) * c2 + real_t(6.0) * c3 * t;
+	}
+};
+
+// Chord-length parameterisation: u[i] = cumulative chord distance / total.
+// Result spans [0, 1] with u[0] = 0 and u[N-1] = 1.
+static void chord_length_parameterize(const Vector<Vector3> &p_points, Vector<real_t> &r_u) {
+	const int n = p_points.size();
+	r_u.resize(n);
+	real_t *u = r_u.ptrw();
+	u[0] = 0.0;
+	for (int i = 1; i < n; ++i) {
+		u[i] = u[i - 1] + p_points[i].distance_to(p_points[i - 1]);
+	}
+	const real_t total = u[n - 1];
+	if (total > 0.0) {
+		const real_t inv = real_t(1.0) / total;
+		for (int i = 1; i < n; ++i) {
+			u[i] *= inv;
+		}
+	}
+}
+
+// Generate a single cubic Bezier fitting the data via the 2x2 Cramer
+// normal-equation solve. Mirrors BezierCurve.GenerateBezier.
+static CubicBezier generate_bezier(const Vector<Vector3> &p_points, const Vector<real_t> &p_u,
+		const Vector3 &p_tangent_a, const Vector3 &p_tangent_b) {
+	const int n = p_points.size();
+	const Vector3 p0 = p_points[0];
+	const Vector3 p3 = p_points[n - 1];
+
+	const CubicBezier baseline(p0, p0, p3, p3);
+
+	real_t c00 = 0.0, c01 = 0.0, c11 = 0.0;
+	real_t x0 = 0.0, x1 = 0.0;
+
+	for (int i = 0; i < n; ++i) {
+		const real_t ui = p_u[i];
+		const real_t omu = real_t(1.0) - ui;
+		const Vector3 a1 = p_tangent_a * (real_t(3.0) * omu * omu * ui);
+		const Vector3 a2 = p_tangent_b * (real_t(3.0) * ui * ui * omu);
+		c00 += a1.dot(a1);
+		c01 += a1.dot(a2);
+		c11 += a2.dot(a2);
+		const Vector3 tmp = p_points[i] - baseline.calculate(ui);
+		x0 += a1.dot(tmp);
+		x1 += a2.dot(tmp);
+	}
+
+	const real_t det = c00 * c11 - c01 * c01;
+	const real_t det_x = c00 * x1 - c01 * x0;
+	const real_t det_y = x0 * c11 - x1 * c01;
+
+	const real_t seg_length = p0.distance_to(p3);
+	const real_t epsilon = real_t(1e-5) * seg_length;
+
+	real_t alpha_a = 0.0;
+	real_t alpha_b = 0.0;
+	bool fallback = false;
+	if (Math::is_zero_approx(det)) {
+		fallback = true;
+	} else {
+		alpha_a = det_y / det;
+		alpha_b = det_x / det;
+		if (alpha_a < epsilon || alpha_b < epsilon) {
+			fallback = true;
+		}
+	}
+
+	Vector3 p1, p2;
+	if (fallback) {
+		const real_t third = seg_length / real_t(3.0);
+		p1 = p0 + p_tangent_a * third;
+		p2 = p3 + p_tangent_b * third;
+	} else {
+		p1 = p0 + p_tangent_a * alpha_a;
+		p2 = p3 + p_tangent_b * alpha_b;
+	}
+
+	return CubicBezier(p0, p1, p2, p3);
+}
+
+// Max fit error and the index where it occurs. Mirrors ComputeMaxError.
+static void compute_max_error(const Vector<Vector3> &p_points, const CubicBezier &p_b,
+		const Vector<real_t> &p_u, real_t &r_max_dist, int &r_split_index) {
+	const int n = p_points.size();
+	r_max_dist = 0.0;
+	r_split_index = n / 2;
+	for (int i = 0; i < n; ++i) {
+		const real_t d = p_b.calculate(p_u[i]).distance_to(p_points[i]);
+		if (d > r_max_dist) {
+			r_max_dist = d;
+			r_split_index = i;
+		}
+	}
+}
+
+// Newton-Raphson reparameterisation pass. Mirrors BezierCurve.Reparameterize.
+static void reparameterize(const CubicBezier &p_b, const Vector<Vector3> &p_points,
+		const Vector<real_t> &p_u, Vector<real_t> &r_u2) {
+	const int n = p_points.size();
+	r_u2.resize(n);
+	real_t *u2 = r_u2.ptrw();
+	for (int i = 0; i < n; ++i) {
+		const real_t ui = p_u[i];
+		const Vector3 d = p_b.calculate(ui) - p_points[i];
+		const Vector3 q1 = p_b.derivative1(ui);
+		const Vector3 q2 = p_b.derivative2(ui);
+		const real_t num = d.x * q1.x + d.y * q1.y + d.z * q1.z;
+		const real_t den = q1.x * q1.x + q1.y * q1.y + q1.z * q1.z + d.x * q2.x + d.y * q2.y + d.z * q2.z;
+		u2[i] = Math::is_zero_approx(den) ? ui : ui - (num / den);
+	}
+}
+
+// Recursive Schneider fit. Mirrors the recursive BezierCurve.FitCurve overload.
+static void fit_curve_recursive(const Vector<Vector3> &p_points, const Vector3 &p_tangent_a,
+		const Vector3 &p_tangent_b, float p_error, Vector<CubicBezier> &r_out) {
+	const int n = p_points.size();
+	if (n < 2) {
+		return;
+	}
+	if (n == 2) {
+		r_out.push_back(CubicBezier(p_points[0], p_points[0], p_points[1], p_points[1]));
+		return;
+	}
+	if (n == 3) {
+		r_out.push_back(CubicBezier(p_points[0], p_points[1], p_points[1], p_points[2]));
+		return;
+	}
+
+	const int max_iter = 20;
+
+	Vector<real_t> u;
+	chord_length_parameterize(p_points, u);
+
+	CubicBezier b = generate_bezier(p_points, u, p_tangent_a, p_tangent_b);
+
+	real_t max_err = 0.0;
+	int split = 0;
+	compute_max_error(p_points, b, u, max_err, split);
+	if (max_err < p_error) {
+		r_out.push_back(b);
+		return;
+	}
+
+	if (max_err < p_error * real_t(10.0)) {
+		for (int i = 0; i < max_iter; ++i) {
+			Vector<real_t> u2;
+			reparameterize(b, p_points, u, u2);
+			b = generate_bezier(p_points, u2, p_tangent_a, p_tangent_b);
+			compute_max_error(p_points, b, u2, max_err, split);
+			if (max_err < p_error) {
+				r_out.push_back(b);
+				return;
+			}
+			u = u2;
+		}
+	}
+
+	// Subdivide at the worst-fit point. Tangents at the split mirror across
+	// the split for G1 continuity heuristic.
+	const Vector3 t_left_local = (p_points[split - 1] - p_points[split]).normalized();
+	const Vector3 t_right_local = (p_points[split] - p_points[split + 1]).normalized();
+	const Vector3 t_split = ((t_left_local + t_right_local) * real_t(0.5)).normalized();
+	const Vector3 t_left = t_split;
+	const Vector3 t_right = -t_split;
+
+	const int left_count = split < p_points.size() - 1 ? split + 1 : split;
+	Vector<Vector3> left;
+	left.resize(left_count);
+	for (int i = 0; i < left_count; ++i) {
+		left.write[i] = p_points[i];
+	}
+	Vector<Vector3> right;
+	right.resize(n - split);
+	for (int i = 0; i < n - split; ++i) {
+		right.write[i] = p_points[split + i];
+	}
+
+	fit_curve_recursive(left, p_tangent_a, t_left, p_error, r_out);
+	fit_curve_recursive(right, t_right, p_tangent_b, p_error, r_out);
+}
+
+// Convert the absolute-coord CubicBezier segments into a Curve3D using
+// the anchor + (in/out offset) representation. See header comment for the
+// derivation of the +/- arithmetic.
+static Ref<Curve3D> build_curve3d_from_segments(const Vector<CubicBezier> &p_segs) {
+	Ref<Curve3D> curve;
+	curve.instantiate();
+	if (p_segs.is_empty()) {
+		return curve;
+	}
+
+	curve->add_point(p_segs[0].p0, Vector3(), p_segs[0].p1 - p_segs[0].p0);
+	for (int i = 0; i < p_segs.size(); ++i) {
+		const CubicBezier &b = p_segs[i];
+		// On segment boundaries past the first, set the previous anchor's out
+		// to this segment's first handle offset (P1 - P0). For the very first
+		// segment this was already done by the initial add_point above.
+		if (i > 0) {
+			curve->set_point_out(curve->get_point_count() - 1, b.p1 - b.p0);
+		}
+		curve->add_point(b.p3, b.p2 - b.p3, Vector3());
+	}
+	return curve;
+}
+
+} // namespace
+
+Ref<Curve3D> cassie_fit_line(const Vector3 &p_a, const Vector3 &p_b) {
+	Ref<Curve3D> curve;
+	curve.instantiate();
+	curve->add_point(p_a, Vector3(), Vector3());
+	curve->add_point(p_b, Vector3(), Vector3());
+	return curve;
+}
+
+Ref<Curve3D> cassie_fit_curve(const PackedVector3Array &p_points, float p_error, float p_rdp_error) {
+	const int input_n = p_points.size();
+	if (input_n < 2) {
+		return Ref<Curve3D>();
+	}
+
+	if (input_n == 2) {
+		return cassie_fit_line(p_points[0], p_points[1]);
+	}
+
+	// Dedup + RDP pre-pass on the input polyline.
+	const PackedVector3Array dedup = cassie_rdp_remove_duplicates(p_points);
+	const int dn = dedup.size();
+	if (dn < 2) {
+		return Ref<Curve3D>();
+	}
+	if (dn == 2) {
+		return cassie_fit_line(dedup[0], dedup[1]);
+	}
+
+	const PackedInt32Array keep_idx = cassie_rdp_reduce(dedup, p_rdp_error);
+	Vector<Vector3> kept;
+	kept.resize(keep_idx.size());
+	for (int i = 0; i < keep_idx.size(); ++i) {
+		kept.write[i] = dedup[keep_idx[i]];
+	}
+	const int kn = kept.size();
+	if (kn < 2) {
+		return Ref<Curve3D>();
+	}
+	if (kn == 2) {
+		return cassie_fit_line(kept[0], kept[1]);
+	}
+
+	// Endpoint tangents from the first and last kept chord.
+	const Vector3 tangent_a = (kept[1] - kept[0]).normalized();
+	const Vector3 tangent_b = (kept[kn - 2] - kept[kn - 1]).normalized();
+
+	Vector<CubicBezier> segments;
+	fit_curve_recursive(kept, tangent_a, tangent_b, p_error, segments);
+
+	return build_curve3d_from_segments(segments);
+}
