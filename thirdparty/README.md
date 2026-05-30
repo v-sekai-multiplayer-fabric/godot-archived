@@ -751,6 +751,35 @@ Patches:
 - `0003-explicit-includes.patch` ([GH-111557](https://github.com/godotengine/godot/pull/111557))
 
 
+## multipolygon_triangulator
+
+- Upstream: https://www.cse.wustl.edu/~taoju/zoum/projects/TriMultPoly/index.html (original)
+  and https://gitlab.inria.fr/D3/cassie (adaptation)
+- Version: 1.1.0 (Feb 27, 2014, original); adaptation from CASSIE CHI 2021
+- License: MPL-2.0
+
+DMWT core implements the algorithm from:
+  Ming Zou, Tao Ju, Nathan Carr — "An Algorithm for Triangulating Multiple 3D Polygons"
+  Computer Graphics Forum 32(5), Eurographics SGP 2013
+  https://www.cse.wustl.edu/~taoju/zoum/projects/TriMultPoly/index.html
+
+MingCurve and mesh refinement adapted by Tibor Stanko and Emilie Yu as part of:
+  "CASSIE: Curve And Surface Sketching in Immersive Environments", ACM CHI 2021
+  https://em-yu.github.io/research/cassie/
+
+Files extracted from upstream repository:
+
+- `Configure.h`, `Errors.h`
+- `DMWT.cpp`, `DMWT.h`, `DMWT_dot.cpp`
+- `DelaunayFaces.cpp`, `DelaunayFaces.h`
+- `EdgeInfo.cpp`, `EdgeInfo.h`
+- `MingCurve.cpp`, `MingCurve.h`
+- `Point3.cpp`, `Point3.h`
+- `TriangleInfo.cpp`, `TriangleInfo.h`
+- `Vector3.cpp`, `Vector3.h`
+- `LICENSE`
+
+
 ## miniupnpc
 
 - Upstream: https://github.com/miniupnp/miniupnp

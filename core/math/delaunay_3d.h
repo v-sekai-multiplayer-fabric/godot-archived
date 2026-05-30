@@ -35,6 +35,7 @@
 #include "core/math/vector3.h"
 #include "core/math/vector3i.h"
 #include "core/templates/a_hash_map.h"
+#include "core/templates/bit_field.h"
 #include "core/templates/list.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/vector.h"
@@ -199,7 +200,20 @@ public:
 		uint32_t points[4];
 	};
 
-	static Vector<OutputSimplex> tetrahedralize(const Vector<Vector3> &p_points) {
+	enum TetrahedralizeFlags {
+		TETRAHEDRALIZE_DEFAULT = 0,
+		// Skip grid-quantisation of input coordinates. Default-off quantisation
+		// stabilises the triangulation across wide distance ranges but erases
+		// sub-grid features; set this flag for inputs with intentional fine
+		// offsets (e.g. perturbation-based candidate-set generators).
+		TETRAHEDRALIZE_FLAG_NO_SNAP = 1 << 0,
+		// Skip the coplanar-simplex filter (0.001 tolerance). Default-off
+		// filtering strips degenerate tets that probe-baking does not want;
+		// set this flag when near-planar tets are part of the desired output.
+		TETRAHEDRALIZE_FLAG_NO_FILTER = 1 << 1,
+	};
+
+	static Vector<OutputSimplex> tetrahedralize(const Vector<Vector3> &p_points, BitField<TetrahedralizeFlags> p_flags = TETRAHEDRALIZE_DEFAULT) {
 		uint32_t point_count = p_points.size();
 		Vector3 *points = (Vector3 *)memalloc(sizeof(Vector3) * (point_count + 4));
 		const Vector3 *src_points = p_points.ptr();
@@ -222,8 +236,14 @@ public:
 			for (uint32_t i = 0; i < point_count; i++) {
 				// Scale points to the unit cube to better utilize R128 precision
 				// and quantize to stabilize triangulation over a wide range of
-				// distances.
-				points[i] = Vector3(Vector3i((src_points[i] - rect.position) / longest_axis * QUANTIZATION_MAX)) / QUANTIZATION_MAX;
+				// distances. Skip the snap step when TETRAHEDRALIZE_FLAG_NO_SNAP
+				// is set (preserves sub-grid features in the input).
+				Vector3 normalised = (src_points[i] - rect.position) / longest_axis;
+				if (p_flags.has_flag(TETRAHEDRALIZE_FLAG_NO_SNAP)) {
+					points[i] = normalised;
+				} else {
+					points[i] = Vector3(Vector3i(normalised * QUANTIZATION_MAX)) / QUANTIZATION_MAX;
+				}
 			}
 
 			const real_t delta_max = Math::sqrt(2.0) * 100.0;
@@ -368,7 +388,7 @@ public:
 					break;
 				}
 			}
-			if (invalid || simplex_is_coplanar(src_points, *simplex)) {
+			if (invalid || (!p_flags.has_flag(TETRAHEDRALIZE_FLAG_NO_FILTER) && simplex_is_coplanar(src_points, *simplex))) {
 				memdelete(simplex);
 				continue;
 			}

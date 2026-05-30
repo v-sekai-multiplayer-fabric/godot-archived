@@ -396,3 +396,8 @@ $RECYCLE.BIN/
 *.msp
 *.lnk
 *.generated.props
+
+.lake/
+
+thirdparty/geogram/build_test/
+thirdparty/pmp-library/build_test/

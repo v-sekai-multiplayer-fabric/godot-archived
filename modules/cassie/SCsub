@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""
+SCsub for CASSIE native module.
+
+Dependencies:
+  - Godot built-in Delaunay2D / Delaunay3D (core/math/) for Delaunay backend
+  - MWT (thirdparty/multipolygon_triangulator) for DMWT optimal triangulation
+  - cassie_remesh.cpp (src/) for uniform remeshing
+  No external libraries required.
+"""
+Import("env")
+
+env_cassie = env.Clone()
+
+# --- Include paths ---
+env_cassie.Append(CPPPATH=[
+    "#modules/cassie/src",
+    "#thirdparty/multipolygon_triangulator",
+])
+
+# --- Defines ---
+env_cassie.Append(CPPDEFINES=[
+    "_USE_MATH_DEFINES",
+])
+
+# --- Source files ---
+mwt_sources = Glob("#thirdparty/multipolygon_triangulator/*.cpp")
+sources = ["register_types.cpp"] + Glob("src/*.cpp") + mwt_sources
+
+env_cassie.add_source_files(env.modules_sources, sources)

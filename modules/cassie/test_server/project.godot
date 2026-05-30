@@ -1,0 +1,16 @@
+; Engine Configuration
+[application]
+config/name="CASSIE Native Test Server"
+run/main_scene="res://main.gd"
+config/features=PackedStringArray("4.4", "Forward Plus")
+# Run networking test: godot --headless -- --test-net
+run/main_loop_type="SceneTree"
+config/icon="res://icon.svg"
+
+[display]
+window/size/viewport_width=640
+window/size/viewport_height=360
+window/subwindows/embed_subwindows=false
+
+[rendering]
+renderer/rendering_method="forward_plus"
