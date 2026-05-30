@@ -16,11 +16,13 @@ env_cassie = env.Clone()
 env_cassie.Append(CPPPATH=[
     "#modules/cassie/src",
     "#thirdparty/multipolygon_triangulator",
+    "#thirdparty/eigen",
 ])
 
 # --- Defines ---
 env_cassie.Append(CPPDEFINES=[
     "_USE_MATH_DEFINES",
+    "EIGEN_MPL2_ONLY",
 ])
 
 # --- Source files ---
@@ -30,6 +32,7 @@ sources = (["register_types.cpp"]
     + Glob("src/curves/*.cpp")
     + Glob("src/sketch/*.cpp")
     + Glob("src/constraints/*.cpp")
+    + Glob("src/solver/*.cpp")
     + mwt_sources)
 
 env_cassie.add_source_files(env.modules_sources, sources)

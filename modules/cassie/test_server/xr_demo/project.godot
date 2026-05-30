@@ -1,0 +1,26 @@
+; Copyright (c) 2026 K. S. Ernest (iFire) Lee
+; SPDX-License-Identifier: MIT
+;
+; Standalone Godot project for the CASSIE XR / flatscreen demo. Launches
+; with `--path modules/cassie/test_server/xr_demo`.
+
+config_version=5
+
+[application]
+
+config/name="CASSIE XR Demo"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.4", "Forward Plus")
+
+[autoload]
+
+FlatscreenController="*res://flatscreen_controller.gd"
+
+[display]
+
+window/vsync/vsync_mode=0
+
+[xr]
+
+openxr/enabled=true
+shaders/enabled=true

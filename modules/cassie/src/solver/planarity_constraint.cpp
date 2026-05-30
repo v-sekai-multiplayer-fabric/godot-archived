@@ -1,0 +1,134 @@
+#include "planarity_constraint.h"
+
+#include "core/math/math_funcs.h"
+
+namespace cassie_solver {
+
+PlanarityConstraint::PlanarityConstraint(const Vector3 &p_normal,
+		const Vector<Vector3> &p_initial_control_points) {
+	N = p_initial_control_points.size();
+	normal[0] = double(p_normal.x);
+	normal[1] = double(p_normal.y);
+	normal[2] = double(p_normal.z);
+
+	if (N < 2) {
+		return;
+	}
+	tangent_norms2.resize(N - 1);
+	T0.resize(N - 1);
+	for (int i = 0; i < N - 1; ++i) {
+		const Vector3 t = p_initial_control_points[i + 1] - p_initial_control_points[i];
+		const Vector3 d = p_initial_control_points[i] - p_initial_control_points[i + 1];
+		tangent_norms2.write[i] = double(d.dot(d));
+		T0.write[i] = t;
+	}
+}
+
+void PlanarityConstraint::get_blocks(Eigen::MatrixXd &r_A, Eigen::VectorXd &r_b) const {
+	r_A = Eigen::MatrixXd::Zero(3 * N, 3 * N);
+	r_b = Eigen::VectorXd::Zero(3 * N);
+	if (N < 2) {
+		return;
+	}
+
+	const double eps = 1e-8;
+	const double factor = 2.0 / double(N - 1);
+
+	// 3 × 3 outer product NN[i][j] = normal[i] * normal[j].
+	double NN[9];
+	for (int i = 0; i < 3; ++i) {
+		for (int j = 0; j < 3; ++j) {
+			NN[i * 3 + j] = normal[i] * normal[j];
+		}
+	}
+
+	for (int k = 0; k < N; ++k) {
+		double b_k[3] = { 0.0, 0.0, 0.0 };
+
+		if (k < N - 1 && tangent_norms2[k] > eps) {
+			const double t0[3] = { double(T0[k].x), double(T0[k].y), double(T0[k].z) };
+			const double inv = 1.0 / tangent_norms2[k];
+			for (int i = 0; i < 3; ++i) {
+				double s = 0.0;
+				for (int j = 0; j < 3; ++j) {
+					s += NN[i * 3 + j] * t0[j];
+				}
+				b_k[i] += factor * s * inv;
+			}
+		}
+		if (k > 0 && tangent_norms2[k - 1] > eps) {
+			const double t0[3] = { double(T0[k - 1].x), double(T0[k - 1].y), double(T0[k - 1].z) };
+			const double inv = 1.0 / tangent_norms2[k - 1];
+			for (int i = 0; i < 3; ++i) {
+				double s = 0.0;
+				for (int j = 0; j < 3; ++j) {
+					s += NN[i * 3 + j] * t0[j];
+				}
+				b_k[i] -= factor * s * inv;
+			}
+		}
+
+		for (int i = 0; i < 3; ++i) {
+			for (int j = 0; j < 3; ++j) {
+				if (k < N - 1) {
+					const double inv = tangent_norms2[k] > eps ? 1.0 / tangent_norms2[k] : 0.0;
+					r_A(3 * k + i, 3 * k + j) += factor * NN[i * 3 + j] * inv;
+					r_A(3 * k + i, 3 * (k + 1) + j) -= factor * NN[i * 3 + j] * inv;
+				}
+				if (k > 0) {
+					const double inv = tangent_norms2[k - 1] > eps ? 1.0 / tangent_norms2[k - 1] : 0.0;
+					r_A(3 * k + i, 3 * k + j) += factor * NN[i * 3 + j] * inv;
+					r_A(3 * k + i, 3 * (k - 1) + j) -= factor * NN[i * 3 + j] * inv;
+				}
+			}
+			r_b(3 * k + i) = b_k[i];
+		}
+	}
+}
+
+Plane cassie_fit_plane(const Vector<Vector3> &p_points, double &r_avg_distance) {
+	r_avg_distance = 0.0;
+	const int n = p_points.size();
+	if (n < 3) {
+		return Plane(Vector3(0, 1, 0), 0.0);
+	}
+
+	// Centroid.
+	Vector3 centroid;
+	for (int i = 0; i < n; ++i) {
+		centroid += p_points[i];
+	}
+	centroid /= real_t(n);
+
+	// 3 × 3 covariance.
+	Eigen::Matrix3d cov = Eigen::Matrix3d::Zero();
+	for (int i = 0; i < n; ++i) {
+		const Vector3 d = p_points[i] - centroid;
+		const double dx = double(d.x), dy = double(d.y), dz = double(d.z);
+		cov(0, 0) += dx * dx; cov(0, 1) += dx * dy; cov(0, 2) += dx * dz;
+		cov(1, 1) += dy * dy; cov(1, 2) += dy * dz;
+		cov(2, 2) += dz * dz;
+	}
+	cov(1, 0) = cov(0, 1);
+	cov(2, 0) = cov(0, 2);
+	cov(2, 1) = cov(1, 2);
+
+	Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es(cov);
+	if (es.info() != Eigen::Success) {
+		return Plane(Vector3(0, 1, 0), 0.0);
+	}
+	const Eigen::Vector3d normal_e = es.eigenvectors().col(0); // Smallest eigenvalue.
+	const Vector3 normal(real_t(normal_e.x()), real_t(normal_e.y()), real_t(normal_e.z()));
+
+	const Plane plane(normal.normalized(), centroid);
+
+	// Average absolute distance to plane.
+	double sum = 0.0;
+	for (int i = 0; i < n; ++i) {
+		sum += double(Math::abs(plane.distance_to(p_points[i])));
+	}
+	r_avg_distance = sum / double(n);
+	return plane;
+}
+
+} // namespace cassie_solver

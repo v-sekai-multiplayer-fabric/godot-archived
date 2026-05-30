@@ -1,0 +1,122 @@
+# Copyright (c) 2026 K. S. Ernest (iFire) Lee
+# SPDX-License-Identifier: MIT
+#
+# State-machine driver that pipes finished CassieInputStrokes through
+# beautify → triangulate and pushes the result to the canvas mesh.
+# Honors [No blocking waits]: each frame advances at most one phase of one
+# stroke, so Quest 3 sketcher latency stays bounded.
+#
+# State machine:
+#   IDLE         → pop next pending stroke → FITTING
+#   FITTING      → CassieBeautifier.beautify(fit_to_constraints=false) →
+#                  produce a raw Curve3D, then move to SOLVING
+#   SOLVING      → CassieBeautifier.beautify(fit_to_constraints=true) →
+#                  resolve constraints + planarity, then move to
+#                  TRIANGULATING
+#   TRIANGULATING→ sample boundary, run CassieTriangulator, push mesh,
+#                  return to IDLE
+
+extends Node3D
+
+const IDLE := 0
+const FITTING := 1
+const SOLVING := 2
+const TRIANGULATING := 3
+
+const MAX_PENDING := 8 # Backpressure cap; new strokes past this are dropped + logged.
+
+@export var canvas: NodePath
+@export var beautifier_params: CassieBeautifierParams
+@export var hand_left_path: NodePath
+@export var hand_right_path: NodePath
+
+var _canvas: MeshInstance3D
+var _beautifier: CassieBeautifier
+var _sketch_context: CassieSketchContext
+var _pending: Array[CassieInputStroke] = []
+var _state: int = IDLE
+
+# Per-stroke working state.
+var _current_stroke: CassieInputStroke = null
+var _current_curve: Curve3D = null
+var _current_intersections: Array = []
+
+
+func _ready() -> void:
+	_canvas = get_node_or_null(canvas) as MeshInstance3D
+	_beautifier = CassieBeautifier.new()
+	_sketch_context = CassieSketchContext.new()
+	if beautifier_params == null:
+		beautifier_params = CassieBeautifierParams.new()
+	var hand_left := get_node_or_null(hand_left_path)
+	var hand_right := get_node_or_null(hand_right_path)
+	if hand_left != null and hand_left.has_signal("stroke_completed"):
+		hand_left.stroke_completed.connect(_enqueue_stroke)
+	if hand_right != null and hand_right.has_signal("stroke_completed"):
+		hand_right.stroke_completed.connect(_enqueue_stroke)
+
+
+func _enqueue_stroke(stroke: CassieInputStroke) -> void:
+	if _pending.size() >= MAX_PENDING:
+		print_verbose("[CassieXR] pending queue full; dropping stroke")
+		return
+	_pending.append(stroke)
+
+
+func _process(_delta: float) -> void:
+	match _state:
+		IDLE:
+			if _pending.is_empty():
+				return
+			_current_stroke = _pending.pop_front()
+			_state = FITTING
+		FITTING:
+			var fit := _beautifier.beautify(
+				_current_stroke, _sketch_context, beautifier_params, false, false)
+			if not fit.get("is_valid", false):
+				_reset_after_failure()
+				return
+			_current_curve = fit.get("curve", null)
+			if _current_curve == null:
+				_reset_after_failure()
+				return
+			_state = SOLVING
+		SOLVING:
+			var solved := _beautifier.beautify(
+				_current_stroke, _sketch_context, beautifier_params, true,
+				_sketch_context.mirror_enabled)
+			if solved.get("is_valid", false) and solved.get("curve", null) != null:
+				_current_curve = solved["curve"]
+				_current_intersections = solved.get("intersections", [])
+			_state = TRIANGULATING
+		TRIANGULATING:
+			_emit_triangulated()
+			_reset_after_success()
+
+
+func _emit_triangulated() -> void:
+	if _canvas == null or _current_curve == null:
+		return
+	if _current_curve.get_baked_length() <= 0.0:
+		return
+	# Tessellate evenly along arc length for the triangulator's boundary input.
+	var boundary: PackedVector3Array = _current_curve.tessellate_even_length(
+		5, max(0.01, beautifier_params.min_distance_between_anchors))
+	if boundary.size() < 3:
+		return
+	var triangulator := CassieTriangulator.new()
+	var mesh: ArrayMesh = triangulator.triangulate(boundary, beautifier_params.min_distance_between_anchors)
+	if mesh != null and _canvas.has_method("update_mesh"):
+		_canvas.update_mesh(mesh)
+
+
+func _reset_after_success() -> void:
+	_current_stroke = null
+	_current_curve = null
+	_current_intersections.clear()
+	_state = IDLE
+
+
+func _reset_after_failure() -> void:
+	print_verbose("[CassieXR] stroke rejected at state %d" % _state)
+	_reset_after_success()

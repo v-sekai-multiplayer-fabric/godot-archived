@@ -2,6 +2,8 @@
 
 #include "core/object/class_db.h"
 
+#include "cassie_beautifier.h"
+#include "cassie_beautifier_params.h"
 #include "cassie_path_3d.h"
 #include "cassie_surface.h"
 #include "cassie_triangulator.h"
@@ -14,6 +16,7 @@
 #include "polygon_triangulation.h"
 #include "sketch/cassie_final_stroke.h"
 #include "sketch/cassie_input_stroke.h"
+#include "solver/cassie_constraint_solver.h"
 
 void initialize_cassie_module(ModuleInitializationLevel p_level) {
 	ClassDB::register_class<PolygonTriangulation>();
@@ -28,6 +31,11 @@ void initialize_cassie_module(ModuleInitializationLevel p_level) {
 	ClassDB::register_class<CassieMirrorPlaneConstraint>();
 	ClassDB::register_class<CassieSurfaceConstraint>();
 	ClassDB::register_class<CassieFinalStroke>();
+	ClassDB::register_class<CassieSolverParams>();
+	ClassDB::register_class<CassieConstraintSolver>();
+	ClassDB::register_class<CassieBeautifierParams>();
+	ClassDB::register_class<CassieSketchContext>();
+	ClassDB::register_class<CassieBeautifier>();
 }
 
 void uninitialize_cassie_module(ModuleInitializationLevel p_level) {

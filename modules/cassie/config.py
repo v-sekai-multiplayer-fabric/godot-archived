@@ -6,12 +6,17 @@ def configure(env):
 
 def get_doc_classes():
     return [
+        "CassieBeautifier",
+        "CassieBeautifierParams",
         "CassieConstraint",
+        "CassieConstraintSolver",
         "CassieFinalStroke",
         "CassieInputStroke",
         "CassieIntersectionConstraint",
         "CassieMirrorPlaneConstraint",
         "CassiePath3D",
+        "CassieSketchContext",
+        "CassieSolverParams",
         "CassieSurface",
         "CassieSurfaceConstraint",
         "CassieTriangulator",
