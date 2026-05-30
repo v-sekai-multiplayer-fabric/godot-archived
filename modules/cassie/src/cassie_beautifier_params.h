@@ -24,7 +24,12 @@ class CassieBeautifierParams : public Resource {
 	float max_hook_stroke_ratio = 0.15f;
 	float min_sketching_time = 0.02f;
 	float min_stroke_size = 0.005f;
+	int max_beziers_for_solver = 15;
+	float project_to_surface_distance_threshold = 0.05f;
+	float project_to_mirror_distance_threshold = 0.05f;
+	float snap_to_existing_node_threshold = 0.01f;
 	bool planarity_allowed = true;
+	bool project_on_surface = true;
 
 protected:
 	static void _bind_methods();
@@ -64,6 +69,16 @@ public:
 	void set_min_sketching_time(float p_v) { min_sketching_time = p_v; }
 	float get_min_stroke_size() const { return min_stroke_size; }
 	void set_min_stroke_size(float p_v) { min_stroke_size = p_v; }
+	int get_max_beziers_for_solver() const { return max_beziers_for_solver; }
+	void set_max_beziers_for_solver(int p_v) { max_beziers_for_solver = p_v; }
+	float get_project_to_surface_distance_threshold() const { return project_to_surface_distance_threshold; }
+	void set_project_to_surface_distance_threshold(float p_v) { project_to_surface_distance_threshold = p_v; }
+	float get_project_to_mirror_distance_threshold() const { return project_to_mirror_distance_threshold; }
+	void set_project_to_mirror_distance_threshold(float p_v) { project_to_mirror_distance_threshold = p_v; }
+	float get_snap_to_existing_node_threshold() const { return snap_to_existing_node_threshold; }
+	void set_snap_to_existing_node_threshold(float p_v) { snap_to_existing_node_threshold = p_v; }
 	bool get_planarity_allowed() const { return planarity_allowed; }
 	void set_planarity_allowed(bool p_v) { planarity_allowed = p_v; }
+	bool get_project_on_surface() const { return project_on_surface; }
+	void set_project_on_surface(bool p_v) { project_on_surface = p_v; }
 };

@@ -263,6 +263,122 @@ Ref<Curve3D> cassie_fit_line(const Vector3 &p_a, const Vector3 &p_b) {
 	return curve;
 }
 
+namespace {
+
+// De Casteljau split of one cubic Bezier segment (a, b, c, d) at u ∈ [0, 1].
+// Returns the new control points of the left half (la..ld) and right half
+// (ra..rd). After the split, la == a, rd == d, and ld == ra is the cut
+// point on the curve.
+void cubic_split(const Vector3 &p_a, const Vector3 &p_b, const Vector3 &p_c, const Vector3 &p_d,
+		real_t p_u,
+		Vector3 &r_la, Vector3 &r_lb, Vector3 &r_lc, Vector3 &r_ld,
+		Vector3 &r_ra, Vector3 &r_rb, Vector3 &r_rc, Vector3 &r_rd) {
+	const real_t omu = real_t(1.0) - p_u;
+	const Vector3 ab = omu * p_a + p_u * p_b;
+	const Vector3 bc = omu * p_b + p_u * p_c;
+	const Vector3 cd = omu * p_c + p_u * p_d;
+	const Vector3 abc = omu * ab + p_u * bc;
+	const Vector3 bcd = omu * bc + p_u * cd;
+	const Vector3 split = omu * abc + p_u * bcd;
+	r_la = p_a;
+	r_lb = ab;
+	r_lc = abc;
+	r_ld = split;
+	r_ra = split;
+	r_rb = bcd;
+	r_rc = cd;
+	r_rd = p_d;
+}
+
+} // namespace
+
+Ref<Curve3D> cassie_curve_cut_at(const Ref<Curve3D> &p_curve, float p_t,
+		bool p_throw_before, float p_snap_threshold) {
+	Ref<Curve3D> result;
+	result.instantiate();
+	if (p_curve.is_null() || p_curve->get_point_count() < 2) {
+		return result;
+	}
+	const int n_anchors = p_curve->get_point_count();
+	const int n_segs = n_anchors - 1;
+	if (n_segs < 1) {
+		return result;
+	}
+
+	// Convert [0, 1] global t to (segment_idx, local u). Uniform anchor
+	// spacing — matches BezierCurve.ConvertPolyBezierParameter.
+	const real_t t_clamped = CLAMP(real_t(p_t), real_t(0.0), real_t(1.0));
+	int seg = Math::floor(t_clamped * real_t(n_segs));
+	if (seg >= n_segs) {
+		seg = n_segs - 1;
+	}
+	real_t u = t_clamped * real_t(n_segs) - real_t(seg);
+	if (u < 0.0) u = 0.0;
+	if (u > 1.0) u = 1.0;
+
+	// Anchor + handle positions for this segment.
+	const Vector3 a0 = p_curve->get_point_position(seg);
+	const Vector3 a1 = a0 + p_curve->get_point_out(seg);
+	const Vector3 a3 = p_curve->get_point_position(seg + 1);
+	const Vector3 a2 = a3 + p_curve->get_point_in(seg + 1);
+
+	// Cut point candidate.
+	Vector3 la, lb, lc, ld, ra, rb, rc, rd;
+	cubic_split(a0, a1, a2, a3, u, la, lb, lc, ld, ra, rb, rc, rd);
+	const Vector3 cut_pos = ld;
+
+	// Snap to an existing anchor if within threshold.
+	int split_anchor = -1; // anchor index BEFORE which the cut sits
+	if (cut_pos.distance_to(a0) < p_snap_threshold) {
+		split_anchor = seg;
+	} else if (cut_pos.distance_to(a3) < p_snap_threshold) {
+		split_anchor = seg + 1;
+	}
+
+	if (split_anchor >= 0) {
+		// No split — just discard the unwanted side.
+		if (p_throw_before) {
+			for (int i = split_anchor; i < n_anchors; ++i) {
+				const Vector3 in_h = (i == split_anchor) ? Vector3() : p_curve->get_point_in(i);
+				const Vector3 out_h = (i == n_anchors - 1) ? Vector3() : p_curve->get_point_out(i);
+				result->add_point(p_curve->get_point_position(i), in_h, out_h);
+			}
+		} else {
+			for (int i = 0; i <= split_anchor; ++i) {
+				const Vector3 in_h = (i == 0) ? Vector3() : p_curve->get_point_in(i);
+				const Vector3 out_h = (i == split_anchor) ? Vector3() : p_curve->get_point_out(i);
+				result->add_point(p_curve->get_point_position(i), in_h, out_h);
+			}
+		}
+		return result;
+	}
+
+	// True De Casteljau split inside segment `seg`.
+	if (p_throw_before) {
+		// Keep right-of-cut + everything after.
+		// New first anchor at cut point with out = rb - ra.
+		result->add_point(ra, Vector3(), rb - ra);
+		// Next anchor is the original segment's end anchor, with in = rc - rd.
+		result->add_point(a3, rc - a3, seg + 1 < n_anchors - 1 ? p_curve->get_point_out(seg + 1) : Vector3());
+		// Append the rest verbatim.
+		for (int i = seg + 2; i < n_anchors; ++i) {
+			const Vector3 in_h = p_curve->get_point_in(i);
+			const Vector3 out_h = (i == n_anchors - 1) ? Vector3() : p_curve->get_point_out(i);
+			result->add_point(p_curve->get_point_position(i), in_h, out_h);
+		}
+	} else {
+		// Keep everything up to seg + left-of-cut.
+		for (int i = 0; i <= seg; ++i) {
+			const Vector3 in_h = (i == 0) ? Vector3() : p_curve->get_point_in(i);
+			const Vector3 out_h = (i == seg) ? (lb - la) : p_curve->get_point_out(i);
+			result->add_point(p_curve->get_point_position(i), in_h, out_h);
+		}
+		// New last anchor at cut point with in = lc - ld.
+		result->add_point(ld, lc - ld, Vector3());
+	}
+	return result;
+}
+
 Ref<Curve3D> cassie_fit_curve(const PackedVector3Array &p_points, float p_error, float p_rdp_error) {
 	const int input_n = p_points.size();
 	if (input_n < 2) {

@@ -19,7 +19,9 @@
 #include "../src/solver/cassie_constraint_solver.h"
 
 #include "core/math/plane.h"
+#include "core/object/class_db.h"
 #include "core/os/time.h"
+#include "core/object/callable_mp.h"
 #include "core/variant/typed_array.h"
 #include "scene/resources/curve.h"
 #include "scene/resources/mesh.h"
@@ -545,6 +547,157 @@ TEST_CASE("[Cassie][Beautifier] beautify on a planar stroke reports planar=true"
 	Dictionary result = b->beautify(stroke, ctx, params, true, false);
 	REQUIRE(bool(result["is_valid"]));
 	CHECK(bool(result.get("planar", false)));
+}
+
+// ── Pass-B cut_at ─────────────────────────────────────────────────────────
+
+TEST_CASE("[Cassie][CutAt] throw_before discards the segment before t") {
+	Ref<Curve3D> curve;
+	curve.instantiate();
+	curve->add_point(Vector3(0, 0, 0), Vector3(), Vector3(1, 0, 0));
+	curve->add_point(Vector3(2, 0, 0), Vector3(-1, 0, 0), Vector3(1, 0, 0));
+	curve->add_point(Vector3(4, 0, 0), Vector3(-1, 0, 0), Vector3());
+
+	Ref<Curve3D> trimmed = cassie_curve_cut_at(curve, 0.5f, true, 0.01f);
+	REQUIRE(trimmed.is_valid());
+	CHECK(trimmed->get_point_count() >= 2);
+	// New start anchor should be roughly at the midpoint of the original curve.
+	CHECK(trimmed->get_point_position(0).distance_to(Vector3(2, 0, 0)) < 0.1);
+	// Last anchor should still be the original end.
+	CHECK(trimmed->get_point_position(trimmed->get_point_count() - 1)
+					.distance_to(Vector3(4, 0, 0)) < 0.01);
+}
+
+TEST_CASE("[Cassie][CutAt] !throw_before discards the segment after t") {
+	Ref<Curve3D> curve;
+	curve.instantiate();
+	curve->add_point(Vector3(0, 0, 0), Vector3(), Vector3(1, 0, 0));
+	curve->add_point(Vector3(2, 0, 0), Vector3(-1, 0, 0), Vector3(1, 0, 0));
+	curve->add_point(Vector3(4, 0, 0), Vector3(-1, 0, 0), Vector3());
+
+	Ref<Curve3D> trimmed = cassie_curve_cut_at(curve, 0.5f, false, 0.01f);
+	REQUIRE(trimmed.is_valid());
+	CHECK(trimmed->get_point_count() >= 2);
+	// First anchor still the original start.
+	CHECK(trimmed->get_point_position(0).distance_to(Vector3(0, 0, 0)) < 0.01);
+	// New end anchor at the midpoint.
+	CHECK(trimmed->get_point_position(trimmed->get_point_count() - 1)
+					.distance_to(Vector3(2, 0, 0)) < 0.1);
+}
+
+TEST_CASE("[Cassie][CutAt] cut near an existing anchor snaps to it") {
+	Ref<Curve3D> curve;
+	curve.instantiate();
+	curve->add_point(Vector3(0, 0, 0), Vector3(), Vector3(1, 0, 0));
+	curve->add_point(Vector3(2, 0, 0), Vector3(-1, 0, 0), Vector3(1, 0, 0));
+	curve->add_point(Vector3(4, 0, 0), Vector3(-1, 0, 0), Vector3());
+
+	// t = 0.5 maps to the middle anchor for a 2-segment curve.
+	Ref<Curve3D> trimmed = cassie_curve_cut_at(curve, 0.5f, true, 1.0f); // large snap
+	REQUIRE(trimmed.is_valid());
+	// Result should start cleanly at the middle anchor (no De Casteljau split).
+	CHECK(trimmed->get_point_position(0).distance_to(Vector3(2, 0, 0)) < 1e-3);
+}
+
+// ── Large-stroke bypass ───────────────────────────────────────────────────
+
+TEST_CASE("[Cassie][Beautifier] curve with more than max_beziers_for_solver bypasses solver") {
+	// Force the cap to 2 — any curve from a multi-segment fit will exceed it.
+	Ref<CassieInputStroke> stroke;
+	stroke.instantiate();
+	for (int i = 0; i < 60; ++i) {
+		const real_t t = real_t(i) * 0.05;
+		stroke->add_sample(Vector3(t, Math::sin(t * 2.0), 0), t, 1.0);
+	}
+	Ref<CassieBeautifierParams> params;
+	params.instantiate();
+	params->set_min_stroke_size(0.01f);
+	params->set_max_beziers_for_solver(2);
+	Ref<CassieSketchContext> ctx;
+	ctx.instantiate();
+	Ref<CassieBeautifier> b;
+	b.instantiate();
+	Dictionary result = b->beautify(stroke, ctx, params, true, false);
+	REQUIRE(bool(result["is_valid"]));
+	CHECK(bool(result.get("is_bypassed", false)));
+}
+
+TEST_CASE("[Cassie][Beautifier] curve under max_beziers_for_solver runs the solver") {
+	Ref<CassieInputStroke> stroke;
+	stroke.instantiate();
+	for (int i = 0; i < 30; ++i) {
+		const real_t t = real_t(i) * 0.05;
+		stroke->add_sample(Vector3(t, Math::sin(t * 2.0), 0), t, 1.0);
+	}
+	Ref<CassieBeautifierParams> params;
+	params.instantiate();
+	params->set_min_stroke_size(0.01f);
+	params->set_max_beziers_for_solver(50); // permissive
+	Ref<CassieSketchContext> ctx;
+	ctx.instantiate();
+	Ref<CassieBeautifier> b;
+	b.instantiate();
+	Dictionary result = b->beautify(stroke, ctx, params, true, false);
+	REQUIRE(bool(result["is_valid"]));
+	CHECK_FALSE(bool(result.get("is_bypassed", true)));
+}
+
+// ── Surface projection (Callable backed) ──────────────────────────────────
+
+class _CassieSurfaceCallbackHelper : public Object {
+	GDCLASS(_CassieSurfaceCallbackHelper, Object);
+
+public:
+	int call_count = 0;
+	Vector3 last_input;
+	bool on_surface_response = true;
+
+	Dictionary project(Vector3 p_pos) {
+		++call_count;
+		last_input = p_pos;
+		Dictionary d;
+		d["on_surface"] = on_surface_response;
+		d["patch_id"] = 1;
+		// Project onto the XZ plane (y=0).
+		d["projected"] = Vector3(p_pos.x, 0, p_pos.z);
+		return d;
+	}
+
+protected:
+	static void _bind_methods() {
+		ClassDB::bind_method(D_METHOD("project", "pos"), &_CassieSurfaceCallbackHelper::project);
+	}
+};
+
+TEST_CASE("[Cassie][Beautifier] surface projection partial fires callback on endpoints") {
+	Ref<CassieInputStroke> stroke;
+	stroke.instantiate();
+	for (int i = 0; i < 30; ++i) {
+		const real_t t = real_t(i) * 0.05;
+		stroke->add_sample(Vector3(t, 0.1, Math::sin(t)), t, 1.0);
+	}
+	// Mark one surface constraint spanning roughly the middle — partial.
+	stroke->in_constrain_to_surface(1, Vector3(0.5, 0.1, 0));
+	stroke->out_constrain_to_surface(1, Vector3(1.0, 0.1, 0));
+
+	_CassieSurfaceCallbackHelper *helper = memnew(_CassieSurfaceCallbackHelper);
+	Ref<CassieSketchContext> ctx;
+	ctx.instantiate();
+	ctx->set_project_on_patch_callback(callable_mp(helper, &_CassieSurfaceCallbackHelper::project));
+
+	Ref<CassieBeautifierParams> params;
+	params.instantiate();
+	params->set_min_stroke_size(0.01f);
+	params->set_project_on_surface(true);
+	params->set_project_to_surface_distance_threshold(0.5f);
+
+	Ref<CassieBeautifier> b;
+	b.instantiate();
+	Dictionary result = b->beautify(stroke, ctx, params, true, false);
+	CHECK(helper->call_count >= 2); // at least endpoint anchors invoked
+	// Surface projection partial (not whole-stroke) — on_surface should be false.
+	CHECK_FALSE(bool(result.get("on_surface", true)));
+	memdelete(helper);
 }
 
 TEST_CASE("[Cassie][Beautifier] beautify round-trip — closed loop → triangulated mesh") {

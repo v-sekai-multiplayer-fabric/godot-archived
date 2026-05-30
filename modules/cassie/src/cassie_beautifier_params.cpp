@@ -23,7 +23,12 @@ void CassieBeautifierParams::_bind_methods() {
 	BIND_PARAM(max_hook_stroke_ratio);
 	BIND_PARAM(min_sketching_time);
 	BIND_PARAM(min_stroke_size);
+	BIND_PARAM(max_beziers_for_solver);
+	BIND_PARAM(project_to_surface_distance_threshold);
+	BIND_PARAM(project_to_mirror_distance_threshold);
+	BIND_PARAM(snap_to_existing_node_threshold);
 	BIND_PARAM(planarity_allowed);
+	BIND_PARAM(project_on_surface);
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "samples_ablation_duration"),
 			"set_samples_ablation_duration", "get_samples_ablation_duration");

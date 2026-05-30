@@ -11,6 +11,7 @@
 #include "core/io/resource.h"
 #include "core/math/plane.h"
 #include "core/object/ref_counted.h"
+#include "core/variant/callable.h"
 #include "core/variant/dictionary.h"
 #include "core/variant/typed_array.h"
 #include "scene/resources/curve.h"
@@ -25,6 +26,7 @@ class CassieSketchContext : public Resource {
 	PackedVector3Array ortho_directions;
 	Plane mirror_plane;
 	bool mirror_enabled = false;
+	Callable project_on_patch_callback;
 
 protected:
 	static void _bind_methods();
@@ -43,6 +45,9 @@ public:
 
 	void set_mirror_enabled(bool p_v) { mirror_enabled = p_v; }
 	bool is_mirror_enabled() const { return mirror_enabled; }
+
+	void set_project_on_patch_callback(const Callable &p_callback) { project_on_patch_callback = p_callback; }
+	Callable get_project_on_patch_callback() const { return project_on_patch_callback; }
 };
 
 // CassieBeautifier wraps the Tier-1…3 funnel into a single GDScript-facing

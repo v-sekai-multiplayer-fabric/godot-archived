@@ -29,3 +29,15 @@ Ref<Curve3D> cassie_fit_line(const Vector3 &p_a, const Vector3 &p_b);
 // Returns null Ref if p_points has fewer than 2 entries.
 Ref<Curve3D> cassie_fit_curve(const PackedVector3Array &p_points,
 		float p_error = 1e-2f, float p_rdp_error = 2e-3f);
+
+// Pass-B mutator: trims p_curve at the chord-length-normalized parameter
+// p_t in [0, 1]. If p_throw_before, the segment before t is discarded and
+// the result curve starts at the cut point. Otherwise the segment after t
+// is discarded and the result ends at the cut point. When the cut falls
+// within p_snap_threshold of an existing anchor it snaps to that anchor
+// instead of splitting via De Casteljau. Returns a new Curve3D; the input
+// is not mutated.
+//
+// Port of BezierCurve.CutAt (E:\cassie\Assets\Scripts\Curves\BezierCurve.cs).
+Ref<Curve3D> cassie_curve_cut_at(const Ref<Curve3D> &p_curve, float p_t,
+		bool p_throw_before, float p_snap_threshold);
