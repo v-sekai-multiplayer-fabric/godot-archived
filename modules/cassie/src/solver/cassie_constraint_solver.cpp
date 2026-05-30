@@ -163,7 +163,8 @@ FitCandidate fit_for_constraints(
 		const LocalVector<ConstraintCandidate> &p_subset,
 		const PackedVector3Array &p_ortho_dirs,
 		const Ref<CassieSolverParams> &p_params,
-		bool p_is_closed) {
+		bool p_is_closed,
+		double p_all_constraints_score) {
 	FitCandidate result;
 	result.control_points = p_initial_cp;
 
@@ -296,13 +297,12 @@ FitCandidate fit_for_constraints(
 	// Energies.
 	const double fitting_energy = fidelity.compute(disp_v3);
 	double subset_score = 0.0;
-	double total_score = 0.0;
 	for (const ConstraintCandidate &c : p_subset) {
 		subset_score += c.score;
-		total_score += c.score;
 	}
-	const double constraint_e = total_score > 0.0
-			? Math::exp(-(subset_score * subset_score) / (total_score * total_score))
+	const double constraint_e = p_all_constraints_score > 0.0
+			? Math::exp(-(subset_score * subset_score) /
+					(p_all_constraints_score * p_all_constraints_score))
 			: 0.0;
 	result.energy = mu_fidelity * fitting_energy + (1.0 - mu_fidelity) * constraint_e;
 	return result;
@@ -449,7 +449,8 @@ Dictionary CassieConstraintSolver::solve(
 	};
 
 	cassie_solver::FitCandidate best = cassie_solver::fit_for_constraints(
-			initial_cp, build_subset(), p_ortho_directions, p_params, p_is_closed);
+			initial_cp, build_subset(), p_ortho_directions, p_params, p_is_closed,
+			total_score);
 	bool done = false;
 	while (!done && !best.active_by_anchor.is_empty()) {
 		cassie_solver::FitCandidate best_subset;
@@ -461,7 +462,8 @@ Dictionary CassieConstraintSolver::solve(
 			all[i].active = false;
 			LocalVector<cassie_solver::ConstraintCandidate> trial = build_subset();
 			cassie_solver::FitCandidate cand = cassie_solver::fit_for_constraints(
-					initial_cp, trial, p_ortho_directions, p_params, p_is_closed);
+					initial_cp, trial, p_ortho_directions, p_params, p_is_closed,
+					total_score);
 			if (cand.energy < best_subset.energy) {
 				best_subset = cand;
 				best_remove_index = int(i);

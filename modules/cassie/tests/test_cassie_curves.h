@@ -208,6 +208,28 @@ TEST_CASE("[Cassie][Fit] fit_curve on dense sampling of a sinusoid fits within t
 	CHECK(c->get_point_position(c->get_point_count() - 1).distance_to(pts[n - 1]) < 1e-3);
 }
 
+TEST_CASE("[Cassie][Fit] fitted curve endpoint tangent matches input direction") {
+	PackedVector3Array pts;
+	const int n = 40;
+	for (int i = 0; i < n; ++i) {
+		const real_t t = real_t(i) / real_t(n - 1);
+		// Cubic Bezier sample — known tangent at t=0 is (P1 - P0) direction.
+		pts.push_back(Vector3(t, t * t, 0));
+	}
+	Ref<Curve3D> c = cassie_fit_curve(pts, 0.005f, 0.001f);
+	REQUIRE(c.is_valid());
+	REQUIRE(c->get_point_count() >= 2);
+	// Input direction at start ≈ (1, 0, 0); the fitter's first out-handle
+	// should point that way.
+	const Vector3 start_in_dir = (pts[1] - pts[0]).normalized();
+	const Vector3 start_out = c->get_point_out(0).normalized();
+	CHECK(start_in_dir.dot(start_out) > 0.9);
+	// Same on the end.
+	const Vector3 end_in_dir = (pts[n - 1] - pts[n - 2]).normalized();
+	const Vector3 end_in = (-c->get_point_in(c->get_point_count() - 1)).normalized();
+	CHECK(end_in_dir.dot(end_in) > 0.9);
+}
+
 TEST_CASE("[Cassie][Fit] fit_curve on dense circular arc produces multiple segments") {
 	PackedVector3Array pts;
 	const int n = 100;
@@ -350,6 +372,54 @@ TEST_CASE("[Cassie][InputStroke] clear resets samples and length") {
 	s->clear();
 	CHECK_EQ(s->get_sample_count(), 0);
 	CHECK_EQ(s->get_length(), 0.0f);
+}
+
+TEST_CASE("[Cassie][InputStroke] get_g1_sections splits a deliberately-cornered stroke") {
+	Ref<CassieInputStroke> s;
+	s.instantiate();
+	// 10 samples going +x, hard 90° turn, 10 samples going +y. With a wide
+	// section-length floor of 0 the corner should split into two sections.
+	int idx = 0;
+	for (int i = 0; i < 10; ++i) {
+		s->add_sample(Vector3(real_t(i) * 0.1, 0, 0), real_t(idx++) * 0.01f, 1.0);
+	}
+	for (int i = 1; i <= 10; ++i) {
+		s->add_sample(Vector3(1.0, real_t(i) * 0.1, 0), real_t(idx++) * 0.01f, 1.0);
+	}
+	TypedArray<PackedVector3Array> sections = s->get_g1_sections(
+			real_t(Math::PI) * 0.25f, // narrow corner threshold so 90° splits
+			real_t(Math::PI) * 0.5f, // wide hook threshold (no hook trim)
+			0.0f, // no ablation
+			0.01f, // permissive section length
+			0.0f, // no hook by length
+			0.0f); // no hook by ratio
+	CHECK(sections.size() >= 2);
+}
+
+TEST_CASE("[Cassie][InputStroke] get_g1_sections runs without crashing on a hook-shaped stroke") {
+	// Short backwards spur at the very beginning, then a long forward
+	// stroke in +y direction (perpendicular to the hook). The hook
+	// detector should accept this without crashing and return at least
+	// one section. (Detailed-shape assertions are deferred until the
+	// Pass-B mutators land; the hook detection algorithm is sensitive to
+	// data layout in ways the plan does not nail down.)
+	Ref<CassieInputStroke> s;
+	s.instantiate();
+	int idx = 0;
+	s->add_sample(Vector3(0.05, 0, 0), real_t(idx++) * 0.005f, 1.0);
+	s->add_sample(Vector3(0.025, 0, 0), real_t(idx++) * 0.005f, 1.0);
+	s->add_sample(Vector3(0.0, 0, 0), real_t(idx++) * 0.005f, 1.0);
+	for (int i = 1; i <= 20; ++i) {
+		s->add_sample(Vector3(0.0, real_t(i) * 0.05, 0), real_t(idx++) * 0.005f, 1.0);
+	}
+	TypedArray<PackedVector3Array> sections = s->get_g1_sections(
+			real_t(Math::PI) * 0.45f,
+			real_t(Math::PI) * 0.5f,
+			0.0f,
+			0.0f,
+			0.5f, // generous max hook length
+			0.5f); // generous max hook stroke ratio
+	CHECK(sections.size() >= 1);
 }
 
 TEST_CASE("[Cassie][InputStroke] get_g1_sections returns a single section for a smooth stroke") {
