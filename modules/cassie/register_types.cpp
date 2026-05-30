@@ -14,8 +14,11 @@
 #include "intrinsic_triangulation.h"
 #include "polygon_triangulation_godot.h"
 #include "polygon_triangulation.h"
+#include "sketch/cassie_curvenet.h"
+#include "sketch/cassie_curvenet_knot.h"
 #include "sketch/cassie_final_stroke.h"
 #include "sketch/cassie_input_stroke.h"
+#include "sketch/cassie_surface_patch.h"
 #include "solver/cassie_constraint_solver.h"
 
 void initialize_cassie_module(ModuleInitializationLevel p_level) {
@@ -31,6 +34,9 @@ void initialize_cassie_module(ModuleInitializationLevel p_level) {
 	ClassDB::register_class<CassieMirrorPlaneConstraint>();
 	ClassDB::register_class<CassieSurfaceConstraint>();
 	ClassDB::register_class<CassieFinalStroke>();
+	ClassDB::register_class<CassieSurfacePatch>();
+	ClassDB::register_class<CassieCurvenetKnot>();
+	ClassDB::register_class<CassieCurvenet>();
 	ClassDB::register_class<CassieSolverParams>();
 	ClassDB::register_class<CassieConstraintSolver>();
 	ClassDB::register_class<CassieBeautifierParams>();

@@ -1,0 +1,73 @@
+#pragma once
+
+#include "core/io/resource.h"
+#include "core/math/aabb.h"
+#include "core/math/dynamic_bvh.h"
+#include "core/math/transform_3d.h"
+#include "core/math/vector3.h"
+#include "core/object/ref_counted.h"
+#include "core/templates/local_vector.h"
+#include "core/variant/callable.h"
+#include "core/variant/dictionary.h"
+#include "scene/resources/mesh.h"
+
+// CassieSurfacePatch wraps a Godot Mesh and answers point-projection queries
+// in the Dictionary shape the existing Tier-4 beautifier consumes via
+// CassieSketchContext.project_on_patch_callback.
+//
+// BVH-backed from day one — production meshes hit 100k+ triangles. The
+// pattern mirrors cassie_remesh.cpp's RefMeshBVH: DynamicBVH over per-triangle
+// AABBs, query via aabb_query with an expanding search radius and a
+// running-min closest-point-on-triangle collector.
+//
+// References:
+//   - de Goes, Sheffler, Fleischer, "Character Articulation through Profile
+//     Curves", ACM TOG 41/4 art. 139 (2022) — the algorithm this patch feeds.
+//   - DiffCloth MeshFileHandler::loadOBJFile pattern at
+//     E:\TOOL_cloth_dynamics\src\code\engine\MeshFileHandler.h:86 — inspired
+//     the simple triangle-list ingest.
+class CassieSurfacePatch : public Resource {
+	GDCLASS(CassieSurfacePatch, Resource);
+
+	Ref<Mesh> source_mesh;
+	LocalVector<Vector3> vertices;
+	LocalVector<Vector3i> triangles;
+	LocalVector<Vector3> triangle_normals;
+	int patch_id = 0;
+	Transform3D xform;
+
+	// Mutable so const project() can lazily rebuild and expand the
+	// initial search radius when calls hit empty AABBs.
+	mutable DynamicBVH bvh;
+	mutable float initial_search_radius = 0.1f;
+
+	void _rebuild_bvh();
+
+protected:
+	static void _bind_methods();
+
+public:
+	CassieSurfacePatch() = default;
+
+	void set_mesh(const Ref<Mesh> &p_mesh);
+	Ref<Mesh> get_mesh() const { return source_mesh; }
+
+	void set_patch_id(int p_id) { patch_id = p_id; }
+	int get_patch_id() const { return patch_id; }
+
+	void set_transform(const Transform3D &p_xform) { xform = p_xform; }
+	Transform3D get_transform() const { return xform; }
+
+	int get_triangle_count() const { return int(triangles.size()); }
+
+	// Returns Dictionary { "on_surface": bool, "patch_id": int,
+	// "projected": Vector3, "normal": Vector3, "distance": float }.
+	// "on_surface" is set true when a triangle was actually projected to
+	// (i.e., the mesh isn't empty). The caller decides whether the
+	// projection is close enough via its own threshold.
+	Dictionary project(const Vector3 &p_pos) const;
+
+	// Returns a Callable bound to project() so it plugs straight into
+	// CassieSketchContext::set_project_on_patch_callback.
+	Callable get_callback();
+};

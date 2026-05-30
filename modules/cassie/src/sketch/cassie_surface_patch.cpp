@@ -1,0 +1,249 @@
+#include "cassie_surface_patch.h"
+
+#include "core/math/geometry_3d.h"
+#include "core/object/class_db.h"
+#include "core/variant/typed_array.h"
+
+#include <cfloat>
+
+namespace {
+
+// Closest point on triangle ABC to query point P.
+// Ericson, Real-Time Collision Detection, p. 141. Mirrors the helper
+// already used by cassie_remesh.cpp.
+Vector3 closest_point_on_triangle(const Vector3 &p, const Vector3 &a,
+		const Vector3 &b, const Vector3 &c) {
+	const Vector3 ab = b - a;
+	const Vector3 ac = c - a;
+	const Vector3 ap = p - a;
+	const real_t d1 = ab.dot(ap);
+	const real_t d2 = ac.dot(ap);
+	if (d1 <= 0.0 && d2 <= 0.0) {
+		return a;
+	}
+	const Vector3 bp = p - b;
+	const real_t d3 = ab.dot(bp);
+	const real_t d4 = ac.dot(bp);
+	if (d3 >= 0.0 && d4 <= d3) {
+		return b;
+	}
+	const real_t vc = d1 * d4 - d3 * d2;
+	if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
+		return a + ab * (d1 / (d1 - d3));
+	}
+	const Vector3 cp = p - c;
+	const real_t d5 = ab.dot(cp);
+	const real_t d6 = ac.dot(cp);
+	if (d6 >= 0.0 && d5 <= d6) {
+		return c;
+	}
+	const real_t vb = d5 * d2 - d1 * d6;
+	if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
+		return a + ac * (d2 / (d2 - d6));
+	}
+	const real_t va = d3 * d6 - d5 * d4;
+	if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
+		const real_t w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+		return b + (c - b) * w;
+	}
+	const real_t denom = real_t(1.0) / (va + vb + vc);
+	const real_t v = vb * denom;
+	const real_t w = vc * denom;
+	return a + ab * v + ac * w;
+}
+
+AABB triangle_aabb(const Vector3 &a, const Vector3 &b, const Vector3 &c) {
+	AABB box;
+	box.position = Vector3(MIN(a.x, MIN(b.x, c.x)),
+			MIN(a.y, MIN(b.y, c.y)),
+			MIN(a.z, MIN(b.z, c.z)));
+	const Vector3 hi(MAX(a.x, MAX(b.x, c.x)),
+			MAX(a.y, MAX(b.y, c.y)),
+			MAX(a.z, MAX(b.z, c.z)));
+	box.size = (hi - box.position).maxf(real_t(1e-4)); // avoid zero-size AABB
+	return box;
+}
+
+} // namespace
+
+void CassieSurfacePatch::set_mesh(const Ref<Mesh> &p_mesh) {
+	source_mesh = p_mesh;
+	vertices.clear();
+	triangles.clear();
+	triangle_normals.clear();
+	bvh.clear();
+	initial_search_radius = real_t(0.1);
+
+	if (source_mesh.is_null() || source_mesh->get_surface_count() == 0) {
+		return;
+	}
+
+	const Array arrays = source_mesh->surface_get_arrays(0);
+	if (arrays.size() <= Mesh::ARRAY_VERTEX) {
+		return;
+	}
+	const PackedVector3Array verts_in = arrays[Mesh::ARRAY_VERTEX];
+	if (verts_in.is_empty()) {
+		return;
+	}
+	const PackedInt32Array idx_in = arrays.size() > Mesh::ARRAY_INDEX
+			? PackedInt32Array(arrays[Mesh::ARRAY_INDEX])
+			: PackedInt32Array();
+
+	vertices.resize(verts_in.size());
+	for (int i = 0; i < verts_in.size(); ++i) {
+		vertices[i] = verts_in[i];
+	}
+
+	const int tri_count = idx_in.is_empty()
+			? (verts_in.size() / 3)
+			: (idx_in.size() / 3);
+	triangles.reserve(tri_count);
+	triangle_normals.reserve(tri_count);
+
+	const real_t kDegenEps = real_t(1e-12);
+	real_t total_edge_len = 0.0;
+	int edge_count = 0;
+	for (int t = 0; t < tri_count; ++t) {
+		const int i0 = idx_in.is_empty() ? (t * 3 + 0) : idx_in[t * 3 + 0];
+		const int i1 = idx_in.is_empty() ? (t * 3 + 1) : idx_in[t * 3 + 1];
+		const int i2 = idx_in.is_empty() ? (t * 3 + 2) : idx_in[t * 3 + 2];
+		if (i0 < 0 || i0 >= int(vertices.size()) ||
+				i1 < 0 || i1 >= int(vertices.size()) ||
+				i2 < 0 || i2 >= int(vertices.size())) {
+			continue;
+		}
+		const Vector3 &a = vertices[i0];
+		const Vector3 &b = vertices[i1];
+		const Vector3 &c = vertices[i2];
+		const Vector3 n_raw = (b - a).cross(c - a);
+		if (n_raw.length_squared() < kDegenEps) {
+			continue;
+		}
+		triangles.push_back(Vector3i(i0, i1, i2));
+		triangle_normals.push_back(n_raw.normalized());
+
+		for (int e = 0; e < 3; ++e) {
+			const Vector3 &p0 = e == 0 ? a : (e == 1 ? b : c);
+			const Vector3 &p1 = e == 0 ? b : (e == 1 ? c : a);
+			total_edge_len += p0.distance_to(p1);
+			++edge_count;
+		}
+	}
+	if (edge_count > 0) {
+		initial_search_radius = real_t(total_edge_len / edge_count) * real_t(2.0);
+	}
+
+	_rebuild_bvh();
+}
+
+void CassieSurfacePatch::_rebuild_bvh() {
+	bvh.clear();
+	for (uint32_t i = 0; i < triangles.size(); ++i) {
+		const Vector3i &tri = triangles[i];
+		const AABB box = triangle_aabb(vertices[tri.x], vertices[tri.y], vertices[tri.z]);
+		bvh.insert(box, reinterpret_cast<void *>(uintptr_t(i)));
+	}
+}
+
+Dictionary CassieSurfacePatch::project(const Vector3 &p_pos) const {
+	Dictionary result;
+	result["on_surface"] = false;
+	result["patch_id"] = patch_id;
+	result["projected"] = p_pos;
+	result["normal"] = Vector3();
+	result["distance"] = real_t(INFINITY);
+
+	if (triangles.is_empty()) {
+		return result;
+	}
+
+	const Vector3 q_local = xform.affine_inverse().xform(p_pos);
+
+	// DynamicBVH::aabb_query terminates when the functor returns `true`.
+	// We return `false` so the query visits every leaf inside the search
+	// box and we keep a running min across all candidates.
+	struct Collector {
+		const CassieSurfacePatch *self;
+		Vector3 query;
+		Vector3 best_pos;
+		Vector3 best_normal;
+		real_t best_dist_sq;
+		bool any = false;
+		bool operator()(void *p_data) {
+			const uint32_t ti = uint32_t(uintptr_t(p_data));
+			const Vector3i &tri = self->triangles[ti];
+			const Vector3 p = closest_point_on_triangle(query,
+					self->vertices[tri.x],
+					self->vertices[tri.y],
+					self->vertices[tri.z]);
+			const real_t d_sq = query.distance_squared_to(p);
+			if (!any || d_sq < best_dist_sq) {
+				best_pos = p;
+				best_normal = self->triangle_normals[ti];
+				best_dist_sq = d_sq;
+				any = true;
+			}
+			return false; // keep visiting
+		}
+	};
+
+	Collector c{ this, q_local, q_local, Vector3(), real_t(0.0), false };
+	// Expand the search box until the running-min distance is fully
+	// contained — i.e. every triangle that could be closer than best_dist
+	// has its AABB inside the box (its closest-point lies within best_dist
+	// of the query, so the AABB must touch the box). Stop once we hit
+	// that invariant or pass the patch's bounding diameter.
+	real_t r = initial_search_radius;
+	for (int attempt = 0; attempt < 24; ++attempt) {
+		const AABB box(q_local - Vector3(r, r, r), Vector3(r, r, r) * real_t(2.0));
+		const_cast<DynamicBVH &>(bvh).aabb_query(box, c);
+		if (c.any) {
+			const real_t best_dist = Math::sqrt(c.best_dist_sq);
+			if (best_dist <= r) {
+				break; // global minimum verified
+			}
+			// Expand just past the current best so the next query brackets
+			// any potentially closer triangle.
+			r = best_dist * real_t(1.01) + real_t(1e-6);
+		} else {
+			r *= real_t(4.0);
+		}
+	}
+
+	if (!c.any) {
+		return result;
+	}
+
+	const Vector3 projected_world = xform.xform(c.best_pos);
+	const Vector3 normal_world = xform.basis.xform(c.best_normal).normalized();
+	result["on_surface"] = true;
+	result["projected"] = projected_world;
+	result["normal"] = normal_world;
+	result["distance"] = real_t(p_pos.distance_to(projected_world));
+	return result;
+}
+
+Callable CassieSurfacePatch::get_callback() {
+	return Callable(this, "project");
+}
+
+void CassieSurfacePatch::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_mesh", "mesh"), &CassieSurfacePatch::set_mesh);
+	ClassDB::bind_method(D_METHOD("get_mesh"), &CassieSurfacePatch::get_mesh);
+	ClassDB::bind_method(D_METHOD("set_patch_id", "id"), &CassieSurfacePatch::set_patch_id);
+	ClassDB::bind_method(D_METHOD("get_patch_id"), &CassieSurfacePatch::get_patch_id);
+	ClassDB::bind_method(D_METHOD("set_transform", "transform"),
+			&CassieSurfacePatch::set_transform);
+	ClassDB::bind_method(D_METHOD("get_transform"), &CassieSurfacePatch::get_transform);
+	ClassDB::bind_method(D_METHOD("get_triangle_count"),
+			&CassieSurfacePatch::get_triangle_count);
+	ClassDB::bind_method(D_METHOD("project", "position"), &CassieSurfacePatch::project);
+	ClassDB::bind_method(D_METHOD("get_callback"), &CassieSurfacePatch::get_callback);
+
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "mesh", PROPERTY_HINT_RESOURCE_TYPE, "Mesh"),
+			"set_mesh", "get_mesh");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "patch_id"), "set_patch_id", "get_patch_id");
+	ADD_PROPERTY(PropertyInfo(Variant::TRANSFORM3D, "transform"),
+			"set_transform", "get_transform");
+}
