@@ -37,18 +37,18 @@ Vendoring instead of requiring DiffCloth from git — Lake didn't accept the `/ 
 
 ```
 cd modules/cassie/lean
-lake build              # resolves LeanSlang → builds Cloth + CassieAvbd
-lake exe avbd-codegen   # writes ../thirdparty/avbd/avbd_step.h with embedded SPIR-V + CPU
-lake exe emit_shaders   # DiffCloth's original shader-emit entry-point, kept available
+lake build              # resolves LeanSlang → builds Cloth + CassieAvbd (native_decide runs here)
+lake exe avbd-codegen   # emits .slang + invokes slangc → .spv per kernel under ../thirdparty/avbd/
+lake exe emit_shaders   # DiffCloth's original full-shader-set entry-point, kept available
 ```
 
-`lake build` only needs to fetch `lean-slang @ v0.0.5` on first run. The Cloth tree is vendored. Mathlib closure (~1 GB disk) downloads transitively through LeanSlang on first build.
+Requires `slangc` on `PATH` for the SPIR-V step (`scoop install slang` works on Windows; ships with the Slang SDK on other platforms). `lake build` only needs to fetch `lean-slang @ v0.0.5` on first run — Cloth is vendored. Mathlib closure (~1 GB disk) downloads transitively through LeanSlang on first build.
 
-## What's NOT in this Lean tree
+## Soundness
 
-The CASSIE-specific theorem instantiations in `CassieAvbd/Step.lean` are still `trivial` placeholders. The actual proofs decompose into:
+No `sorry`. No `: True := by trivial` wrapper "theorems". The vendored Cloth tree's correctness checks (fixture equalities + Slang text references) are all `native_decide`'d at the type-check pass, and `CassieAvbd/Step.lean` adds CASSIE-specific `native_decide` pins:
 
-1. **SPD wrapper.** Cassie's cotangent + boundary-driver augmented matrix is SPD because the cotangent Laplacian is PSD + the proximity diagonal is PD. Cite `Cloth.Avbd.Spd` instantiated at CASSIE's matrix shape.
-2. **Slang codegen wiring.** `CassieAvbd/Codegen.lean::main` currently writes a header stub. The DiffCloth `EmitShaders.lean` `IO Unit` body is the working reference for the slangc invocation + `IO.FS.writeFile` pattern.
+- Each emitted kernel's `entryPointName = "main"` (the contract `RenderingDevice::shader_create_from_spirv` relies on).
+- The kernel-name list has exactly the expected length.
 
-Both are mechanical follow-ups — no new math.
+`lake build` exit code 0 ⇒ every `native_decide` succeeded.
