@@ -99,7 +99,16 @@ class CassieProfileMover : public RefCounted {
 	// Eigen-aware types. Header stays Eigen-free for test discovery.
 	std::unique_ptr<CassieProfileMoverHarmonic> harmonic_impl;
 
+	// ENG-59 cut-cell state. _apply_cut_topology duplicates each mesh
+	// vertex that lies on a curvenet curve when its incident triangles
+	// straddle the curve (one set on each side of the in-surface curve
+	// normal). After the pass, rest_vertex_positions + triangles describe
+	// the cut topology — duplicates appended to the back of the vertex
+	// list, triangles re-indexed to the appropriate copy.
+	int crack_edge_count_value = 0;
+
 	void _build_harmonic_state();
+	void _apply_cut_topology();
 
 protected:
 	static void _bind_methods();
@@ -121,9 +130,10 @@ public:
 	// Returns the rest-pose ArrayMesh (the mesh as it was at bind time).
 	Ref<ArrayMesh> get_bound_mesh() const;
 
-	// Phase 1.4a has no cracks — always returns 0. Phase 1.4b will return
-	// the actual cut-cell crack edge count.
-	int get_crack_edge_count() const { return 0; }
+	// Returns the number of mesh vertices that were duplicated by the
+	// cut-cell crack pass. 0 means no curvenet curve cut through interior
+	// triangles (or the curvenet was empty).
+	int get_crack_edge_count() const { return crack_edge_count_value; }
 
 	bool is_bound() const { return !rest_vertex_positions.is_empty(); }
 	int get_vertex_count() const { return int(rest_vertex_positions.size()); }

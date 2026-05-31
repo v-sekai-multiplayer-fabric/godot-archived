@@ -83,6 +83,9 @@ void CassieProfileMover::bind(const Ref<CassieSurfacePatch> &p_patch,
 				: Vector3();
 	}
 
+	// 2b. Reset crack accounting; the cut pass runs after sampling.
+	crack_edge_count_value = 0;
+
 	// 3. Sample every curve.
 	const TypedArray<CassieFinalStroke> curves = p_curvenet->get_curves();
 	const int cc = curves.size();
@@ -112,12 +115,19 @@ void CassieProfileMover::bind(const Ref<CassieSurfacePatch> &p_patch,
 		curve_sample_offset.push_back(int(bind_sample_positions.size()));
 	}
 
+	// 3b. Cut-cell crack pass — duplicates mesh vertices that lie on a
+	// curvenet curve when their incident triangles straddle the curve. All
+	// downstream bookkeeping (IDW K-nearest, harmonic Laplacian, deform
+	// output) sees the cut topology, so re-fetch vc after the cut.
+	_apply_cut_topology();
+	const int vc_post_cut = int(rest_vertex_positions.size());
+
 	// 4. Per-vertex K-nearest IDW. Brute-force fell over at 100k+ vertices,
 	// so build a DynamicBVH over the sample positions and query with an
 	// expanding box until the K-th nearest distance lies inside the box.
 	const int N_samples = int(bind_sample_positions.size());
-	vertex_sample_indices.resize(vc * K);
-	vertex_sample_weights.resize(vc * K);
+	vertex_sample_indices.resize(vc_post_cut * K);
+	vertex_sample_weights.resize(vc_post_cut * K);
 	for (int i = 0; i < int(vertex_sample_indices.size()); ++i) {
 		vertex_sample_indices[i] = -1;
 		vertex_sample_weights[i] = real_t(0.0);
@@ -169,7 +179,7 @@ void CassieProfileMover::bind(const Ref<CassieSurfacePatch> &p_patch,
 		}
 	};
 
-	for (int v = 0; v < vc; ++v) {
+	for (int v = 0; v < vc_post_cut; ++v) {
 		const Vector3 &p = rest_vertex_positions[v];
 		int near_idx[K];
 		real_t near_dsq[K];
@@ -215,6 +225,166 @@ void CassieProfileMover::bind(const Ref<CassieSurfacePatch> &p_patch,
 	// rejected, etc.), harmonic_ready stays false and deform() falls back
 	// to IDW.
 	_build_harmonic_state();
+}
+
+void CassieProfileMover::_apply_cut_topology() {
+	// Vertex-doubling cut. For each mesh vertex whose nearest curvenet
+	// sample is within ~half an edge, classify each incident triangle by
+	// the sign of (centroid - vertex) · side_normal where side_normal =
+	// curve_tangent × vertex_surface_normal. When both signs are present,
+	// duplicate the vertex: the original keeps the negative-side
+	// triangles, the duplicate (appended to rest_vertex_positions) takes
+	// the positive-side triangles. The cotangent Laplacian then has no
+	// cross-curve cot contributions because no triangle uses both copies.
+
+	const int vc = int(rest_vertex_positions.size());
+	const int tc = int(triangles.size());
+	const int N_samples = int(bind_sample_positions.size());
+	if (vc == 0 || tc == 0 || N_samples == 0) {
+		return;
+	}
+
+	// Average edge length sets the on-curve threshold.
+	double total_edge = 0.0;
+	int edge_count = 0;
+	for (int t = 0; t < tc; ++t) {
+		const Vector3i tri = triangles[t];
+		const Vector3 &a = rest_vertex_positions[tri.x];
+		const Vector3 &b = rest_vertex_positions[tri.y];
+		const Vector3 &c = rest_vertex_positions[tri.z];
+		total_edge += double(a.distance_to(b)) + double(b.distance_to(c)) + double(c.distance_to(a));
+		edge_count += 3;
+	}
+	const double avg_edge = edge_count > 0 ? total_edge / double(edge_count) : 1.0;
+	const real_t on_curve_thresh = real_t(avg_edge * 0.5);
+	const real_t on_curve_thresh_sq = on_curve_thresh * on_curve_thresh;
+
+	// Per-vertex incident-triangle list.
+	LocalVector<LocalVector<int>> vert_to_tris;
+	vert_to_tris.resize(vc);
+	for (int t = 0; t < tc; ++t) {
+		vert_to_tris[triangles[t].x].push_back(t);
+		vert_to_tris[triangles[t].y].push_back(t);
+		vert_to_tris[triangles[t].z].push_back(t);
+	}
+
+	// Per-vertex average surface normal (sum of incident face normals).
+	LocalVector<Vector3> vert_normals;
+	vert_normals.resize(vc);
+	for (int v = 0; v < vc; ++v) {
+		vert_normals[v] = Vector3();
+	}
+	for (int t = 0; t < tc; ++t) {
+		const Vector3i tri = triangles[t];
+		const Vector3 &a = rest_vertex_positions[tri.x];
+		const Vector3 &b = rest_vertex_positions[tri.y];
+		const Vector3 &c = rest_vertex_positions[tri.z];
+		const Vector3 fn = (b - a).cross(c - a);
+		vert_normals[tri.x] += fn;
+		vert_normals[tri.y] += fn;
+		vert_normals[tri.z] += fn;
+	}
+	for (int v = 0; v < vc; ++v) {
+		const Vector3 n = vert_normals[v];
+		if (n.length_squared() > real_t(1e-12)) {
+			vert_normals[v] = n.normalized();
+		}
+	}
+
+	// Find the curve a given sample belongs to.
+	auto curve_of_sample = [&](int p_sample) -> int {
+		for (uint32_t c = 0; c + 1 < curve_sample_offset.size(); ++c) {
+			if (p_sample >= curve_sample_offset[c] &&
+					p_sample < curve_sample_offset[c + 1]) {
+				return int(c);
+			}
+		}
+		return -1;
+	};
+
+	int doubled_count = 0;
+	for (int v = 0; v < vc; ++v) {
+		const Vector3 &p = rest_vertex_positions[v];
+		// Nearest sample (brute force — N_samples is small compared to vc).
+		int near_s = -1;
+		real_t near_dsq = real_t(INFINITY);
+		for (int s = 0; s < N_samples; ++s) {
+			const real_t dsq = p.distance_squared_to(bind_sample_positions[s]);
+			if (dsq < near_dsq) {
+				near_dsq = dsq;
+				near_s = s;
+			}
+		}
+		if (near_s < 0 || near_dsq > on_curve_thresh_sq) {
+			continue;
+		}
+		const int c_idx = curve_of_sample(near_s);
+		if (c_idx < 0) {
+			continue;
+		}
+		const int s0 = curve_sample_offset[c_idx];
+		const int s1 = curve_sample_offset[c_idx + 1];
+		// Only cut at curve interiors. Endpoint samples mark knot
+		// positions where multiple curves can converge; cutting there
+		// would slit the mesh open at every knot (a cube corner sits at
+		// a 3-curve intersection — cutting it produces 16 vertices for
+		// what should stay as 8).
+		if (near_s == s0 || near_s == s1 - 1) {
+			continue;
+		}
+		const int prev_s = near_s - 1;
+		const int next_s = near_s + 1;
+		if (prev_s == next_s) {
+			continue;
+		}
+		const Vector3 tangent = (bind_sample_positions[next_s] - bind_sample_positions[prev_s]).normalized();
+		const Vector3 side_n_raw = tangent.cross(vert_normals[v]);
+		if (side_n_raw.length_squared() < real_t(1e-12)) {
+			continue;
+		}
+		const Vector3 side_n = side_n_raw.normalized();
+
+		// Classify incident triangles by side.
+		const LocalVector<int> &incident = vert_to_tris[v];
+		LocalVector<int> tris_pos;
+		LocalVector<int> tris_neg;
+		for (uint32_t i = 0; i < incident.size(); ++i) {
+			const int t = incident[i];
+			const Vector3i tri = triangles[t];
+			const Vector3 centroid = (rest_vertex_positions[tri.x] +
+											 rest_vertex_positions[tri.y] +
+											 rest_vertex_positions[tri.z]) /
+					real_t(3.0);
+			const real_t side_val = (centroid - p).dot(side_n);
+			if (side_val > real_t(0.0)) {
+				tris_pos.push_back(t);
+			} else {
+				tris_neg.push_back(t);
+			}
+		}
+		if (tris_pos.is_empty() || tris_neg.is_empty()) {
+			continue; // all triangles on one side — no cut here
+		}
+
+		// Duplicate the vertex; route positive-side triangles to the copy.
+		const int v_dup = int(rest_vertex_positions.size());
+		rest_vertex_positions.push_back(p);
+		for (uint32_t i = 0; i < tris_pos.size(); ++i) {
+			const int t = tris_pos[i];
+			Vector3i &cut_tri = triangles[t];
+			if (cut_tri.x == v) {
+				cut_tri.x = v_dup;
+			}
+			if (cut_tri.y == v) {
+				cut_tri.y = v_dup;
+			}
+			if (cut_tri.z == v) {
+				cut_tri.z = v_dup;
+			}
+		}
+		++doubled_count;
+	}
+	crack_edge_count_value = doubled_count;
 }
 
 void CassieProfileMover::_build_harmonic_state() {

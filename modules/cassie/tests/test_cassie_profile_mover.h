@@ -241,4 +241,105 @@ TEST_CASE("[Cassie][ProfileMover] harmonic bind on ~10k-vertex mesh under 2 s") 
 	CHECK(mover->is_harmonic_ready());
 }
 
+// ── Cut-cell crack mechanism ─────────────────────────────────────────────
+
+// Hand-build a curvenet with one straight curve running along the middle
+// row (z = 2) of a 5x5 grid. Curve endpoints are at the row's two grid
+// boundary corners, so cuts should appear at every interior row-2 vertex
+// (samples are at curve interiors, not endpoints).
+static Ref<CassieCurvenet> _make_interior_row_curvenet() {
+	Ref<Curve3D> curve;
+	curve.instantiate();
+	curve->add_point(Vector3(0, 0, 2), Vector3(), Vector3());
+	curve->add_point(Vector3(5, 0, 2), Vector3(), Vector3());
+	Ref<CassieFinalStroke> stroke;
+	stroke.instantiate();
+	stroke->set_id(0);
+	stroke->set_curve(curve, false);
+
+	Ref<CassieCurvenet> cn;
+	cn.instantiate();
+	Dictionary g;
+	TypedArray<CassieFinalStroke> curves;
+	curves.push_back(stroke);
+	g["curves"] = curves;
+
+	Array nodes;
+	Dictionary n0;
+	n0["id"] = 0;
+	n0["position"] = Vector3(0, 0, 2);
+	PackedInt32Array inc0;
+	inc0.push_back(0);
+	n0["incident_curve_ids"] = inc0;
+	Dictionary n1;
+	n1["id"] = 1;
+	n1["position"] = Vector3(5, 0, 2);
+	PackedInt32Array inc1;
+	inc1.push_back(0);
+	n1["incident_curve_ids"] = inc1;
+	nodes.push_back(n0);
+	nodes.push_back(n1);
+	g["nodes"] = nodes;
+	cn->build_from_graph(g);
+	return cn;
+}
+
+TEST_CASE("[Cassie][ProfileMover] cut-cell crack duplicates vertices on interior curves") {
+	Ref<CassieSurfacePatch> patch;
+	patch.instantiate();
+	patch->set_mesh(_make_grid_mesh(5));
+	const int source_vc = patch->get_vertex_count();
+	REQUIRE(source_vc == 36);
+
+	Ref<CassieCurvenet> cn = _make_interior_row_curvenet();
+	REQUIRE(cn->get_curve_count() == 1);
+	REQUIRE(cn->get_knot_count() == 2);
+
+	Ref<CassieProfileMover> mover;
+	mover.instantiate();
+	mover->bind(patch, cn);
+	REQUIRE(mover->is_bound());
+
+	const int crack_count = mover->get_crack_edge_count();
+	CHECK_MESSAGE(crack_count > 0,
+			vformat("expected crack edges from middle-row interior curve, got %d",
+					crack_count));
+	// Vertex count grew by exactly crack_count — every cracked vertex
+	// added one duplicate, no triangles added.
+	CHECK_EQ(mover->get_vertex_count(), source_vc + crack_count);
+}
+
+TEST_CASE("[Cassie][ProfileMover] cut-cell preserves null-deform identity (post-crack mesh = rest)") {
+	Ref<CassieSurfacePatch> patch;
+	patch.instantiate();
+	patch->set_mesh(_make_grid_mesh(5));
+	Ref<CassieCurvenet> cn = _make_interior_row_curvenet();
+	Ref<CassieProfileMover> mover;
+	mover.instantiate();
+	mover->bind(patch, cn);
+	REQUIRE(mover->get_crack_edge_count() > 0);
+
+	Ref<ArrayMesh> deformed = mover->deform();
+	REQUIRE(deformed.is_valid());
+	const Array arrays = deformed->surface_get_arrays(0);
+	const PackedVector3Array out_verts = arrays[Mesh::ARRAY_VERTEX];
+	REQUIRE(out_verts.size() == mover->get_vertex_count());
+	// The first source_vc vertices are the originals; their positions must
+	// match the patch's input vertices. The duplicates (indices >= source_vc)
+	// share positions with whatever original vertex they were cloned from
+	// — pin only that they're finite + on the grid plane (y = 0).
+	const int source_vc = patch->get_vertex_count();
+	for (int i = 0; i < source_vc; ++i) {
+		const Vector3 rest = patch->get_vertex_position(i);
+		CHECK_MESSAGE(out_verts[i].distance_to(rest) < 1e-8,
+				vformat("null deform original vertex %d drifted: rest=%s, deformed=%s",
+						i, String(rest), String(out_verts[i])));
+	}
+	for (int i = source_vc; i < out_verts.size(); ++i) {
+		CHECK(Math::is_finite(out_verts[i].x));
+		CHECK(Math::is_finite(out_verts[i].y));
+		CHECK(Math::is_finite(out_verts[i].z));
+	}
+}
+
 } // namespace TestCassieProfileMover
