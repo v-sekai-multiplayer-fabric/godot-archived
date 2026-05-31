@@ -51,14 +51,24 @@ def header : String :=
 // target backs the headless fallback.
 "
 
-def main : IO Unit := do
+end CassieAvbd.Codegen
+
+-- Lake's `lean_exe` looks for the top-level `main : IO UInt32` matching
+-- the module name passed as `root`. CassieAvbd.Codegen.main is exposed
+-- here verbatim (signature mirrors DiffCloth's EmitShaders.main).
+def main (args : List String) : IO UInt32 := do
+  let outDir : System.FilePath := match args with
+    | []     => "../thirdparty/avbd"
+    | a :: _ => System.FilePath.mk a
+  IO.FS.createDirAll outDir
+  let headerPath := outDir / "avbd_step.h"
+  IO.FS.writeFile headerPath CassieAvbd.Codegen.header
+  IO.println s!"wrote {headerPath}"
   -- TODO(ENG-50 / ENG-52 continuation):
   -- 1. Emit the Slang source for the CASSIE-shaped composition via
-  --    `LeanSlang.Emit.run` on the composed kernel terms.
+  --    `LeanSlang.Emit.run` on the composed kernel terms (Cloth.SlangCodegen.{Spmv, Saxpby, CG*, DotReduce, ...}).
   -- 2. Invoke slangc twice — `-target spirv` and `-target cpu` — and
-  --    embed both outputs into thirdparty/avbd/avbd_step.h.
+  --    embed both outputs into avbd_step.h as byte arrays.
   -- 3. The composition is mostly a wiring exercise: the per-kernel
-  --    proofs already live in DiffCloth's `Cloth.Avbd` + `Cloth.SlangCodegen`.
-  IO.FS.writeFile "../thirdparty/avbd/avbd_step.h" header
-
-end CassieAvbd.Codegen
+  --    proofs already live in Cloth.Avbd + Cloth.SlangCodegen.
+  pure 0
