@@ -16,10 +16,17 @@ struct MasParams_0
     uint32_t ni_0;
     uint32_t num_levels_0;
     uint32_t domain_size_0;
+    float aabb_min_x_0;
+    float aabb_min_y_0;
+    float aabb_min_z_0;
+    float aabb_size_x_0;
+    float aabb_size_y_0;
+    float aabb_size_z_0;
+    uint32_t level_0;
 };
 
 
-#line 80
+#line 93
 struct GlobalParams_0
 {
     MasParams_0* params_0;
@@ -28,7 +35,7 @@ struct GlobalParams_0
     StructuredBuffer<float> values_0;
     RWStructuredBuffer<uint32_t> morton_0;
     StructuredBuffer<int32_t> sorted_idx_0;
-    StructuredBuffer<int32_t> map_per_level_0;
+    RWStructuredBuffer<int32_t> map_per_level_0;
     StructuredBuffer<uint32_t> domain_offsets_0;
     RWStructuredBuffer<float> m_inv_packed_0;
     RWStructuredBuffer<Vector<float, 3> > r_per_level_0;
@@ -38,54 +45,57 @@ struct GlobalParams_0
     StructuredBuffer<uint32_t> coarse_offsets_0;
     StructuredBuffer<int32_t> coarse_indices_0;
     StructuredBuffer<uint32_t> level_sizes_0;
+    StructuredBuffer<Vector<float, 3> > positions_0;
+    RWStructuredBuffer<uint32_t> connect_mask_0;
+    RWStructuredBuffer<float> dense_workspace_0;
 };
 
 
-#line 80
+#line 93
 struct KernelContext_0
 {
     GlobalParams_0* globalParams_0;
 };
 
 
-#line 63
+#line 76
 void _mas_per_domain_solve(void* _S1, void* entryPointParams_0, void* globalParams_1)
 {
 
-#line 63
+#line 76
     ComputeThreadVaryingInput * _S2 = (slang_bit_cast<ComputeThreadVaryingInput *>(_S1));
 
-#line 63
+#line 76
     KernelContext_0 kernelContext_0;
 
-#line 63
+#line 76
     (&kernelContext_0)->globalParams_0 = (slang_bit_cast<GlobalParams_0*>(globalParams_1));
     uint32_t domain_0 = _S2->groupID.x;
     uint32_t lane_0 = _S2->groupThreadID.x;
     uint32_t sigma_0 = (slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->domain_size_0;
     uint32_t _S3 = domain_0 * (slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->domain_size_0;
 
-#line 67
+#line 80
     uint32_t vert_0 = _S3 + lane_0;
     if(vert_0 >= ((slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->ni_0))
     {
 
-#line 69
+#line 82
         return;
     }
     uint32_t domain_base_0 = (&kernelContext_0)->globalParams_0->domain_offsets_0.Load(domain_0);
     uint32_t _S4 = domain_base_0 + ((lane_0 * (lane_0 + 1U)) >> 1U);
 
-#line 72
+#line 85
     float acc_x_0 = 0.0f;
 
-#line 72
+#line 85
     float acc_y_0 = 0.0f;
 
-#line 72
+#line 85
     float acc_z_0 = 0.0f;
 
-#line 72
+#line 85
     uint32_t j_0 = 0U;
 
 
@@ -93,34 +103,34 @@ void _mas_per_domain_solve(void* _S1, void* entryPointParams_0, void* globalPara
     for(;;)
     {
 
-#line 76
+#line 89
         if(j_0 < sigma_0)
         {
         }
         else
         {
 
-#line 76
+#line 89
             break;
         }
 
-#line 76
+#line 89
         uint32_t addr_0;
         if(j_0 <= lane_0)
         {
 
-#line 77
+#line 90
             addr_0 = _S4 + j_0;
 
-#line 77
+#line 90
         }
         else
         {
 
-#line 77
+#line 90
             addr_0 = domain_base_0 + ((j_0 * (j_0 + 1U)) >> 1U) + lane_0;
 
-#line 77
+#line 90
         }
         float * _S5 = (&((&kernelContext_0)->globalParams_0->m_inv_packed_0)[addr_0]);
 
@@ -129,25 +139,25 @@ void _mas_per_domain_solve(void* _S1, void* entryPointParams_0, void* globalPara
         float _S7 = (F32_fma((*_S5), (ri_0.y), (acc_y_0)));
         float _S8 = (F32_fma((*_S5), (ri_0.z), (acc_z_0)));
 
-#line 76
+#line 89
         uint32_t j_1 = j_0 + 1U;
 
-#line 76
+#line 89
         acc_x_0 = _S6;
 
-#line 76
+#line 89
         acc_y_0 = _S7;
 
-#line 76
+#line 89
         acc_z_0 = _S8;
 
-#line 76
+#line 89
         j_0 = j_1;
 
-#line 76
+#line 89
     }
 
-#line 85
+#line 98
     *(&((&kernelContext_0)->globalParams_0->z_output_0)[vert_0]) = Vector<float, 3> (acc_x_0, acc_y_0, acc_z_0);
     return;
 }
