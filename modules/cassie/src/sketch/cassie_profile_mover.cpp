@@ -112,9 +112,9 @@ void CassieProfileMover::bind(const Ref<CassieSurfacePatch> &p_patch,
 		curve_sample_offset.push_back(int(bind_sample_positions.size()));
 	}
 
-	// 4. Per-vertex K-nearest IDW. Brute-force over the sample list — Phase
-	// 1.4a is bounded by demo-scale meshes; Phase 1.4b's BVH-driven cut bind
-	// supersedes this.
+	// 4. Per-vertex K-nearest IDW. Brute-force fell over at 100k+ vertices,
+	// so build a DynamicBVH over the sample positions and query with an
+	// expanding box until the K-th nearest distance lies inside the box.
 	const int N_samples = int(bind_sample_positions.size());
 	vertex_sample_indices.resize(vc * K);
 	vertex_sample_weights.resize(vc * K);
@@ -122,9 +122,52 @@ void CassieProfileMover::bind(const Ref<CassieSurfacePatch> &p_patch,
 		vertex_sample_indices[i] = -1;
 		vertex_sample_weights[i] = real_t(0.0);
 	}
+	sample_bvh.clear();
 	if (N_samples == 0) {
 		return; // no curvenet to drive deform — bind() leaves identity behaviour
 	}
+
+	const real_t kPointEps = real_t(1e-4);
+	for (int s = 0; s < N_samples; ++s) {
+		const Vector3 &p = bind_sample_positions[s];
+		AABB box(p - Vector3(kPointEps, kPointEps, kPointEps),
+				Vector3(kPointEps, kPointEps, kPointEps) * real_t(2.0));
+		sample_bvh.insert(box, reinterpret_cast<void *>(uintptr_t(s)));
+	}
+	// Initial search radius = 4× average consecutive-sample spacing.
+	double total_spacing = 0.0;
+	int spacing_count = 0;
+	for (uint32_t c = 0; c + 1 < curve_sample_offset.size(); ++c) {
+		const int s0 = curve_sample_offset[c];
+		const int s1 = curve_sample_offset[c + 1];
+		for (int s = s0; s + 1 < s1; ++s) {
+			total_spacing += double(
+					bind_sample_positions[s].distance_to(bind_sample_positions[s + 1]));
+			++spacing_count;
+		}
+	}
+	initial_sample_search_radius = spacing_count > 0
+			? real_t(total_spacing / double(spacing_count)) * real_t(4.0)
+			: real_t(1.0);
+	if (initial_sample_search_radius <= real_t(0.0)) {
+		initial_sample_search_radius = real_t(1.0);
+	}
+
+	struct NearestKCollector {
+		const CassieProfileMover *self;
+		Vector3 query;
+		int *near_idx;
+		real_t *near_dsq;
+		int top_k;
+		bool operator()(void *p_data) {
+			const int s = int(uintptr_t(p_data));
+			const real_t dsq = query.distance_squared_to(self->bind_sample_positions[s]);
+			if (dsq < near_dsq[top_k - 1]) {
+				insert_into_topk(top_k, near_idx, near_dsq, s, dsq);
+			}
+			return false; // keep visiting
+		}
+	};
 
 	for (int v = 0; v < vc; ++v) {
 		const Vector3 &p = rest_vertex_positions[v];
@@ -134,11 +177,19 @@ void CassieProfileMover::bind(const Ref<CassieSurfacePatch> &p_patch,
 			near_idx[k] = -1;
 			near_dsq[k] = real_t(INFINITY);
 		}
-		for (int s = 0; s < N_samples; ++s) {
-			const real_t dsq = p.distance_squared_to(bind_sample_positions[s]);
-			if (dsq < near_dsq[K - 1]) {
-				insert_into_topk(K, near_idx, near_dsq, s, dsq);
+		NearestKCollector c{ this, p, near_idx, near_dsq, K };
+		real_t r = initial_sample_search_radius;
+		for (int attempt = 0; attempt < 24; ++attempt) {
+			AABB box(p - Vector3(r, r, r), Vector3(r, r, r) * real_t(2.0));
+			sample_bvh.aabb_query(box, c);
+			// Converged once K slots are filled AND the farthest of the K
+			// lies within the search radius (any unseen sample would be
+			// strictly farther).
+			if (near_idx[K - 1] >= 0 &&
+					Math::sqrt(near_dsq[K - 1]) <= r) {
+				break;
 			}
+			r *= real_t(2.0);
 		}
 		// Inverse-distance weights with epsilon to avoid division by zero.
 		real_t w[K];

@@ -3,6 +3,7 @@
 #include "cassie_curvenet.h"
 #include "cassie_surface_patch.h"
 
+#include "core/math/dynamic_bvh.h"
 #include "core/object/ref_counted.h"
 #include "core/templates/local_vector.h"
 #include "core/variant/typed_array.h"
@@ -68,6 +69,12 @@ class CassieProfileMover : public RefCounted {
 	// vertex_sample_indices[v * K + k] = -1 when fewer than k samples exist.
 	LocalVector<int> vertex_sample_indices;
 	LocalVector<real_t> vertex_sample_weights;
+
+	// BVH over bind_sample_positions for O(log N_samples) nearest-K
+	// queries. Mutable so the bind() rebuild path can clear() (DynamicBVH
+	// is move-only — its SpinLock member deletes copy assignment).
+	mutable DynamicBVH sample_bvh;
+	real_t initial_sample_search_radius = real_t(0.1);
 
 	static constexpr int K = 6;
 	static constexpr int kSamplesPerCurve = 16;

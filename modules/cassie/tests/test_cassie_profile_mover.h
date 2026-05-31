@@ -218,14 +218,15 @@ TEST_CASE("[Cassie][ProfileMover] harmonic null-deform preserves vertex position
 	}
 }
 
-TEST_CASE("[Cassie][ProfileMover] harmonic bind on ~2.5k-vertex mesh under 2 s") {
-	// 50x50 quad grid = 2601 vertices, 5000 triangles. Conservative bound
-	// since the IDW boundary pass is O(vc * N_samples) brute force; the
-	// future BVH-accelerated assignment will lift this to ~100k under 2 s.
+TEST_CASE("[Cassie][ProfileMover] harmonic bind on ~10k-vertex mesh under 2 s") {
+	// 100x100 quad grid = 10201 vertices, 20000 triangles. Possible because
+	// ENG-60 swapped the brute-force IDW K-nearest for a DynamicBVH-driven
+	// query — the inner loop is now O(log N_samples) per vertex instead
+	// of O(N_samples). Original 1.4b shipped capped at 2.5k.
 	Ref<CassieSurfacePatch> patch;
 	patch.instantiate();
-	patch->set_mesh(_make_grid_mesh(50));
-	REQUIRE(patch->get_vertex_count() >= 2500);
+	patch->set_mesh(_make_grid_mesh(100));
+	REQUIRE(patch->get_vertex_count() >= 10000);
 	Ref<CassieCurvenet> cn = CassieCurvenetExtractor::extract(patch, 200);
 	REQUIRE(cn.is_valid());
 
