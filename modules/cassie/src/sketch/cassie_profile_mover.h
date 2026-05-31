@@ -164,6 +164,28 @@ public:
 	//   "per_iter_gpu_us": float — gpu_solve_ms × 1000 / max_iter
 	static Dictionary benchmark_gpu_pcg_solve(int p_n = 4096, int p_max_iter = 100);
 
+	// Apples-to-apples solve comparison on a bound mover's REAL
+	// harmonic state. Call after bind() returns is_harmonic_ready()=true.
+	// Uses the same L_II + diag_inv that deform() would, picks a
+	// synthetic RHS (sin pattern over the interior) so both paths
+	// have something non-trivial to solve, runs:
+	//   - CPU: cassie_pcg::solve_sparse with the deform()'s usual
+	//     kMaxIter / kTol settings; reports actual iter count.
+	//   - GPU: cassie_slang_gpu::solve_sparse_gpu with p_max_iter
+	//     fixed iterations under the constant-work design.
+	// Computes per-vertex drift between the two solutions and returns:
+	//   "available"     : bool   — false means no local RD
+	//   "ni"            : int    — interior vertex count
+	//   "nnz"           : int    — L_II nonzeros
+	//   "cpu_solve_ms"  : float
+	//   "cpu_iters"     : int    — CPU converged in this many iters
+	//   "cpu_residual"  : float
+	//   "gpu_solve_ms"  : float  — for p_max_iter fixed iters
+	//   "gpu_residual"  : float  — final ||r||² from end-of-solve check
+	//   "max_drift"     : float  — max(|x_cpu[i] - x_gpu[i]|) over i
+	//   "mean_drift"    : float  — avg(|x_cpu[i] - x_gpu[i]|) over i
+	Dictionary compare_cpu_gpu_solve(int p_max_iter = 100);
+
 	// Bind to a (patch, curvenet) pair. Snapshots mesh + curvenet positions,
 	// samples curves, computes per-vertex IDW weights.
 	void bind(const Ref<CassieSurfacePatch> &p_patch,

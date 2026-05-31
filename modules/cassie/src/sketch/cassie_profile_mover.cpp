@@ -1124,6 +1124,133 @@ Dictionary CassieProfileMover::benchmark_gpu_pcg_solve(int p_n, int p_max_iter) 
 	return result;
 }
 
+Dictionary CassieProfileMover::compare_cpu_gpu_solve(int p_max_iter) {
+	Dictionary result;
+	if (harmonic_impl == nullptr) {
+		result["available"] = false;
+		result["error"] = "mover not bound or harmonic state not built";
+		return result;
+	}
+
+	cassie_pcg::CSRMatrix &A = harmonic_impl->L_II;
+	const int Ni = A.rows;
+	const int nnz = int(A.val.size());
+	if (Ni == 0) {
+		result["available"] = false;
+		result["error"] = "interior count is zero";
+		return result;
+	}
+
+	// Synthetic RHS — non-trivial sin pattern over the interior.
+	LocalVector<double> b_d;
+	b_d.resize(Ni);
+	for (int i = 0; i < Ni; ++i) {
+		b_d[i] = Math::sin(double(i) * 0.01) + 0.5;
+	}
+
+	// CPU solve via the same path deform() uses.
+	LocalVector<double> x_cpu;
+	x_cpu.resize(Ni);
+	for (int i = 0; i < Ni; ++i) {
+		x_cpu[i] = 0.0; // cold start
+	}
+	const double kTol = 1e-8;
+	const int kCpuMaxIter = std::max(200, Ni / 4);
+	double cpu_residual = 0.0;
+	const Time *time = Time::get_singleton();
+	const uint64_t cpu_t0 = time->get_ticks_usec();
+	const int cpu_iters = cassie_pcg::solve_sparse(A, b_d.ptr(), x_cpu.ptr(),
+			harmonic_impl->diag_inv.ptr(), kCpuMaxIter, kTol, &cpu_residual);
+	const uint64_t cpu_t1 = time->get_ticks_usec();
+	const double cpu_solve_ms = double(cpu_t1 - cpu_t0) / 1000.0;
+
+	// GPU solve via solve_sparse_gpu on the REAL L_II.
+	cassie_slang_gpu::CassieSlangGpu gpu;
+	if (!gpu.is_available()) {
+		result["available"] = false;
+		result["ni"] = Ni;
+		result["nnz"] = nnz;
+		result["cpu_solve_ms"] = cpu_solve_ms;
+		result["cpu_iters"] = cpu_iters;
+		result["cpu_residual"] = cpu_residual;
+		result["error"] = "no local RD";
+		return result;
+	}
+
+	// Narrow L_II + diag_inv + b to float32 for the GPU side.
+	LocalVector<float> values_f;
+	LocalVector<float> diag_inv_f;
+	LocalVector<float> b_f;
+	LocalVector<float> x_init_f;
+	values_f.resize(nnz);
+	diag_inv_f.resize(Ni);
+	b_f.resize(Ni);
+	x_init_f.resize(Ni);
+	for (int i = 0; i < nnz; ++i) {
+		values_f[i] = float(A.val[i]);
+	}
+	for (int i = 0; i < Ni; ++i) {
+		diag_inv_f[i] = float(harmonic_impl->diag_inv[i]);
+		b_f[i] = float(b_d[i]);
+		x_init_f[i] = 0.0f;
+	}
+
+	const float tol_sq = 1e-16f; // unused by constant-work; passed for upload API.
+	cassie_slang_gpu::CassieSlangGpu::CgPcgHandle handle = gpu.upload_cg_state(
+			Ni, A.row_ptr.ptr(), A.col_idx.ptr(), nnz,
+			values_f.ptr(), diag_inv_f.ptr(), b_f.ptr(), tol_sq);
+	if (!handle.is_valid()) {
+		result["available"] = false;
+		result["error"] = "upload_cg_state failed";
+		return result;
+	}
+
+	// Warm-up dispatch to amortize pipeline-cache cost.
+	LocalVector<float> x_gpu_f;
+	x_gpu_f.resize(Ni);
+	gpu.solve_sparse_gpu(handle, x_init_f.ptr(), 1, x_gpu_f.ptr());
+
+	float gpu_residual = 0.0f;
+	const uint64_t gpu_t0 = time->get_ticks_usec();
+	const bool ok = gpu.solve_sparse_gpu(handle, x_init_f.ptr(), p_max_iter,
+			x_gpu_f.ptr(), &gpu_residual);
+	const uint64_t gpu_t1 = time->get_ticks_usec();
+	const double gpu_solve_ms = double(gpu_t1 - gpu_t0) / 1000.0;
+
+	gpu.free_cg_state(handle);
+
+	if (!ok) {
+		result["available"] = false;
+		result["error"] = "solve_sparse_gpu dispatch failed";
+		return result;
+	}
+
+	// Per-vertex drift between CPU (double) and GPU (float-narrowed) solutions.
+	double max_drift = 0.0;
+	double sum_drift = 0.0;
+	for (int i = 0; i < Ni; ++i) {
+		const double d = Math::abs(x_cpu[i] - double(x_gpu_f[i]));
+		if (d > max_drift) {
+			max_drift = d;
+		}
+		sum_drift += d;
+	}
+	const double mean_drift = sum_drift / double(Ni);
+
+	result["available"] = true;
+	result["ni"] = Ni;
+	result["nnz"] = nnz;
+	result["cpu_solve_ms"] = cpu_solve_ms;
+	result["cpu_iters"] = cpu_iters;
+	result["cpu_residual"] = cpu_residual;
+	result["gpu_solve_ms"] = gpu_solve_ms;
+	result["gpu_max_iter"] = p_max_iter;
+	result["gpu_residual"] = double(gpu_residual);
+	result["max_drift"] = max_drift;
+	result["mean_drift"] = mean_drift;
+	return result;
+}
+
 void CassieProfileMover::_bind_methods() {
 	ClassDB::bind_static_method("CassieProfileMover",
 			D_METHOD("benchmark_gpu_spmv", "n", "iterations"),
@@ -1133,6 +1260,9 @@ void CassieProfileMover::_bind_methods() {
 			D_METHOD("benchmark_gpu_pcg_solve", "n", "max_iter"),
 			&CassieProfileMover::benchmark_gpu_pcg_solve,
 			DEFVAL(4096), DEFVAL(100));
+	ClassDB::bind_method(D_METHOD("compare_cpu_gpu_solve", "max_iter"),
+			&CassieProfileMover::compare_cpu_gpu_solve,
+			DEFVAL(100));
 	ClassDB::bind_method(D_METHOD("bind", "patch", "curvenet"),
 			&CassieProfileMover::bind);
 	ClassDB::bind_method(D_METHOD("deform"), &CassieProfileMover::deform);

@@ -412,5 +412,14 @@ $RECYCLE.BIN/
 modules/cassie/thirdparty/avbd/avbd_step.h
 modules/cassie/thirdparty/avbd/*.slang
 
+# Test mesh fixtures + bench outputs for bench_pcg_realistic.gd.
+# The CC-BY attribution + Sketchfab UID + Blender MCP commands needed
+# to regenerate test_mesh.glb live in the harness header — see
+# bench_pcg_realistic.gd. .glb is binary content that bloats clones;
+# the regeneration recipe lives in source so any user with the
+# chibifire-blender-mcp addon enabled can rebuild the fixture.
+/test_mesh.glb
+/deformed_*.glb
+
 thirdparty/geogram/build_test/
 thirdparty/pmp-library/build_test/
