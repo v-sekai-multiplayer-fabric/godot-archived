@@ -36,7 +36,16 @@ CurveEndpointSample sample_curve_endpoint(const Ref<Curve3D> &p_curve, const Vec
 			? p_curve->get_point_out(0)
 			: -p_curve->get_point_in(last);
 	if (s.tangent.length_squared() <= real_t(1e-12)) {
-		return s;
+		// Straight-line fits (cassie_fit_line) have zero in/out handles —
+		// fall back to chord direction so adjacency still populates.
+		if (at_start) {
+			s.tangent = p_curve->get_point_position(1) - p_curve->get_point_position(0);
+		} else {
+			s.tangent = p_curve->get_point_position(last - 1) - p_curve->get_point_position(last);
+		}
+		if (s.tangent.length_squared() <= real_t(1e-12)) {
+			return s;
+		}
 	}
 	s.tangent.normalize();
 	s.offset = at_start ? real_t(0.0) : p_curve->get_baked_length();
@@ -312,6 +321,13 @@ void CassieCurvenet::compute_orientations() {
 	}
 }
 
+Vector2i CassieCurvenet::get_curve_endpoint_knots(int p_curve_idx) const {
+	if (p_curve_idx < 0 || uint32_t(p_curve_idx) >= curve_endpoint_knots.size()) {
+		return Vector2i(-1, -1);
+	}
+	return curve_endpoint_knots[p_curve_idx];
+}
+
 void CassieCurvenet::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_curves", "curves"), &CassieCurvenet::set_curves);
 	ClassDB::bind_method(D_METHOD("get_curves"), &CassieCurvenet::get_curves);
@@ -329,6 +345,8 @@ void CassieCurvenet::_bind_methods() {
 			&CassieCurvenet::update_rest_pose);
 	ClassDB::bind_method(D_METHOD("compute_orientations"),
 			&CassieCurvenet::compute_orientations);
+	ClassDB::bind_method(D_METHOD("get_curve_endpoint_knots", "curve_idx"),
+			&CassieCurvenet::get_curve_endpoint_knots);
 
 	BIND_ENUM_CONSTANT(MODE_EDIT);
 	BIND_ENUM_CONSTANT(MODE_POSE);

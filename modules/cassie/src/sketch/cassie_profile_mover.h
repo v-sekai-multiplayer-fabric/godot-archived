@@ -1,0 +1,93 @@
+#pragma once
+
+#include "cassie_curvenet.h"
+#include "cassie_surface_patch.h"
+
+#include "core/object/ref_counted.h"
+#include "core/templates/local_vector.h"
+#include "core/variant/typed_array.h"
+#include "scene/resources/mesh.h"
+
+// Curvenet-driven mesh deformer (Step 1.4 / ENG-46).
+//
+// Phase 1.4a (this file) ships the inverse-distance skinning fallback that
+// unblocks Pose-mode preview. Phase 1.4b will replace the per-vertex
+// IDW deform with a cut-cell harmonic solve (de Goes et al., TOG 2022) that
+// preserves surface detail across curvenet "cuts" — same bind/API surface,
+// different deform routine.
+//
+// IDW model (Phase 1.4a):
+//   bind:
+//     for each curvenet curve c, sample N_per_curve points along c at
+//     param t ∈ [0, 1]. Store sample positions + endpoint knot indices +
+//     param t per sample.
+//     for each mesh vertex v, find the k=6 nearest curvenet samples,
+//     compute normalized inverse-distance weights, store (indices, weights).
+//   deform:
+//     for each knot, compute delta = current_origin - bind_origin.
+//     for each curve sample s on curve c (endpoint knots A, B):
+//         sample_delta[s] = lerp(delta_A, delta_B, t_s)
+//     for each mesh vertex v:
+//         disp = Σ w_i * sample_delta[sample_idx_i]
+//         v_new = v_rest + disp
+//
+// Pure-translation faithfully (Σ w_i = 1 ⇒ uniform translation reproduces);
+// ignores per-knot rotation (1.4b will pick that up via harmonic boundary
+// positions evaluated from the deformed curves).
+class CassieProfileMover : public RefCounted {
+	GDCLASS(CassieProfileMover, RefCounted);
+
+	Ref<CassieSurfacePatch> bound_patch;
+	Ref<CassieCurvenet> bound_curvenet;
+
+	// Mesh snapshot at bind time.
+	LocalVector<Vector3> rest_vertex_positions;
+	LocalVector<Vector3i> triangles;
+
+	// Per-curve sample range [curve_sample_offset[c], curve_sample_offset[c+1]).
+	LocalVector<int> curve_sample_offset;
+
+	// Flat sample buffer.
+	LocalVector<Vector3> bind_sample_positions;
+	LocalVector<int> sample_knot_a; // endpoint knot indices (-1 if absent)
+	LocalVector<int> sample_knot_b;
+	LocalVector<real_t> sample_t; // [0, 1] param along curve
+
+	// Knot positions at bind time. Index parallels CassieCurvenet::get_knots.
+	LocalVector<Vector3> bind_knot_positions;
+
+	// Per-vertex K-nearest-sample IDW. Flat arrays of size vertex_count * K.
+	// vertex_sample_indices[v * K + k] = -1 when fewer than k samples exist.
+	LocalVector<int> vertex_sample_indices;
+	LocalVector<real_t> vertex_sample_weights;
+
+	static constexpr int K = 6;
+	static constexpr int kSamplesPerCurve = 16;
+
+protected:
+	static void _bind_methods();
+
+public:
+	CassieProfileMover() = default;
+
+	// Bind to a (patch, curvenet) pair. Snapshots mesh + curvenet positions,
+	// samples curves, computes per-vertex IDW weights.
+	void bind(const Ref<CassieSurfacePatch> &p_patch,
+			const Ref<CassieCurvenet> &p_curvenet);
+
+	// Returns the deformed mesh based on the curvenet's current
+	// rest_pose_transforms. Returns the rest mesh on no-op deltas. Empty
+	// mesh when not bound.
+	Ref<ArrayMesh> deform() const;
+
+	// Returns the rest-pose ArrayMesh (the mesh as it was at bind time).
+	Ref<ArrayMesh> get_bound_mesh() const;
+
+	// Phase 1.4a has no cracks — always returns 0. Phase 1.4b will return
+	// the actual cut-cell crack edge count.
+	int get_crack_edge_count() const { return 0; }
+
+	bool is_bound() const { return !rest_vertex_positions.is_empty(); }
+	int get_vertex_count() const { return int(rest_vertex_positions.size()); }
+	int get_sample_count() const { return int(bind_sample_positions.size()); }
+};

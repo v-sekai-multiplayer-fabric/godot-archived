@@ -105,6 +105,12 @@ public:
 	static Basis wahba_align(const PackedVector3Array &p_projection_tangents,
 			const PackedVector3Array &p_rest_tangents);
 
+	// Exposes the per-curve endpoint knot indices populated by
+	// build_from_graph. Returns Vector2i(-1, -1) when the curve isn't
+	// adjacent to any tracked knot. Used by ENG-46 Profile Mover to walk
+	// curve samples → endpoint knots without re-computing adjacency.
+	Vector2i get_curve_endpoint_knots(int p_curve_idx) const;
+
 	// Public static helper for ENG-45 parallel-transport tests. Returns
 	// the rotation at offset p_dest_offset along p_curve given a known
 	// rotation p_src_basis at offset p_src_offset. Built on top of

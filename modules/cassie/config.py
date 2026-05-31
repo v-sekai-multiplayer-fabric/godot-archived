@@ -18,6 +18,7 @@ def get_doc_classes():
         "CassieIntersectionConstraint",
         "CassieMirrorPlaneConstraint",
         "CassiePath3D",
+        "CassieProfileMover",
         "CassieSketchContext",
         "CassieSolverParams",
         "CassieSurface",

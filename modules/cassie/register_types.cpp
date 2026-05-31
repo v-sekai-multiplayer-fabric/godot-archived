@@ -19,6 +19,7 @@
 #include "sketch/cassie_curvenet_knot.h"
 #include "sketch/cassie_final_stroke.h"
 #include "sketch/cassie_input_stroke.h"
+#include "sketch/cassie_profile_mover.h"
 #include "sketch/cassie_surface_patch.h"
 #include "solver/cassie_constraint_solver.h"
 
@@ -39,6 +40,7 @@ void initialize_cassie_module(ModuleInitializationLevel p_level) {
 	ClassDB::register_class<CassieCurvenetKnot>();
 	ClassDB::register_class<CassieCurvenet>();
 	ClassDB::register_class<CassieCurvenetExtractor>();
+	ClassDB::register_class<CassieProfileMover>();
 	ClassDB::register_class<CassieSolverParams>();
 	ClassDB::register_class<CassieConstraintSolver>();
 	ClassDB::register_class<CassieBeautifierParams>();
