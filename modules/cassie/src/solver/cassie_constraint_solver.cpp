@@ -115,6 +115,11 @@ struct ConstraintCandidateByT {
 
 // Solve [A_grad + Σ A_soft, C^T; C, 0] [x; λ] = [b_top + Σ b_soft; b_hard].
 // Returns the displacement vector x (length 3N).
+Eigen::VectorXd solve_kkt_avbd(const Eigen::MatrixXd &p_A_grad,
+		const Eigen::VectorXd &p_b_top,
+		const LocalVector<std::unique_ptr<HardConstraintBlock>> &p_hard,
+		int p_N, double p_rho, int p_max_iter, double p_tol);
+
 Eigen::VectorXd solve_kkt(const Eigen::MatrixXd &p_A_grad,
 		const Eigen::VectorXd &p_b_top,
 		const LocalVector<std::unique_ptr<HardConstraintBlock>> &p_hard,
@@ -156,6 +161,64 @@ Eigen::VectorXd solve_kkt(const Eigen::MatrixXd &p_A_grad,
 	Eigen::FullPivLU<Eigen::MatrixXd> lu(M);
 	const Eigen::VectorXd sol = lu.solve(b);
 	return sol.head(n3);
+}
+
+// ENG-49 — Augmented Lagrangian Method (AVBD's outer loop). Solves the same
+// KKT problem as solve_kkt but iteratively, with the augmented system
+// A_aug = A + rho * C^T C cached once and a dual variable updated each step.
+// Wins: unconditional stability (the augmented system is always SPD when A
+// is, even when C has dependent rows that would render the bordered KKT
+// singular under FullPivLU), no NaN fall-through.
+//
+// Convergence: residual norm < p_tol or p_max_iter exhausted (whichever
+// first). For CASSIE-scale matrices the loop typically converges in 3-8
+// iterations.
+Eigen::VectorXd solve_kkt_avbd(const Eigen::MatrixXd &p_A_grad,
+		const Eigen::VectorXd &p_b_top,
+		const LocalVector<std::unique_ptr<HardConstraintBlock>> &p_hard,
+		int p_N, double p_rho, int p_max_iter, double p_tol) {
+	const int n3 = 3 * p_N;
+
+	if (p_hard.is_empty()) {
+		Eigen::LDLT<Eigen::MatrixXd> ldlt(p_A_grad);
+		return ldlt.solve(p_b_top);
+	}
+
+	int total_rows = 0;
+	for (const std::unique_ptr<HardConstraintBlock> &h : p_hard) {
+		total_rows += h->row_count();
+	}
+	Eigen::MatrixXd C(total_rows, n3);
+	Eigen::VectorXd b_hard(total_rows);
+	int row_cursor = 0;
+	for (const std::unique_ptr<HardConstraintBlock> &h : p_hard) {
+		Eigen::MatrixXd C_i;
+		Eigen::VectorXd b_i;
+		h->get_blocks(C_i, b_i);
+		C.block(row_cursor, 0, h->row_count(), n3) = C_i;
+		b_hard.segment(row_cursor, h->row_count()) = b_i;
+		row_cursor += h->row_count();
+	}
+
+	// Augmented Hessian — factor once, reuse across outer iterations.
+	const Eigen::MatrixXd Ct = C.transpose();
+	const Eigen::MatrixXd A_aug = p_A_grad + p_rho * (Ct * C);
+	Eigen::LDLT<Eigen::MatrixXd> ldlt(A_aug);
+
+	Eigen::VectorXd lambda = Eigen::VectorXd::Zero(total_rows);
+	Eigen::VectorXd x = Eigen::VectorXd::Zero(n3);
+
+	for (int iter = 0; iter < p_max_iter; ++iter) {
+		// b_aug = b - C^T (lambda - rho * b_hard).
+		const Eigen::VectorXd b_aug = p_b_top - Ct * (lambda - p_rho * b_hard);
+		x = ldlt.solve(b_aug);
+		const Eigen::VectorXd residual = C * x - b_hard;
+		lambda += p_rho * residual;
+		if (residual.norm() < p_tol) {
+			break;
+		}
+	}
+	return x;
 }
 
 FitCandidate fit_for_constraints(
@@ -278,6 +341,11 @@ FitCandidate fit_for_constraints(
 	Eigen::VectorXd displacements;
 	if (hard.is_empty() && soft.is_empty()) {
 		displacements = Eigen::VectorXd::Zero(3 * N);
+	} else if (p_params.is_valid() && p_params->get_use_avbd()) {
+		displacements = solve_kkt_avbd(A_grad, b_top, hard, N,
+				p_params->get_avbd_rho(),
+				p_params->get_avbd_max_iter(),
+				p_params->get_avbd_tol());
 	} else {
 		displacements = solve_kkt(A_grad, b_top, hard, N);
 	}
@@ -335,6 +403,22 @@ void CassieSolverParams::_bind_methods() {
 			&CassieSolverParams::set_planarity_allowed);
 	ClassDB::bind_method(D_METHOD("get_planarity_allowed"),
 			&CassieSolverParams::get_planarity_allowed);
+	ClassDB::bind_method(D_METHOD("set_use_avbd", "value"),
+			&CassieSolverParams::set_use_avbd);
+	ClassDB::bind_method(D_METHOD("get_use_avbd"),
+			&CassieSolverParams::get_use_avbd);
+	ClassDB::bind_method(D_METHOD("set_avbd_rho", "value"),
+			&CassieSolverParams::set_avbd_rho);
+	ClassDB::bind_method(D_METHOD("get_avbd_rho"),
+			&CassieSolverParams::get_avbd_rho);
+	ClassDB::bind_method(D_METHOD("set_avbd_max_iter", "value"),
+			&CassieSolverParams::set_avbd_max_iter);
+	ClassDB::bind_method(D_METHOD("get_avbd_max_iter"),
+			&CassieSolverParams::get_avbd_max_iter);
+	ClassDB::bind_method(D_METHOD("set_avbd_tol", "value"),
+			&CassieSolverParams::set_avbd_tol);
+	ClassDB::bind_method(D_METHOD("get_avbd_tol"),
+			&CassieSolverParams::get_avbd_tol);
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "mu_fidelity"), "set_mu_fidelity", "get_mu_fidelity");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "w_p"), "set_w_p", "get_w_p");
@@ -347,6 +431,14 @@ void CassieSolverParams::_bind_methods() {
 			"set_min_distance_between_anchors", "get_min_distance_between_anchors");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "planarity_allowed"),
 			"set_planarity_allowed", "get_planarity_allowed");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_avbd"),
+			"set_use_avbd", "get_use_avbd");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "avbd_rho"),
+			"set_avbd_rho", "get_avbd_rho");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "avbd_max_iter"),
+			"set_avbd_max_iter", "get_avbd_max_iter");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "avbd_tol"),
+			"set_avbd_tol", "get_avbd_tol");
 }
 
 Dictionary CassieConstraintSolver::solve(

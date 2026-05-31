@@ -27,6 +27,15 @@ class CassieSolverParams : public Resource {
 	double angular_proximity_threshold = 0.5;
 	double min_distance_between_anchors = 0.01;
 	bool planarity_allowed = true;
+	// ENG-49 — when true, the KKT solve runs the Augmented Lagrangian
+	// iteration (ALM) instead of the one-shot Eigen FullPivLU. ALM is
+	// AVBD's outer loop — true per-vertex block descent doesn't pay off
+	// at CASSIE's matrix sizes (<= 45x45) but the augmented-Lagrangian
+	// stability win does.
+	bool use_avbd = false;
+	double avbd_rho = 10.0;
+	int avbd_max_iter = 24;
+	double avbd_tol = 1e-8;
 
 protected:
 	static void _bind_methods();
@@ -48,6 +57,14 @@ public:
 	double get_min_distance_between_anchors() const { return min_distance_between_anchors; }
 	void set_planarity_allowed(bool p_v) { planarity_allowed = p_v; }
 	bool get_planarity_allowed() const { return planarity_allowed; }
+	void set_use_avbd(bool p_v) { use_avbd = p_v; }
+	bool get_use_avbd() const { return use_avbd; }
+	void set_avbd_rho(double p_v) { avbd_rho = p_v; }
+	double get_avbd_rho() const { return avbd_rho; }
+	void set_avbd_max_iter(int p_v) { avbd_max_iter = p_v; }
+	int get_avbd_max_iter() const { return avbd_max_iter; }
+	void set_avbd_tol(double p_v) { avbd_tol = p_v; }
+	double get_avbd_tol() const { return avbd_tol; }
 };
 
 // Greedy outer-loop KKT solver. Port of ConstraintSolver.cs.
