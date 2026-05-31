@@ -86,16 +86,12 @@
   author       = {L{\'e}vy, Bruno},
   title        = {Geogram: a Programming Library of Geometric Algorithms},
   howpublished = {\url{https://github.com/BrunoLevy/geogram}},
-  note         = {Software, INRIA Nancy / Loria. Originally provided
-                  CASSIE's 3D Delaunay backend; ENG-track-4 swapped
-                  to Godot's R128 fixed-point Delaunay3D for
-                  reproducibility at sub-centimetre scale.
-                  Header reference kept in modules/cassie/src/delaunay_geogram.h.
-                  Year intentionally omitted — Geogram is continuously
-                  versioned software, not a one-shot publication, and
-                  a single fabricated year would mis-cite. Cite the
-                  underlying algorithm (e.g. Zou et al. 2013) when the
-                  specific function used has a known source paper.}
+  note         = {Software, INRIA Nancy / Loria. Provided CASSIE's
+                  3D Delaunay backend through Track 3; Track 4 swapped
+                  it for Godot's R128 fixed-point Delaunay3D so
+                  sub-centimetre-scale sketches stay robust. Header
+                  shim kept at modules/cassie/src/delaunay_geogram.h
+                  in case the dependency is reintroduced.}
 }
 
 % =============================================================================
