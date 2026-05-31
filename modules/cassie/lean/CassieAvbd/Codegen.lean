@@ -30,6 +30,7 @@ import CassieAvbd.CgUbershader
 import CassieAvbd.CgUbershader3
 import CassieAvbd.CgUbershader3Serial
 import CassieAvbd.MasPreconditioner
+import CassieAvbd.MasPreconditionerSerial
 import Cloth.SlangCodegen.AttachmentDualUpdate
 import Cloth.SlangCodegen.AttachmentProject
 import Cloth.SlangCodegen.CGAlpha
@@ -91,7 +92,7 @@ def ubershaders : List UbershaderModule :=
     -- cassie_slang_gpu, CPU runs the .cpu.cpp emit for tests and the
     -- no-RD fallback. Scaffold ships only the per_domain_solve probe
     -- (identity transform) to validate workgroup-per-domain dispatch.
-  , ⟨"mas_precond", MasPreconditioner.shader, some MasPreconditioner.cpuShader⟩ ]
+  , ⟨"mas_precond", MasPreconditioner.shader, some MasPreconditionerSerial.shader⟩ ]
 
 /-- The CASSIE-relevant subset. -/
 def kernels : List KernelPair :=

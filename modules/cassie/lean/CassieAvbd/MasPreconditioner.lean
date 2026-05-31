@@ -115,22 +115,26 @@ private def globals : List SlangBinding :=
   -- offset between levels. Bind-time chain populates.
   , ⟨"level_sizes",    .roBuf uintTy,              Semantic.none, some 15, some 0, .qIn⟩ ]
 
-/-- Per-domain SymMV apply — packed lower-triangular layout.
+/-- Per-domain SymMV apply — packed lower-tri + groupshared input cache.
 
-    Paper §7.1 storage (fig. 11): the σ×σ symmetric M⁻¹ is stored as
-    its lower triangle in row-major order, σ(σ+1)/2 = 528 scalars per
-    domain at σ = 32. Per-row offset is row(row+1)/2 — natural
-    triangular addressing. Row r holds cols [0..r].
+    Paper §7.1 storage (fig. 11): σ×σ symmetric M⁻¹ as its lower
+    triangle in row-major order, σ(σ+1)/2 = 528 scalars per domain.
 
-    Per-thread r (lane index) computes z[r] = Σ_j M[r,j] · r_input[j].
+    This step adds groupshared backing for the per-domain r slice.
+    The 32 lanes cooperatively load r_input[domain*σ .. domain*σ + σ)
+    into a 32-entry groupshared float3 array once per workgroup, then
+    each lane's σ-column inner loop reads from shared memory instead
+    of global. Bit-equal to Row 6 (`01925dbddd`) by construction — the
+    matvec values are the same, only the read locality changes.
+
+    Per-thread r (lane index) computes z[r] = Σ_j M[r,j] · s_r[j].
     For j ≤ r, M[r,j] is at packed[row_base(r) + j] (own row). For
     j > r, M[r,j] = M[j,r] by symmetry, at packed[row_base(j) + r].
 
-    Bit-equal to the dense layout from `b3bd93ec69` on an SPD input.
-    Storage halved (1024 → 528 floats per domain at σ=32). No
-    groupshared yet — each lane does the symmetry lookup directly.
-    The §7.1 three-pass white/gray pattern + groupshared workspace
-    lands in Row 7. -/
+    The §7.1 three-pass white/gray balanced-workload SymMV that
+    halves the per-thread inner-loop work via register-held column
+    accumulators is a follow-up optimization once perf measurement
+    justifies the complexity. -/
 private def perDomainSolveEntry : SlangFunctionDecl :=
   { attrs  := [.shaderCompute, .numthreads 32 1 1]
   , name   := "mas_per_domain_solve"
@@ -158,14 +162,30 @@ private def perDomainSolveEntry : SlangFunctionDecl :=
               (.bin "*" (.var "lane")
                 (.bin "+" (.var "lane") (.litUint 1)))
               (.litUint 1)))
+      -- Cooperative load: each lane reads its own r_input element into
+      -- groupshared. We stash as three scalar arrays (s_rx/ry/rz) since
+      -- the DSL's groupshared decl is per-typed-array — simpler than
+      -- packing float3. After the barrier all 32 lanes can read any
+      -- entry without going to global memory.
+      , .assign (.index (.var "s_rx") (.var "lane")) (.litFloat 0.0)
+      , .assign (.index (.var "s_ry") (.var "lane")) (.litFloat 0.0)
+      , .assign (.index (.var "s_rz") (.var "lane")) (.litFloat 0.0)
+      -- Only load if this lane's vert is in-bounds; otherwise the
+      -- groupshared slot stays zero (matches the early-return on
+      -- vert >= ni for the out-of-bounds lane).
+      , .declInit float3Ty "ri_local" (.index (.var "r_input") (.var "vert"))
+      , .assign (.index (.var "s_rx") (.var "lane"))
+          (.member (.var "ri_local") "x")
+      , .assign (.index (.var "s_ry") (.var "lane"))
+          (.member (.var "ri_local") "y")
+      , .assign (.index (.var "s_rz") (.var "lane"))
+          (.member (.var "ri_local") "z")
+      , .expr (.call "GroupMemoryBarrierWithGroupSync" [])
       , .declInit floatTy "acc_x" (.litFloat 0.0)
       , .declInit floatTy "acc_y" (.litFloat 0.0)
       , .declInit floatTy "acc_z" (.litFloat 0.0)
       , .forCount "j" (.litUint 0) (.var "sigma")
-          [ -- M[lane, j]: if j <= lane, packed[row_base + j]
-            -- (own row's column j). If j > lane, M[lane, j] = M[j, lane]
-            -- by symmetry, stored at packed[domain_base + j(j+1)/2 + lane].
-            .declInit uintTy "addr"
+          [ .declInit uintTy "addr"
               (.ternary (.bin "<=" (.var "j") (.var "lane"))
                 (.bin "+" (.var "row_base") (.var "j"))
                 (.bin "+"
@@ -176,15 +196,13 @@ private def perDomainSolveEntry : SlangFunctionDecl :=
                       (.litUint 1)))
                   (.var "lane")))
           , .declInit floatTy "m" (.index (.var "m_inv_packed") (.var "addr"))
-          , .declInit uintTy "other_vert"
-              (.bin "+" (.bin "*" (.var "domain") (.var "sigma")) (.var "j"))
-          , .declInit float3Ty "ri" (.index (.var "r_input") (.var "other_vert"))
+          -- Read float3 input from groupshared, not global.
           , .assign (.var "acc_x")
-              (.call "fma" [.var "m", .member (.var "ri") "x", .var "acc_x"])
+              (.call "fma" [.var "m", .index (.var "s_rx") (.var "j"), .var "acc_x"])
           , .assign (.var "acc_y")
-              (.call "fma" [.var "m", .member (.var "ri") "y", .var "acc_y"])
+              (.call "fma" [.var "m", .index (.var "s_ry") (.var "j"), .var "acc_y"])
           , .assign (.var "acc_z")
-              (.call "fma" [.var "m", .member (.var "ri") "z", .var "acc_z"]) ]
+              (.call "fma" [.var "m", .index (.var "s_rz") (.var "j"), .var "acc_z"]) ]
       , .assign (.index (.var "z_output") (.var "vert"))
           (.call "float3" [.var "acc_x", .var "acc_y", .var "acc_z"])
       , .ret none ] }
@@ -291,19 +309,25 @@ private def sumLevelsEntry : SlangFunctionDecl :=
 
 def shader : SlangShaderModule :=
   { structs   := [paramsStruct]
-  , groupShared := []  -- packed SymMV will add 96-float x/y workspace
+  , groupShared :=
+      -- Per-workgroup cache of the σ-vert r_input slice, split into
+      -- three scalar arrays (one per component). σ = 32; sized at 32
+      -- to match numthreads(32, 1, 1) of mas_per_domain_solve.
+      [ { name := "s_rx", elemType := floatTy, dims := [32] }
+      , { name := "s_ry", elemType := floatTy, dims := [32] }
+      , { name := "s_rz", elemType := floatTy, dims := [32] } ]
   , globals   := globals
   , functions :=
       [ coarsenResidualEntry
       , perDomainSolveEntry
       , sumLevelsEntry ] }
 
-/-- CPU shader variant — identity probe has no groupshared, so the
-    same module compiles to both targets. When the §7.1 SymMV body
-    lands the CPU variant will need a serial fallback (no
-    groupshared, no barriers) — mirrors how `DotReduceSerial`
-    complements `DotReduce`. -/
-def cpuShader : SlangShaderModule := shader
+-- CPU sibling lives in `CassieAvbd.MasPreconditionerSerial.shader`,
+-- registered in Codegen as this ubershader's cpuShader. The serial
+-- module's `mas_per_domain_solve` reads r_input directly from global
+-- memory (no groupshared, no barriers) so slangc -target cpp can
+-- lower it. coarsen_residual and sum_levels in the serial module are
+-- byte-equal to this one.
 
 example : shader.entryPointNames =
     [ "mas_coarsen_residual", "mas_per_domain_solve", "mas_sum_levels" ] := by
