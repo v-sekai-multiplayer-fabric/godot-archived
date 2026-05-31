@@ -195,6 +195,29 @@ func _init():
 		print("compare_cpu_gpu_solve unavailable: %s" %
 				str(cmp.get("error", "no RD")))
 
+	# Jacobi3 vs MAS3 on the same L_II — first MAS-PCG result. Both paths
+	# drive the cg_pcg3 (float3) outer loop; only the per-iter
+	# preconditioner step differs. MAS3 cross-RD-roundtrips r/z per iter
+	# (cassie_slang_gpu and cassie_mas_gpu each create their own local
+	# RD); the wall time captures that overhead honestly. Production
+	# deform integration shares a single RD — paths to compare to once
+	# that lands.
+	var mas := mover.compare_jacobi_mas_solve(100)
+	if mas.has("available") and bool(mas["available"]):
+		print("Jacobi3 vs MAS3 on real L_II (Ni=%d, nnz=%d):" %
+				[mas["ni"], mas["nnz"]])
+		print("  Jacobi3: %.3f ms (||r||²=%f)" %
+				[mas["jacobi3_ms"], mas["jacobi3_residual"]])
+		print("  MAS3:    %.3f ms (||r||²=%f)" %
+				[mas["mas3_ms"], mas["mas3_residual"]])
+		print("  drift: max=%f  mean=%f" %
+				[mas["max_drift"], mas["mean_drift"]])
+		var ratio : float = (mas["mas3_ms"] / mas["jacobi3_ms"]) if mas["jacobi3_ms"] > 0.0 else 0.0
+		print("  wall ratio (MAS3 / Jacobi3): %.2fx" % ratio)
+	else:
+		print("compare_jacobi_mas_solve unavailable: %s" %
+				str(mas.get("error", "no RD")))
+
 	# Export the CPU-deformed mesh so Blender can pick it up for
 	# numerical + visual diff in pass B of the round-trip.
 	if deformed_mesh != null:

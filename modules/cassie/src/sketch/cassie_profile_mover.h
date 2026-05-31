@@ -186,6 +186,24 @@ public:
 	//   "mean_drift"    : float  — avg(|x_cpu[i] - x_gpu[i]|) over i
 	Dictionary compare_cpu_gpu_solve(int p_max_iter = 100);
 
+	// Jacobi-PCG vs MAS-PCG comparison on the bound mover's REAL L_II,
+	// driven through the float3 CG outer loop (cg_pcg3) so both paths
+	// solve all 3 xyz axes as a single vector PCG. Uses a synthetic
+	// sin-pattern float3 RHS (so each axis gets a non-trivial,
+	// uncorrelated input).
+	//
+	// Returns a Dictionary with keys:
+	//   "available"        : bool   — false if no RD or harmonic state
+	//   "ni", "nnz"        : int
+	//   "max_iter"         : int    — same fixed iter count for both
+	//   "jacobi3_ms"       : float  — wall ms for solve_sparse_gpu_jacobi3
+	//   "jacobi3_residual" : float  — final ||r||²
+	//   "mas3_ms"          : float  — wall ms for solve_sparse_gpu_mas3
+	//   "mas3_residual"    : float
+	//   "max_drift"        : float  — max |x_jacobi[i] - x_mas[i]|
+	//   "mean_drift"       : float
+	Dictionary compare_jacobi_mas_solve(int p_max_iter = 100);
+
 	// Connected-components diagnostic on the bound mover's L_II graph.
 	// Walks the post-cut L_II sparsity pattern with a union-find
 	// (core/math/disjoint_set.h) and reports the partition. If the

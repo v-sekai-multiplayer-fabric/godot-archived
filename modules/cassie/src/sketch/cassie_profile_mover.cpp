@@ -4,6 +4,7 @@
 #include "cassie_final_stroke.h"
 
 #include "../solver/cassie_pcg.h"
+#include "../solver/slang_dispatch/cassie_mas_gpu.h"
 #include "../solver/slang_dispatch/cassie_slang_gpu.h"
 
 #include "core/math/disjoint_set.h"
@@ -1252,6 +1253,167 @@ Dictionary CassieProfileMover::compare_cpu_gpu_solve(int p_max_iter) {
 	return result;
 }
 
+// Static thunk for the MasApplyFn callback. user_data carries a pair
+// of (CassieMasGpu*, MasGpuHandle*). Forwards the float buffers
+// straight into apply_mas_gpu.
+struct MasApplyCtx {
+	cassie_mas_gpu::CassieMasGpu *mas;
+	cassie_mas_gpu::MasGpuHandle *handle;
+};
+
+static bool _mas_apply_thunk(void *p_user_data, const float *p_r,
+		float *r_z, int p_count_xyz) {
+	(void)p_count_xyz;
+	MasApplyCtx *ctx = static_cast<MasApplyCtx *>(p_user_data);
+	return ctx->mas->apply_mas_gpu(*ctx->handle, p_r, r_z);
+}
+
+Dictionary CassieProfileMover::compare_jacobi_mas_solve(int p_max_iter) {
+	Dictionary result;
+	if (harmonic_impl == nullptr || !harmonic_ready) {
+		result["available"] = false;
+		result["error"] = "mover not bound or harmonic state not built";
+		return result;
+	}
+
+	cassie_pcg::CSRMatrix &A = harmonic_impl->L_II;
+	const int Ni = A.rows;
+	const int nnz = int(A.val.size());
+	if (Ni == 0) {
+		result["available"] = false;
+		result["error"] = "interior count is zero";
+		return result;
+	}
+
+	// Synthetic float3 RHS — non-trivial sin pattern over interior. Each
+	// axis gets a different phase so the three components aren't
+	// trivially identical.
+	LocalVector<float> b3;
+	b3.resize(Ni * 3);
+	for (int i = 0; i < Ni; ++i) {
+		const double t = double(i) * 0.01;
+		b3[i * 3 + 0] = float(Math::sin(t) + 0.5);
+		b3[i * 3 + 1] = float(Math::sin(t + 1.0) + 0.5);
+		b3[i * 3 + 2] = float(Math::sin(t + 2.0) + 0.5);
+	}
+
+	// Narrow L_II + diag_inv to float for the GPU side.
+	LocalVector<int32_t> row_ptr_i;
+	LocalVector<int32_t> col_idx_i;
+	LocalVector<float> values_f;
+	LocalVector<float> diag_inv_f;
+	row_ptr_i.resize(Ni + 1);
+	col_idx_i.resize(nnz);
+	values_f.resize(nnz);
+	diag_inv_f.resize(Ni);
+	for (int i = 0; i <= Ni; ++i) row_ptr_i[i] = int32_t(A.row_ptr[i]);
+	for (int k = 0; k < nnz; ++k) {
+		col_idx_i[k] = int32_t(A.col_idx[k]);
+		values_f[k] = float(A.val[k]);
+	}
+	for (int i = 0; i < Ni; ++i) {
+		diag_inv_f[i] = float(harmonic_impl->diag_inv[i]);
+	}
+
+	// Interior positions in original rest-pose order (orderhash that
+	// build_mas_state uses for AABB + Morton).
+	LocalVector<Vector3> positions;
+	positions.resize(Ni);
+	for (int i = 0; i < Ni; ++i) {
+		const int mesh_v = interior_to_mesh[i];
+		positions[i] = rest_vertex_positions[mesh_v];
+	}
+
+	// --- GPU setup ---
+	cassie_slang_gpu::CassieSlangGpu cg;
+	if (!cg.is_available()) {
+		result["available"] = false;
+		result["error"] = "no local RD for cg_pcg3";
+		return result;
+	}
+	cassie_mas_gpu::CassieMasGpu mas;
+	if (!mas.is_available()) {
+		result["available"] = false;
+		result["error"] = "no local RD for cassie_mas_gpu";
+		return result;
+	}
+
+	cassie_slang_gpu::CassieSlangGpu::CgPcg3Handle cg_h =
+			cg.upload_cg3_state(Ni, row_ptr_i.ptr(), col_idx_i.ptr(), nnz,
+					values_f.ptr(), diag_inv_f.ptr(), b3.ptr());
+	if (!cg_h.is_valid()) {
+		result["available"] = false;
+		result["error"] = "upload_cg3_state failed";
+		return result;
+	}
+
+	cassie_mas_gpu::MasGpuHandle mas_h = mas.build_mas_state(A, positions.ptr());
+	if (!mas_h.is_valid()) {
+		cg.free_cg3_state(cg_h);
+		result["available"] = false;
+		result["error"] = "build_mas_state failed";
+		return result;
+	}
+
+	// --- Solve A — Jacobi3 ---
+	LocalVector<float> x_init;
+	x_init.resize(Ni * 3);
+	for (int i = 0; i < Ni * 3; ++i) x_init[i] = 0.0f;
+	LocalVector<float> x_jacobi;
+	x_jacobi.resize(Ni * 3);
+	const Time *time = Time::get_singleton();
+	// Warm up the pipeline cache (first dispatch pays JIT cost).
+	cg.solve_sparse_gpu_jacobi3(cg_h, x_init.ptr(), 1, x_jacobi.ptr());
+	float jacobi_residual = 0.0f;
+	const uint64_t j_t0 = time->get_ticks_usec();
+	const bool ok_j = cg.solve_sparse_gpu_jacobi3(cg_h, x_init.ptr(),
+			p_max_iter, x_jacobi.ptr(), &jacobi_residual);
+	const uint64_t j_t1 = time->get_ticks_usec();
+	const double jacobi_ms = double(j_t1 - j_t0) / 1000.0;
+
+	// --- Solve B — MAS3 ---
+	LocalVector<float> x_mas;
+	x_mas.resize(Ni * 3);
+	MasApplyCtx ctx{ &mas, &mas_h };
+	cg.solve_sparse_gpu_mas3(cg_h, x_init.ptr(), 1, _mas_apply_thunk,
+			&ctx, x_mas.ptr()); // warm-up
+	float mas_residual = 0.0f;
+	const uint64_t m_t0 = time->get_ticks_usec();
+	const bool ok_m = cg.solve_sparse_gpu_mas3(cg_h, x_init.ptr(),
+			p_max_iter, _mas_apply_thunk, &ctx, x_mas.ptr(), &mas_residual);
+	const uint64_t m_t1 = time->get_ticks_usec();
+	const double mas_ms = double(m_t1 - m_t0) / 1000.0;
+
+	cg.free_cg3_state(cg_h);
+	mas.destroy_mas_state(mas_h);
+
+	if (!ok_j || !ok_m) {
+		result["available"] = false;
+		result["error"] = ok_j ? "mas3 dispatch failed" : "jacobi3 dispatch failed";
+		return result;
+	}
+
+	double max_drift = 0.0, sum_drift = 0.0;
+	for (int i = 0; i < Ni * 3; ++i) {
+		const double d = Math::abs(double(x_jacobi[i]) - double(x_mas[i]));
+		if (d > max_drift) max_drift = d;
+		sum_drift += d;
+	}
+	const double mean_drift = sum_drift / double(Ni * 3);
+
+	result["available"] = true;
+	result["ni"] = Ni;
+	result["nnz"] = nnz;
+	result["max_iter"] = p_max_iter;
+	result["jacobi3_ms"] = jacobi_ms;
+	result["jacobi3_residual"] = double(jacobi_residual);
+	result["mas3_ms"] = mas_ms;
+	result["mas3_residual"] = double(mas_residual);
+	result["max_drift"] = max_drift;
+	result["mean_drift"] = mean_drift;
+	return result;
+}
+
 Dictionary CassieProfileMover::count_interior_components() const {
 	Dictionary result;
 	if (harmonic_impl == nullptr || !harmonic_ready) {
@@ -1313,6 +1475,9 @@ void CassieProfileMover::_bind_methods() {
 			DEFVAL(4096), DEFVAL(100));
 	ClassDB::bind_method(D_METHOD("compare_cpu_gpu_solve", "max_iter"),
 			&CassieProfileMover::compare_cpu_gpu_solve,
+			DEFVAL(100));
+	ClassDB::bind_method(D_METHOD("compare_jacobi_mas_solve", "max_iter"),
+			&CassieProfileMover::compare_jacobi_mas_solve,
 			DEFVAL(100));
 	ClassDB::bind_method(D_METHOD("count_interior_components"),
 			&CassieProfileMover::count_interior_components);
