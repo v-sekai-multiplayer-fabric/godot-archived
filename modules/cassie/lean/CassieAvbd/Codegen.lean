@@ -26,6 +26,7 @@
 -- follow-up if/when we want to fold the fallback into the same source.
 
 import LeanSlang
+import CassieAvbd.CgUbershader
 import Cloth.SlangCodegen.AttachmentDualUpdate
 import Cloth.SlangCodegen.AttachmentProject
 import Cloth.SlangCodegen.CGAlpha
@@ -54,16 +55,29 @@ structure KernelPair where
   gpu  : SlangShaderModule
   cpu  : SlangShaderModule
 
+/-- Multi-entry-point shader module. The codegen emits a single
+    `<name>.slang` source, then runs `slangc -entry <e> -target spirv`
+    for each `e` in `shader.entryPointNames` to produce
+    `<name>.<e>.spv`. Ubershaders skip the CPU codegen pass — the
+    single-entry kernels under `kernels` cover the CPU path. -/
+structure UbershaderModule where
+  name   : String
+  shader : SlangShaderModule
+
+/-- Ubershader inventory. -/
+def ubershaders : List UbershaderModule :=
+  [ ⟨"cg_pcg", CgUbershader.shader⟩ ]
+
 /-- The CASSIE-relevant subset. -/
 def kernels : List KernelPair :=
   -- ENG-52 phase 4.1b — sparse triangular back-sub building blocks.
   -- spmv uses the SpmvDf32 variant on both targets: row sums accumulate
   -- as a (hi, lo) df32 pair via Knuth/Dekker EFTs (two_prod, df_add),
-  -- collapsed to fp32 at write-out. Same binding ABI as the plain Spmv
-  -- — drop-in replacement — but drops per-row error from ~7·ε to ~7·ε².
-  -- Without this, fp32 spmv builds up ~7·ε per row × CG iters and hits a
-  -- residual floor around tol ≈ 1e-4 that the harmonic-deform PCG needs
-  -- to push through.
+  -- collapsed to fp32 at write-out. Binding layout matches plain Spmv
+  -- (only the struct name changes — SpmvParams_0 → SpmvDf32Params_0),
+  -- so wrappers swap with one identifier rename. Per-row error drops
+  -- from ~7·ε to ~7·ε² — without this, the harmonic-deform PCG's
+  -- residual plateaus around 1e-4 (PR #38).
   [ ⟨"spmv",                   SpmvDf32.shader,             SpmvDf32.shader⟩
   , ⟨"saxpby",                 Saxpby.shader,               Saxpby.shader⟩
     -- ENG-49 / ENG-50 — AVBD inner-step blocks.
@@ -85,6 +99,24 @@ private def runSlangc (input : System.FilePath) (output : System.FilePath)
   let result ← IO.Process.output {
     cmd := "slangc"
     args := #[input.toString, "-target", target, "-o", output.toString]
+  }
+  if result.stdout.length > 0 then
+    IO.println s!"  [slangc stdout] {result.stdout.trim}"
+  if result.stderr.length > 0 then
+    IO.eprintln s!"  [slangc stderr] {result.stderr.trim}"
+  return UInt32.ofNat result.exitCode.toNat
+
+/-- Multi-entry variant: `slangc <input> -entry <entry> -target spirv
+    -o <output>`. Single .slang source can declare multiple
+    `[shader("compute")]` functions; slangc compiles only the named
+    entry when `-entry` is supplied. Used by the ubershader pipeline
+    to fan a single Lean module into N per-entry .spv blobs. -/
+private def runSlangcEntry (input : System.FilePath) (entry : String)
+    (output : System.FilePath) : IO UInt32 := do
+  let result ← IO.Process.output {
+    cmd := "slangc"
+    args := #[input.toString, "-entry", entry, "-target", "spirv",
+              "-o", output.toString]
   }
   if result.stdout.length > 0 then
     IO.println s!"  [slangc stdout] {result.stdout.trim}"
@@ -217,8 +249,31 @@ def main (args : List String) : IO UInt32 := do
       IO.eprintln s!"FAIL  {cpuSlangPath} → cpp (slangc exit {rc})"
       cpp_failed := cpp_failed + 1
 
+  -- Multi-entry-point ubershader pass: emit <name>.slang once, then
+  -- run slangc -entry <e> -target spirv for each e in entryPointNames,
+  -- producing <name>.<e>.spv per entry.
+  let mut ubershader_entries := 0
+  let mut ubershader_compiled := 0
+  let mut ubershader_failed := 0
+  for ⟨name, shader⟩ in CassieAvbd.Codegen.ubershaders do
+    let slangPath := outDir / (name ++ ".slang")
+    IO.FS.writeFile slangPath (LeanSlang.emit shader ++ "\n")
+    IO.println s!"emit  {slangPath}"
+    emitted := emitted + 1
+    for entry in shader.entryPointNames do
+      let spvPath := outDir / (name ++ "." ++ entry ++ ".spv")
+      let rc ← runSlangcEntry slangPath entry spvPath
+      ubershader_entries := ubershader_entries + 1
+      if rc == 0 then
+        IO.println s!"spirv {spvPath}"
+        ubershader_compiled := ubershader_compiled + 1
+      else
+        IO.eprintln s!"FAIL  {slangPath} -entry {entry} → spv (slangc exit {rc})"
+        ubershader_failed := ubershader_failed + 1
+
   IO.println s!""
   IO.println s!"emitted {emitted} Slang sources"
   IO.println s!"  SPIR-V: {spv_compiled} compiled, {spv_failed} failed"
   IO.println s!"  C++   : {cpp_compiled} compiled, {cpp_failed} failed"
-  return if spv_failed == 0 && cpp_failed == 0 then 0 else 1
+  IO.println s!"  ubershader entries: {ubershader_compiled} compiled, {ubershader_failed} failed"
+  return if spv_failed == 0 && cpp_failed == 0 && ubershader_failed == 0 then 0 else 1

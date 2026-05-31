@@ -354,15 +354,12 @@ bool CassieSlangGpu::spmv_batched_benchmark(const CsrHandle &p_handle,
 	rd->compute_list_bind_uniform_set(cl, p_handle.uniform_set_spmv, 0);
 	for (int i = 0; i < p_iterations; ++i) {
 		rd->compute_list_dispatch(cl, groups, 1, 1);
-		// NOTE: we deliberately omit a memory barrier between dispatches
-		// here. Since rows == cols for this benchmark fixture and y is
-		// written to a separate buffer from x, there's no correctness
-		// hazard for the timing measurement — the kernel reads x and
-		// writes y, and the next iter still reads x (since we don't
-		// re-feed y back into x). The N dispatches are effectively
-		// independent and so the GPU schedules them maximally
-		// concurrently — exactly the lower bound on per-dispatch
-		// driver overhead we want to measure.
+		// No memory barrier between dispatches: the benchmark reuses
+		// the same x as input every iter and writes to the same y, so
+		// the iters carry no data dependency. The N dispatches pipeline
+		// freely on the GPU — what we measure here is the lower bound
+		// on per-dispatch driver overhead, not the cost of a real
+		// barriered CG iter chain.
 	}
 	rd->compute_list_end();
 	rd->submit();

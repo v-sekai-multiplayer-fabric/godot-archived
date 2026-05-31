@@ -80,9 +80,10 @@ public:
 
 	// y = A · x, sparse, float32, CSR layout. row_ptr length rows + 1;
 	// col_idx and values length nnz; x length cols; y length rows.
-	// Allocates and frees ALL buffers per call — convenient for one-shot
-	// use, wasteful for inner-loop CG. For CG, use upload_matrix +
-	// spmv_uploaded instead.
+	// Allocates 6 buffers (1 UBO, 5 SSBOs) per call and frees them
+	// before returning. For inner-loop CG, switch to
+	// upload_matrix + spmv_uploaded — that path keeps the 4 matrix
+	// buffers persistent and only round-trips x and y per dispatch.
 	bool spmv(int p_rows, int p_cols,
 			const int32_t *p_row_ptr,
 			const int32_t *p_col_idx, int p_nnz,
