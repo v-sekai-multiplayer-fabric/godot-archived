@@ -2,33 +2,53 @@
 
 #include "core/object/class_db.h"
 
-#define BIND_PARAM(name) \
-	ClassDB::bind_method(D_METHOD("set_" #name, "value"), &CassieBeautifierParams::set_##name); \
-	ClassDB::bind_method(D_METHOD("get_" #name), &CassieBeautifierParams::get_##name);
-
 void CassieBeautifierParams::_bind_methods() {
-	BIND_PARAM(samples_ablation_duration);
-	BIND_PARAM(small_distance);
-	BIND_PARAM(small_angle);
-	BIND_PARAM(bezier_fitting_error);
-	BIND_PARAM(rdp_error);
-	BIND_PARAM(mu_fidelity);
-	BIND_PARAM(proximity_threshold);
-	BIND_PARAM(angular_proximity_threshold);
-	BIND_PARAM(min_distance_between_anchors);
-	BIND_PARAM(discontinuity_angular_threshold);
-	BIND_PARAM(hook_discontinuity_angular_threshold);
-	BIND_PARAM(min_section_length);
-	BIND_PARAM(max_hook_length);
-	BIND_PARAM(max_hook_stroke_ratio);
-	BIND_PARAM(min_sketching_time);
-	BIND_PARAM(min_stroke_size);
-	BIND_PARAM(max_beziers_for_solver);
-	BIND_PARAM(project_to_surface_distance_threshold);
-	BIND_PARAM(project_to_mirror_distance_threshold);
-	BIND_PARAM(snap_to_existing_node_threshold);
-	BIND_PARAM(planarity_allowed);
-	BIND_PARAM(project_on_surface);
+	ClassDB::bind_method(D_METHOD("set_samples_ablation_duration", "value"), &CassieBeautifierParams::set_samples_ablation_duration);
+	ClassDB::bind_method(D_METHOD("get_samples_ablation_duration"), &CassieBeautifierParams::get_samples_ablation_duration);
+	ClassDB::bind_method(D_METHOD("set_small_distance", "value"), &CassieBeautifierParams::set_small_distance);
+	ClassDB::bind_method(D_METHOD("get_small_distance"), &CassieBeautifierParams::get_small_distance);
+	ClassDB::bind_method(D_METHOD("set_small_angle", "value"), &CassieBeautifierParams::set_small_angle);
+	ClassDB::bind_method(D_METHOD("get_small_angle"), &CassieBeautifierParams::get_small_angle);
+	ClassDB::bind_method(D_METHOD("set_bezier_fitting_error", "value"), &CassieBeautifierParams::set_bezier_fitting_error);
+	ClassDB::bind_method(D_METHOD("get_bezier_fitting_error"), &CassieBeautifierParams::get_bezier_fitting_error);
+	ClassDB::bind_method(D_METHOD("set_rdp_error", "value"), &CassieBeautifierParams::set_rdp_error);
+	ClassDB::bind_method(D_METHOD("get_rdp_error"), &CassieBeautifierParams::get_rdp_error);
+	ClassDB::bind_method(D_METHOD("set_mu_fidelity", "value"), &CassieBeautifierParams::set_mu_fidelity);
+	ClassDB::bind_method(D_METHOD("get_mu_fidelity"), &CassieBeautifierParams::get_mu_fidelity);
+	ClassDB::bind_method(D_METHOD("set_proximity_threshold", "value"), &CassieBeautifierParams::set_proximity_threshold);
+	ClassDB::bind_method(D_METHOD("get_proximity_threshold"), &CassieBeautifierParams::get_proximity_threshold);
+	ClassDB::bind_method(D_METHOD("set_angular_proximity_threshold", "value"), &CassieBeautifierParams::set_angular_proximity_threshold);
+	ClassDB::bind_method(D_METHOD("get_angular_proximity_threshold"), &CassieBeautifierParams::get_angular_proximity_threshold);
+	ClassDB::bind_method(D_METHOD("set_min_distance_between_anchors", "value"), &CassieBeautifierParams::set_min_distance_between_anchors);
+	ClassDB::bind_method(D_METHOD("get_min_distance_between_anchors"), &CassieBeautifierParams::get_min_distance_between_anchors);
+	ClassDB::bind_method(D_METHOD("set_discontinuity_angular_threshold", "value"), &CassieBeautifierParams::set_discontinuity_angular_threshold);
+	ClassDB::bind_method(D_METHOD("get_discontinuity_angular_threshold"), &CassieBeautifierParams::get_discontinuity_angular_threshold);
+	ClassDB::bind_method(D_METHOD("set_hook_discontinuity_angular_threshold", "value"), &CassieBeautifierParams::set_hook_discontinuity_angular_threshold);
+	ClassDB::bind_method(D_METHOD("get_hook_discontinuity_angular_threshold"), &CassieBeautifierParams::get_hook_discontinuity_angular_threshold);
+	ClassDB::bind_method(D_METHOD("set_min_section_length", "value"), &CassieBeautifierParams::set_min_section_length);
+	ClassDB::bind_method(D_METHOD("get_min_section_length"), &CassieBeautifierParams::get_min_section_length);
+	ClassDB::bind_method(D_METHOD("set_max_hook_length", "value"), &CassieBeautifierParams::set_max_hook_length);
+	ClassDB::bind_method(D_METHOD("get_max_hook_length"), &CassieBeautifierParams::get_max_hook_length);
+	ClassDB::bind_method(D_METHOD("set_max_hook_stroke_ratio", "value"), &CassieBeautifierParams::set_max_hook_stroke_ratio);
+	ClassDB::bind_method(D_METHOD("get_max_hook_stroke_ratio"), &CassieBeautifierParams::get_max_hook_stroke_ratio);
+	ClassDB::bind_method(D_METHOD("set_min_sketching_time", "value"), &CassieBeautifierParams::set_min_sketching_time);
+	ClassDB::bind_method(D_METHOD("get_min_sketching_time"), &CassieBeautifierParams::get_min_sketching_time);
+	ClassDB::bind_method(D_METHOD("set_min_stroke_size", "value"), &CassieBeautifierParams::set_min_stroke_size);
+	ClassDB::bind_method(D_METHOD("get_min_stroke_size"), &CassieBeautifierParams::get_min_stroke_size);
+	ClassDB::bind_method(D_METHOD("set_max_beziers_for_solver", "value"), &CassieBeautifierParams::set_max_beziers_for_solver);
+	ClassDB::bind_method(D_METHOD("get_max_beziers_for_solver"), &CassieBeautifierParams::get_max_beziers_for_solver);
+	ClassDB::bind_method(D_METHOD("set_project_to_surface_distance_threshold", "value"), &CassieBeautifierParams::set_project_to_surface_distance_threshold);
+	ClassDB::bind_method(D_METHOD("get_project_to_surface_distance_threshold"), &CassieBeautifierParams::get_project_to_surface_distance_threshold);
+	ClassDB::bind_method(D_METHOD("set_project_to_mirror_distance_threshold", "value"), &CassieBeautifierParams::set_project_to_mirror_distance_threshold);
+	ClassDB::bind_method(D_METHOD("get_project_to_mirror_distance_threshold"), &CassieBeautifierParams::get_project_to_mirror_distance_threshold);
+	ClassDB::bind_method(D_METHOD("set_snap_to_existing_node_threshold", "value"), &CassieBeautifierParams::set_snap_to_existing_node_threshold);
+	ClassDB::bind_method(D_METHOD("get_snap_to_existing_node_threshold"), &CassieBeautifierParams::get_snap_to_existing_node_threshold);
+	ClassDB::bind_method(D_METHOD("set_planarity_allowed", "value"), &CassieBeautifierParams::set_planarity_allowed);
+	ClassDB::bind_method(D_METHOD("get_planarity_allowed"), &CassieBeautifierParams::get_planarity_allowed);
+	ClassDB::bind_method(D_METHOD("set_on_surface_weight", "value"), &CassieBeautifierParams::set_on_surface_weight);
+	ClassDB::bind_method(D_METHOD("get_on_surface_weight"), &CassieBeautifierParams::get_on_surface_weight);
+	ClassDB::bind_method(D_METHOD("set_project_on_surface", "value"), &CassieBeautifierParams::set_project_on_surface);
+	ClassDB::bind_method(D_METHOD("get_project_on_surface"), &CassieBeautifierParams::get_project_on_surface);
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "samples_ablation_duration"),
 			"set_samples_ablation_duration", "get_samples_ablation_duration");
@@ -64,6 +84,6 @@ void CassieBeautifierParams::_bind_methods() {
 			"set_min_stroke_size", "get_min_stroke_size");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "planarity_allowed"),
 			"set_planarity_allowed", "get_planarity_allowed");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "on_surface_weight"),
+			"set_on_surface_weight", "get_on_surface_weight");
 }
-
-#undef BIND_PARAM

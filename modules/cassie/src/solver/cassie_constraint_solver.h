@@ -11,6 +11,7 @@
 #include "core/math/plane.h"
 #include "core/math/vector3.h"
 #include "core/object/ref_counted.h"
+#include "core/variant/callable.h"
 #include "core/variant/dictionary.h"
 #include "core/variant/typed_array.h"
 #include "scene/resources/curve.h"
@@ -27,6 +28,18 @@ class CassieSolverParams : public Resource {
 	double angular_proximity_threshold = 0.5;
 	double min_distance_between_anchors = 0.01;
 	bool planarity_allowed = true;
+	// ENG-54 — weight for the OnSurfaceEnergy soft block. Default 0.0
+	// preserves the post-solve projection behavior at
+	// cassie_beautifier.cpp:294-316. Positive values fold the projection
+	// into the KKT/AVBD system; recommended range 0.1-0.3. Larger values
+	// override planarity.
+	double on_surface_weight = 0.0;
+	// ENG-54 — projection callback used by OnSurfaceEnergy. Set by
+	// CassieBeautifier from its context before calling
+	// CassieConstraintSolver::solve(). Same Callable shape as
+	// CassieSketchContext::project_on_patch_callback. Returns the
+	// CassieSurfacePatch::project Dictionary.
+	Callable project_on_patch_callback;
 	// ENG-49 — when true, the KKT solve runs the Augmented Lagrangian
 	// iteration (ALM) instead of the one-shot Eigen FullPivLU. ALM is
 	// AVBD's outer loop — true per-vertex block descent doesn't pay off
@@ -57,6 +70,10 @@ public:
 	double get_min_distance_between_anchors() const { return min_distance_between_anchors; }
 	void set_planarity_allowed(bool p_v) { planarity_allowed = p_v; }
 	bool get_planarity_allowed() const { return planarity_allowed; }
+	void set_on_surface_weight(double p_v) { on_surface_weight = p_v; }
+	double get_on_surface_weight() const { return on_surface_weight; }
+	void set_project_on_patch_callback(const Callable &p_cb) { project_on_patch_callback = p_cb; }
+	Callable get_project_on_patch_callback() const { return project_on_patch_callback; }
 	void set_use_avbd(bool p_v) { use_avbd = p_v; }
 	bool get_use_avbd() const { return use_avbd; }
 	void set_avbd_rho(double p_v) { avbd_rho = p_v; }

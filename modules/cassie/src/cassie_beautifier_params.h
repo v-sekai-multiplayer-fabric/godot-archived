@@ -30,6 +30,12 @@ class CassieBeautifierParams : public Resource {
 	float snap_to_existing_node_threshold = 0.01f;
 	bool planarity_allowed = true;
 	bool project_on_surface = true;
+	// ENG-54 — when > 0, the solver runs an OnSurfaceEnergy soft block
+	// that folds patch projection into the KKT/AVBD system. The beautifier
+	// passes this through to CassieSolverParams::on_surface_weight along
+	// with the context's project_on_patch_callback. Default 0 preserves
+	// the post-solve-projection-only behaviour at lines 254-316.
+	double on_surface_weight = 0.0;
 
 protected:
 	static void _bind_methods();
@@ -81,4 +87,6 @@ public:
 	void set_planarity_allowed(bool p_v) { planarity_allowed = p_v; }
 	bool get_project_on_surface() const { return project_on_surface; }
 	void set_project_on_surface(bool p_v) { project_on_surface = p_v; }
+	double get_on_surface_weight() const { return on_surface_weight; }
+	void set_on_surface_weight(double p_v) { on_surface_weight = p_v; }
 };

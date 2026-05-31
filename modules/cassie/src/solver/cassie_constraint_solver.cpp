@@ -3,6 +3,7 @@
 #include "fidelity_energy.h"
 #include "g1_constraint.h"
 #include "hard_constraint.h"
+#include "on_surface_energy.h"
 #include "planarity_constraint.h"
 #include "position_constraint.h"
 #include "self_intersection_constraint.h"
@@ -306,6 +307,17 @@ FitCandidate fit_for_constraints(
 		}
 	}
 
+	// ENG-54 — OnSurfaceEnergy. Folds the surface projection into the
+	// solver so it composes with planarity instead of fighting it in the
+	// post-solve pass at cassie_beautifier.cpp:294-316.
+	if (p_params.is_valid() && p_params->get_on_surface_weight() > 0.0) {
+		const Callable cb = p_params->get_project_on_patch_callback();
+		if (cb.is_valid()) {
+			soft.push_back(std::make_unique<OnSurfaceEnergy>(
+					p_initial_cp, cb, p_params->get_on_surface_weight()));
+		}
+	}
+
 	// Planarity.
 	if (p_params.is_valid() && p_params->get_planarity_allowed() && N >= 3) {
 		double dist = 0.0;
@@ -403,6 +415,10 @@ void CassieSolverParams::_bind_methods() {
 			&CassieSolverParams::set_planarity_allowed);
 	ClassDB::bind_method(D_METHOD("get_planarity_allowed"),
 			&CassieSolverParams::get_planarity_allowed);
+	ClassDB::bind_method(D_METHOD("set_on_surface_weight", "value"),
+			&CassieSolverParams::set_on_surface_weight);
+	ClassDB::bind_method(D_METHOD("get_on_surface_weight"),
+			&CassieSolverParams::get_on_surface_weight);
 	ClassDB::bind_method(D_METHOD("set_use_avbd", "value"),
 			&CassieSolverParams::set_use_avbd);
 	ClassDB::bind_method(D_METHOD("get_use_avbd"),
@@ -431,6 +447,8 @@ void CassieSolverParams::_bind_methods() {
 			"set_min_distance_between_anchors", "get_min_distance_between_anchors");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "planarity_allowed"),
 			"set_planarity_allowed", "get_planarity_allowed");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "on_surface_weight"),
+			"set_on_surface_weight", "get_on_surface_weight");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_avbd"),
 			"set_use_avbd", "get_use_avbd");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "avbd_rho"),

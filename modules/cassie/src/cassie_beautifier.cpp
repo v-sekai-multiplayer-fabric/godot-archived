@@ -239,6 +239,15 @@ Dictionary CassieBeautifier::beautify(
 	solver_params->set_min_distance_between_anchors(double(p_params->get_min_distance_between_anchors()));
 	solver_params->set_planarity_allowed(p_params->get_planarity_allowed());
 
+	// ENG-54 — thread the on-surface energy weight + projection callback
+	// into the solver so the projection composes with planarity inside
+	// the KKT/AVBD system instead of fighting it in the post-solve pass.
+	solver_params->set_on_surface_weight(p_params->get_on_surface_weight());
+	if (p_context.is_valid()) {
+		solver_params->set_project_on_patch_callback(
+				p_context->get_project_on_patch_callback());
+	}
+
 	Ref<CassieConstraintSolver> solver;
 	solver.instantiate();
 	PackedVector3Array ortho;

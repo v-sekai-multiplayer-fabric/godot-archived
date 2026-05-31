@@ -50,6 +50,108 @@ TEST_CASE("[Cassie][Solver] SolverParams getters/setters round-trip") {
 	CHECK(Math::is_equal_approx(p->get_avbd_tol(), 1e-10));
 }
 
+// ── OnSurfaceEnergy (ENG-54) ─────────────────────────────────────────────
+
+// Stub project-on-patch callable that snaps any query point onto the
+// y = 0 plane, exposed to the solver via CassieSolverParams.
+class _FlatProjectStub : public Object {
+	GDCLASS(_FlatProjectStub, Object);
+
+protected:
+	static void _bind_methods() {
+		ClassDB::bind_method(D_METHOD("project", "pos"), &_FlatProjectStub::project);
+	}
+
+public:
+	Dictionary project(const Vector3 &p_pos) {
+		Dictionary d;
+		d["on_surface"] = true;
+		d["patch_id"] = 0;
+		Vector3 projected(p_pos.x, real_t(0.0), p_pos.z);
+		d["projected"] = projected;
+		d["normal"] = Vector3(0, 1, 0);
+		d["distance"] = real_t(Math::abs(double(p_pos.y)));
+		return d;
+	}
+};
+
+TEST_CASE("[Cassie][Solver] OnSurfaceEnergy weight=0 reproduces existing FullPivLU behavior") {
+	// Reuse the constraint-moves-upward fixture; assert that the SAME
+	// fixture with on_surface_weight = 0 produces the same upward shift.
+	Ref<Curve3D> curve;
+	curve.instantiate();
+	curve->add_point(Vector3(0, 0, 0), Vector3(), Vector3(1, 0, 0));
+	curve->add_point(Vector3(2, 0, 0), Vector3(-1, 0, 0), Vector3(1, 0, 0));
+	curve->add_point(Vector3(4, 0, 0), Vector3(-1, 0, 0), Vector3());
+	Ref<CassieFinalStroke> stub;
+	stub.instantiate();
+	Ref<CassieIntersectionConstraint> ic;
+	ic.instantiate();
+	ic->set_position(Vector3(2, 0.05, 0));
+	ic->set_intersected_stroke(stub);
+	TypedArray<CassieConstraint> cs;
+	cs.push_back(ic);
+
+	Ref<CassieSolverParams> params;
+	params.instantiate();
+	params->set_mu_fidelity(0.1);
+	params->set_proximity_threshold(0.5);
+	params->set_planarity_allowed(false);
+	params->set_on_surface_weight(0.0); // no-op: existing behavior preserved
+
+	Ref<CassieConstraintSolver> solver;
+	solver.instantiate();
+	Dictionary result = solver->solve(curve, cs, PackedVector3Array(), params, false);
+	Ref<Curve3D> out = result["curve"];
+	REQUIRE(out.is_valid());
+	bool moved_up = false;
+	for (int i = 0; i < out->get_point_count(); ++i) {
+		if (out->get_point_position(i).y - curve->get_point_position(i).y > 0.005) {
+			moved_up = true;
+			break;
+		}
+	}
+	CHECK(moved_up);
+}
+
+TEST_CASE("[Cassie][Solver] OnSurfaceEnergy pulls a curve toward a target plane") {
+	// Curve starts at y = 0.5; OnSurfaceEnergy targets project to y = 0.
+	// With weight high relative to fidelity, anchor y must drop toward 0.
+	Ref<Curve3D> curve;
+	curve.instantiate();
+	const real_t y0 = real_t(0.5);
+	curve->add_point(Vector3(0, y0, 0), Vector3(), Vector3(1, 0, 0));
+	curve->add_point(Vector3(2, y0, 0), Vector3(-1, 0, 0), Vector3(1, 0, 0));
+	curve->add_point(Vector3(4, y0, 0), Vector3(-1, 0, 0), Vector3());
+
+	_FlatProjectStub *stub = memnew(_FlatProjectStub);
+	Callable cb(stub, "project");
+
+	Ref<CassieSolverParams> params;
+	params.instantiate();
+	params->set_mu_fidelity(0.05); // weak fidelity so the energy can pull
+	params->set_proximity_threshold(0.5);
+	params->set_planarity_allowed(false);
+	params->set_on_surface_weight(1.0);
+	params->set_project_on_patch_callback(cb);
+
+	Ref<CassieConstraintSolver> solver;
+	solver.instantiate();
+	TypedArray<CassieConstraint> empty;
+	Dictionary result = solver->solve(curve, empty, PackedVector3Array(), params, false);
+	Ref<Curve3D> out = result["curve"];
+	REQUIRE(out.is_valid());
+	REQUIRE(out->get_point_count() >= 3);
+
+	// Every anchor's y should have dropped meaningfully from y0 toward 0.
+	for (int i = 0; i < out->get_point_count(); ++i) {
+		const real_t y = out->get_point_position(i).y;
+		CHECK_MESSAGE(y < y0 - real_t(0.05),
+				vformat("anchor %d still at y=%f, expected pull toward y=0", i, y));
+	}
+	memdelete(stub);
+}
+
 // ── AVBD parity (ENG-49) ─────────────────────────────────────────────────
 
 TEST_CASE("[Cassie][Solver] AVBD path moves the constraint anchor in the same direction as FullPivLU") {
