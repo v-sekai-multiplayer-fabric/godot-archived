@@ -525,11 +525,57 @@ MasGpuHandle CassieMasGpu::build_mas_state(
 
 bool CassieMasGpu::apply_mas_gpu(const MasGpuHandle &p_handle,
 		const float *p_r, float *r_z) {
-	// TODO(Row 10c): 3-dispatch sequence.
-	(void)p_handle;
-	(void)p_r;
-	(void)r_z;
-	return false;
+	if (rd == nullptr || !p_handle.is_valid() || p_r == nullptr || r_z == nullptr) {
+		return false;
+	}
+	const int ni = p_handle.ni;
+	const int total_domains_l0 =
+			(ni + p_handle.domain_size - 1) / p_handle.domain_size;
+
+	// Pack the caller's float3-per-vert residual into the 16-byte aligned
+	// float[4] layout that Slang's StructuredBuffer<float3> expects.
+	LocalVector<float> r_packed;
+	r_packed.resize(ni * 4);
+	for (int i = 0; i < ni; ++i) {
+		r_packed[i * 4 + 0] = p_r[i * 3 + 0];
+		r_packed[i * 4 + 1] = p_r[i * 3 + 1];
+		r_packed[i * 4 + 2] = p_r[i * 3 + 2];
+		r_packed[i * 4 + 3] = 0.0f;
+	}
+	{
+		const Vector<uint8_t> bytes = _bytes_from(r_packed.ptr(),
+				int(ni * 4 * sizeof(float)));
+		rd->buffer_update(p_handle.b_r_input, 0, bytes.size(), bytes.ptr());
+	}
+
+	// Single-level dispatch for now: just the per-domain solve, which
+	// reads r_input and writes z_output. Multi-level routing (coarsen
+	// → per-level solves → sum_levels) requires kernel-side per-level
+	// offset params; that's a follow-up commit. This cut validates the
+	// dispatch + buffer roundtrip on level 0 — the same path the full
+	// MAS apply will use for level 0.
+	RenderingDevice::ComputeListID cl = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(cl,
+			pipeline[KERNEL_MAS_PER_DOMAIN_SOLVE]);
+	rd->compute_list_bind_uniform_set(cl,
+			p_handle.uniform_sets[KERNEL_MAS_PER_DOMAIN_SOLVE], 0);
+	rd->compute_list_dispatch(cl, uint32_t(total_domains_l0), 1, 1);
+	rd->compute_list_end();
+	rd->submit();
+	rd->sync();
+
+	// Download z_output into the caller's float3-per-vert buffer.
+	const Vector<uint8_t> z_bytes = rd->buffer_get_data(p_handle.b_z_output);
+	if (z_bytes.size() < int(ni * 4 * sizeof(float))) {
+		return false;
+	}
+	const float *z_packed = reinterpret_cast<const float *>(z_bytes.ptr());
+	for (int i = 0; i < ni; ++i) {
+		r_z[i * 3 + 0] = z_packed[i * 4 + 0];
+		r_z[i * 3 + 1] = z_packed[i * 4 + 1];
+		r_z[i * 3 + 2] = z_packed[i * 4 + 2];
+	}
+	return true;
 }
 
 void CassieMasGpu::destroy_mas_state(MasGpuHandle &r_handle) {
