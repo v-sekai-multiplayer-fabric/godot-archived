@@ -1,9 +1,4 @@
 % CASSIE module — bibliography of cited algorithms and prior art.
-%
-% Citations referenced from code comments, Lean docstrings, and
-% Linear tickets. Add a new entry here when a paper appears in any
-% source comment in modules/cassie/; cite by key (e.g. @degoes2022) so
-% sources stay one find-and-replace away from the canonical reference.
 
 % =============================================================================
 % CASSIE / curvenet rig algorithm
@@ -21,10 +16,9 @@
   year      = {2021},
   publisher = {ACM},
   doi       = {10.1145/3411764.3445158},
-  note      = {The original CASSIE paper this module is named after —
-               VR mid-air sketching → connected curve-network armature
-               → C0-continuous surface patches. Establishes the
-               curve-then-surface workflow that the Godot port keeps.}
+  note      = {VR mid-air sketching → connected curve-network armature
+               → C0-continuous surface patches. The Godot port follows
+               the same curve-then-surface pipeline.}
 }
 
 @article{degoes2022profile,
@@ -38,8 +32,8 @@
   publisher = {ACM},
   doi       = {10.1145/3528223.3530060},
   note      = {Surface-deformation algorithm CASSIE's harmonic profile
-               mover implements. Cited from cassie_surface_patch.h and
-               cassie_curvenet_extractor.h as the algorithmic source.}
+               mover implements (cassie_surface_patch.h,
+               cassie_curvenet_extractor.h).}
 }
 
 @inproceedings{nguyen2023shaping,
@@ -70,12 +64,10 @@
   pages   = {157--166},
   year    = {2013},
   doi     = {10.1111/cgf.12182},
-  note    = {The DMWT (Discrete Minimum Weight Triangulation) algorithm
-             implemented under thirdparty/multipolygon_triangulator/.
-             The MingCurve adaptation in that tree was authored by
-             Tibor Stanko and Emilie Yu as part of the original CASSIE
-             paper — see yu2021cassie. License: MPL-2.0
-             (thirdparty/multipolygon_triangulator/LICENSE).}
+  note    = {DMWT (Discrete Minimum Weight Triangulation) — implemented
+             under thirdparty/multipolygon_triangulator/. The MingCurve
+             adaptation in that tree was authored by Tibor Stanko and
+             Emilie Yu as part of yu2021cassie. MPL-2.0.}
 }
 
 % =============================================================================
@@ -107,10 +99,10 @@
   pages   = {409},
   year    = {1965},
   doi     = {10.1137/1007077},
-  note    = {Original statement of Wahba's problem — minimize
+  note    = {Statement of Wahba's problem: minimize
              $\sum_i w_i \|R p_i - q_i\|^2$ over $R \in SO(3)$.
-             CASSIE's wahba_align in cassie_polar.cpp consumes the
-             4-tangent fixture form.}
+             cassie_polar.cpp's wahba_align solves the 4-tangent
+             fixture form.}
 }
 
 @article{soderkvist1993procrustes,
@@ -122,8 +114,7 @@
   year    = {1993},
   doi     = {10.1007/BF01990544},
   note    = {Procrustes / polar-decomposition framing of Wahba.
-             Referenced from modules/cassie/lean/CassieAvbd/PolarDecomp.lean
-             as one of the algorithm's pedigree papers.}
+             Cited from modules/cassie/lean/CassieAvbd/PolarDecomp.lean.}
 }
 
 @article{markley1988attitude,
@@ -135,9 +126,9 @@
   number  = {3},
   pages   = {245--258},
   year    = {1988},
-  note    = {SVD-based q-method solution to Wahba — the earlier
-             alternative to QCP that the Eigen-era CASSIE used before
-             Track 5's polar decomposition swap.}
+  note    = {SVD-based q-method solution to Wahba. CASSIE's
+             Eigen-era wahba_align used this before Track 5 swapped
+             to polar decomposition.}
 }
 
 @article{theobald2005qcp,
@@ -150,11 +141,10 @@
   pages   = {478--480},
   year    = {2005},
   doi     = {10.1107/S0108767305015266},
-  note    = {QCP — the 4x4 K-matrix maximum-eigenvalue approach to
-             Wahba. CASSIE briefly used this before pivoting to
-             closed-form polar decomposition (the 4-component
-             quaternion has two singularities that QCP→Basis
-             extraction has to navigate).}
+  note    = {QCP: 4×4 K-matrix maximum-eigenvalue approach to Wahba.
+             CASSIE used this in Track 5 before switching to
+             closed-form polar decomposition (quaternion → Basis
+             extraction has two singularities).}
 }
 
 % =============================================================================
@@ -170,9 +160,9 @@
   pages   = {1160--1174},
   year    = {1986},
   doi     = {10.1137/0907079},
-  note    = {The canonical reference for polar decomposition algorithms.
-             cassie_polar.cpp implements the $R = H \cdot (H^T H)^{-1/2}$
-             form via closed-form symmetric eigendecomp.}
+  note    = {Polar decomposition algorithms. cassie_polar.cpp uses the
+             $R = H \cdot (H^T H)^{-1/2}$ form with closed-form
+             symmetric eigendecomp.}
 }
 
 @article{smith1961eigenvalues,
@@ -185,8 +175,8 @@
   year    = {1961},
   doi     = {10.1145/355578.366316},
   note    = {Trigonometric substitution for the characteristic-cubic
-             roots — the closed-form eigendecomposition cassie_polar's
-             eigendecompose_3x3_symmetric runs.}
+             roots — used by cassie_polar's
+             eigendecompose_3x3_symmetric.}
 }
 
 @misc{connelly2008symmetric,
@@ -195,9 +185,7 @@
   year         = {2008},
   howpublished = {(short note expanding Smith 1961's numerics)},
   note         = {Numerically stable variant of Smith 1961's
-                  trig-substitution method. The Connelly 2008 reference
-                  appears in cassie_polar source comments as a stability
-                  improvement on the bare Smith formulation.}
+                  trig-substitution method.}
 }
 
 % =============================================================================
@@ -213,9 +201,9 @@
   pages   = {224--242},
   year    = {1971},
   doi     = {10.1007/BF01397083},
-  note    = {Original two\_sum / two\_prod EFT primitives.
-             Cloth.SlangCodegen.SpmvDf32 and DotReduceSerial use the
-             same forms for df32 (double-float pair) accumulation.}
+  note    = {two\_sum / two\_prod error-free transforms. Used in
+             Cloth.SlangCodegen.SpmvDf32 and DotReduceSerial for
+             df32 (double-float pair) accumulation.}
 }
 
 @book{knuth1997seminumerical,
@@ -226,9 +214,7 @@
   publisher = {Addison-Wesley},
   year      = {1997},
   isbn      = {9780201896848},
-  note      = {Section 4.2.2 covers the same EFTs Dekker introduced.
-               The Knuth/Dekker naming in CASSIE comments follows the
-               common combined citation pattern.}
+  note      = {Section 4.2.2 covers the same EFTs as Dekker 1971.}
 }
 
 @book{higham2002accuracy,
@@ -238,9 +224,10 @@
   publisher = {SIAM},
   year      = {2002},
   isbn      = {9780898715217},
-  note      = {The reference for floating-point error analysis. CASSIE's
-               ``~7$\cdot\varepsilon$ per row'' / ``~7$\cdot\varepsilon^2$ after df''
-               error bounds follow the standard analysis here.}
+  note      = {Floating-point error analysis. Source of the
+               ``~7$\cdot\varepsilon$ per row'' /
+               ``~7$\cdot\varepsilon^2$ after df'' bounds in
+               SpmvDf32 / DotReduceSerial docstrings.}
 }
 
 % =============================================================================
@@ -256,8 +243,8 @@
   pages   = {409--436},
   year    = {1952},
   doi     = {10.6028/jres.049.044},
-  note    = {The CG algorithm. cassie\_pcg::solve\_sparse implements the
-             Jacobi-preconditioned variant; the CG ubershader composes
+  note    = {The CG algorithm. cassie\_pcg::solve\_sparse implements
+             the Jacobi-preconditioned variant; the CgUbershader runs
              the same iteration on GPU.}
 }
 
@@ -275,12 +262,11 @@
   year      = {2025},
   publisher = {ACM},
   doi       = {10.1145/3731195},
-  note      = {The AVBD algorithm Cloth.Avbd's kernels
-               (AttachmentDualUpdate, SpringForce, AttachmentProject)
-               port to Slang. Augments the original Vertex Block Descent
-               with a Lagrangian penalty path that keeps the
-               constrained system SPD — exactly the property cassie_pcg
-               relies on for the iterative inner solve.}
+  note      = {AVBD — the algorithm Cloth.Avbd's
+               AttachmentDualUpdate, SpringForce, and AttachmentProject
+               kernels port to Slang. Adds an augmented-Lagrangian
+               penalty so the constrained Hessian stays SPD;
+               cassie_pcg relies on that for the inner solve.}
 }
 
 @inproceedings{macklin2016xpbd,
@@ -293,8 +279,8 @@
   year      = {2016},
   publisher = {ACM},
   doi       = {10.1145/2994258.2994272},
-  note      = {Background for the ``augmented'' Lagrangian path AVBD
-               extends.}
+  note      = {Position-based dynamics with compliance. The
+               augmented-Lagrangian path AVBD extends.}
 }
 
 % =============================================================================
@@ -310,9 +296,9 @@
   year      = {2018},
   publisher = {ACM},
   doi       = {10.1145/3197517.3201380},
-  note      = {Original Slang language paper. CASSIE's GPU + CPU kernels
-               are emitted as Slang source by LeanSlang and compiled via
-               slangc to both SPIR-V (GPU) and C++ (production CPU path).}
+  note      = {Slang language design. CASSIE's GPU + CPU kernels are
+               emitted as Slang source by LeanSlang and compiled by
+               slangc to SPIR-V (GPU) and C++ (CPU).}
 }
 
 @inproceedings{bickford2025slang,
@@ -325,11 +311,9 @@
   year      = {2025},
   publisher = {ACM},
   doi       = {10.1145/3721251.3742860},
-  note      = {Recent introduction to Slang as the open-governance
-               Khronos shading language. Tracks the current Slang
-               feature set against the 2018 paper — useful as the
-               LeanSlang DSL grows to cover modern Slang constructs
-               (subgroup ops, atomic floats, generics).}
+  note      = {Walkthrough of the current Slang feature set as the
+               open-governance Khronos shading language — subgroup
+               ops, atomic floats, generics.}
 }
 
 @inproceedings{demoura2021lean4,
@@ -340,9 +324,9 @@
   year      = {2021},
   publisher = {Springer},
   doi       = {10.1007/978-3-030-79876-5_37},
-  note      = {Lean 4 — the language CASSIE's Slang codegen + algorithm
-               specs are written in. PolarDecomp.lean pins the polar
-               decomposition's fixture-level invariants via
+  note      = {Lean 4 — the language CASSIE's Slang codegen and
+               algorithm specs are written in. PolarDecomp.lean pins
+               polar-decomposition fixture invariants via
                \texttt{native\_decide}.}
 }
 
@@ -355,11 +339,10 @@
   title        = {Eigen v3},
   year         = {2010},
   howpublished = {\url{http://eigen.tuxfamily.org}},
-  note         = {The C++ template library for linear algebra. Track 5
+  note         = {C++ template library for linear algebra. Track 5
                   removed CASSIE's dependency on Eigen
                   (\texttt{SimplicialLDLT}, \texttt{FullPivLU},
                   \texttt{JacobiSVD}, \texttt{SelfAdjointEigenSolver},
-                  \texttt{LDLT}) in favor of in-tree primitives. The
-                  repo-level \texttt{thirdparty/eigen} stays for other
-                  modules.}
+                  \texttt{LDLT}) in favor of in-tree primitives;
+                  \texttt{thirdparty/eigen} stays for other modules.}
 }
