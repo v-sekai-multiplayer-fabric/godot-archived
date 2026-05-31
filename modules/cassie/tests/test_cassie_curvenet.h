@@ -395,4 +395,140 @@ TEST_CASE("[Cassie][Curvenet] orientation is right-handed (det == +1)") {
 	CHECK(Math::abs(R_out.determinant() - real_t(1.0)) < 1e-6);
 }
 
+// ── Step 1.5 (ENG-47) — topology ops ─────────────────────────────────────
+
+namespace _Topo {
+// Build a minimal 3-knot, 2-curve fixture: knots at (0,0,0), (1,0,0), (2,0,0)
+// joined by two straight-line curves. Knot 1 is the shared midpoint.
+static Ref<CassieCurvenet> _make_three_knot_chain() {
+	Ref<CassieCurvenet> cn;
+	cn.instantiate();
+	Dictionary g;
+
+	Ref<Curve3D> c0;
+	c0.instantiate();
+	c0->add_point(Vector3(0, 0, 0), Vector3(), Vector3());
+	c0->add_point(Vector3(1, 0, 0), Vector3(), Vector3());
+	Ref<CassieFinalStroke> s0;
+	s0.instantiate();
+	s0->set_id(0);
+	s0->set_curve(c0, false);
+
+	Ref<Curve3D> c1;
+	c1.instantiate();
+	c1->add_point(Vector3(1, 0, 0), Vector3(), Vector3());
+	c1->add_point(Vector3(2, 0, 0), Vector3(), Vector3());
+	Ref<CassieFinalStroke> s1;
+	s1.instantiate();
+	s1->set_id(1);
+	s1->set_curve(c1, false);
+
+	TypedArray<CassieFinalStroke> curves;
+	curves.push_back(s0);
+	curves.push_back(s1);
+	g["curves"] = curves;
+
+	Array nodes;
+	Dictionary n0;
+	n0["id"] = 0;
+	n0["position"] = Vector3(0, 0, 0);
+	PackedInt32Array inc0;
+	inc0.push_back(0);
+	n0["incident_curve_ids"] = inc0;
+	Dictionary n1;
+	n1["id"] = 1;
+	n1["position"] = Vector3(1, 0, 0);
+	PackedInt32Array inc1;
+	inc1.push_back(0);
+	inc1.push_back(1);
+	n1["incident_curve_ids"] = inc1;
+	Dictionary n2;
+	n2["id"] = 2;
+	n2["position"] = Vector3(2, 0, 0);
+	PackedInt32Array inc2;
+	inc2.push_back(1);
+	n2["incident_curve_ids"] = inc2;
+	nodes.push_back(n0);
+	nodes.push_back(n1);
+	nodes.push_back(n2);
+	g["nodes"] = nodes;
+	cn->build_from_graph(g);
+	return cn;
+}
+
+static Ref<CassieFinalStroke> _make_straight_curve(const Vector3 &p_a, const Vector3 &p_b, int p_id) {
+	Ref<Curve3D> c;
+	c.instantiate();
+	c->add_point(p_a, Vector3(), Vector3());
+	c->add_point(p_b, Vector3(), Vector3());
+	Ref<CassieFinalStroke> s;
+	s.instantiate();
+	s->set_id(p_id);
+	s->set_curve(c, false);
+	return s;
+}
+} // namespace _Topo
+
+TEST_CASE("[Cassie][Curvenet] set_knot_transform writes the rest pose transform") {
+	Ref<CassieCurvenet> cn = _Topo::_make_three_knot_chain();
+	REQUIRE(cn->get_knot_count() == 3);
+	Transform3D t;
+	t.origin = Vector3(7, 8, 9);
+	CHECK(cn->set_knot_transform(1, t));
+	Ref<CassieCurvenetKnot> k = cn->get_knots()[1];
+	REQUIRE(k.is_valid());
+	CHECK_EQ(k->get_rest_pose_transform().origin, Vector3(7, 8, 9));
+	CHECK_FALSE(cn->set_knot_transform(99, t));
+	CHECK_FALSE(cn->set_knot_transform(-1, t));
+}
+
+TEST_CASE("[Cassie][Curvenet] add_curve appends and updates adjacency") {
+	Ref<CassieCurvenet> cn = _Topo::_make_three_knot_chain();
+	REQUIRE(cn->get_curve_count() == 2);
+
+	Ref<CassieFinalStroke> bridge = _Topo::_make_straight_curve(
+			Vector3(0, 0, 0), Vector3(2, 0, 0), 99);
+	const int new_idx = cn->add_curve(bridge, 0, 2);
+	CHECK_EQ(new_idx, 2);
+	CHECK_EQ(cn->get_curve_count(), 3);
+	const Vector2i ep = cn->get_curve_endpoint_knots(new_idx);
+	CHECK_EQ(ep.x, 0);
+	CHECK_EQ(ep.y, 2);
+
+	// Null curve must not modify state.
+	const int rej = cn->add_curve(Ref<CassieFinalStroke>(), 0, 1);
+	CHECK_EQ(rej, -1);
+	CHECK_EQ(cn->get_curve_count(), 3);
+}
+
+TEST_CASE("[Cassie][Curvenet] delete_curve removes and shifts higher indices down") {
+	Ref<CassieCurvenet> cn = _Topo::_make_three_knot_chain();
+	REQUIRE(cn->get_curve_count() == 2);
+	// curve 0 spans knots (0, 1); curve 1 spans (1, 2). Drop curve 0.
+	CHECK(cn->delete_curve(0));
+	CHECK_EQ(cn->get_curve_count(), 1);
+	// What was curve 1 is now curve 0. Its endpoints should still link knot 1 → 2.
+	const Vector2i ep = cn->get_curve_endpoint_knots(0);
+	CHECK_EQ(ep.x, 1);
+	CHECK_EQ(ep.y, 2);
+
+	CHECK_FALSE(cn->delete_curve(99));
+	CHECK_FALSE(cn->delete_curve(-1));
+}
+
+TEST_CASE("[Cassie][Curvenet] replace_curve swaps geometry but preserves adjacency") {
+	Ref<CassieCurvenet> cn = _Topo::_make_three_knot_chain();
+	const Vector2i before = cn->get_curve_endpoint_knots(0);
+	Ref<CassieFinalStroke> replacement = _Topo::_make_straight_curve(
+			Vector3(0, 0, 0), Vector3(1, 5, 0), 1000);
+	CHECK(cn->replace_curve(0, replacement));
+	const Vector2i after = cn->get_curve_endpoint_knots(0);
+	CHECK_EQ(after.x, before.x);
+	CHECK_EQ(after.y, before.y);
+	Ref<CassieFinalStroke> got = cn->get_curves()[0];
+	CHECK_EQ(got, replacement);
+	CHECK_FALSE(cn->replace_curve(99, replacement));
+	CHECK_FALSE(cn->replace_curve(0, Ref<CassieFinalStroke>()));
+}
+
 } // namespace TestCassieCurvenet

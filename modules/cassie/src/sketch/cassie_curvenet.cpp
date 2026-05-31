@@ -321,6 +321,86 @@ void CassieCurvenet::compute_orientations() {
 	}
 }
 
+bool CassieCurvenet::set_knot_transform(int p_knot_idx, const Transform3D &p_transform) {
+	if (p_knot_idx < 0 || p_knot_idx >= knots.size()) {
+		return false;
+	}
+	Ref<CassieCurvenetKnot> knot = knots[p_knot_idx];
+	if (knot.is_null()) {
+		return false;
+	}
+	knot->set_rest_pose_transform(p_transform);
+	return true;
+}
+
+int CassieCurvenet::add_curve(const Ref<CassieFinalStroke> &p_curve,
+		int p_start_knot_idx, int p_end_knot_idx) {
+	if (p_curve.is_null()) {
+		return -1;
+	}
+	const int new_curve_idx = curves.size();
+	curves.push_back(p_curve);
+	curve_endpoint_knots.push_back(Vector2i(p_start_knot_idx, p_end_knot_idx));
+
+	auto append_incidence = [&](int knot_idx) {
+		if (knot_idx < 0 || knot_idx >= knots.size()) {
+			return;
+		}
+		if (uint32_t(knot_idx) >= knot_incident_curves.size()) {
+			knot_incident_curves.resize(knot_idx + 1);
+		}
+		PackedInt32Array list = knot_incident_curves[knot_idx];
+		list.push_back(new_curve_idx);
+		knot_incident_curves[knot_idx] = list;
+		Ref<CassieCurvenetKnot> knot = knots[knot_idx];
+		if (knot.is_valid()) {
+			knot->set_is_intersection(list.size() >= 3);
+		}
+	};
+	append_incidence(p_start_knot_idx);
+	if (p_end_knot_idx != p_start_knot_idx) {
+		append_incidence(p_end_knot_idx);
+	}
+	return new_curve_idx;
+}
+
+bool CassieCurvenet::delete_curve(int p_curve_idx) {
+	if (p_curve_idx < 0 || p_curve_idx >= curves.size()) {
+		return false;
+	}
+	curves.remove_at(p_curve_idx);
+	curve_endpoint_knots.remove_at(p_curve_idx);
+
+	// Rewrite every knot's incidence: drop p_curve_idx if present, shift
+	// higher indices down by 1.
+	for (uint32_t k = 0; k < knot_incident_curves.size(); ++k) {
+		PackedInt32Array list = knot_incident_curves[k];
+		PackedInt32Array rewritten;
+		for (int i = 0; i < list.size(); ++i) {
+			const int c = list[i];
+			if (c == p_curve_idx) {
+				continue;
+			}
+			rewritten.push_back(c > p_curve_idx ? c - 1 : c);
+		}
+		knot_incident_curves[k] = rewritten;
+		Ref<CassieCurvenetKnot> knot = knots[k];
+		if (knot.is_valid()) {
+			knot->set_is_intersection(rewritten.size() >= 3);
+		}
+	}
+	return true;
+}
+
+bool CassieCurvenet::replace_curve(int p_curve_idx, const Ref<CassieFinalStroke> &p_new_curve) {
+	if (p_curve_idx < 0 || p_curve_idx >= curves.size() || p_new_curve.is_null()) {
+		return false;
+	}
+	curves[p_curve_idx] = p_new_curve;
+	// Adjacency intentionally preserved.
+	return true;
+}
+
 Vector2i CassieCurvenet::get_curve_endpoint_knots(int p_curve_idx) const {
 	if (p_curve_idx < 0 || uint32_t(p_curve_idx) >= curve_endpoint_knots.size()) {
 		return Vector2i(-1, -1);
@@ -347,6 +427,14 @@ void CassieCurvenet::_bind_methods() {
 			&CassieCurvenet::compute_orientations);
 	ClassDB::bind_method(D_METHOD("get_curve_endpoint_knots", "curve_idx"),
 			&CassieCurvenet::get_curve_endpoint_knots);
+	ClassDB::bind_method(D_METHOD("set_knot_transform", "knot_idx", "transform"),
+			&CassieCurvenet::set_knot_transform);
+	ClassDB::bind_method(D_METHOD("add_curve", "curve", "start_knot_idx", "end_knot_idx"),
+			&CassieCurvenet::add_curve);
+	ClassDB::bind_method(D_METHOD("delete_curve", "curve_idx"),
+			&CassieCurvenet::delete_curve);
+	ClassDB::bind_method(D_METHOD("replace_curve", "curve_idx", "new_curve"),
+			&CassieCurvenet::replace_curve);
 
 	BIND_ENUM_CONSTANT(MODE_EDIT);
 	BIND_ENUM_CONSTANT(MODE_POSE);

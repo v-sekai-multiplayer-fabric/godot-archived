@@ -87,6 +87,32 @@ public:
 	// are NOT recomputed here; call compute_orientations() afterwards.
 	void update_rest_pose(const Ref<CassieSurfacePatch> &p_patch);
 
+	// Step 1.5 (ENG-47) — topology ops.
+	//
+	// set_knot_transform: write the new rest_pose_transform on the knot.
+	// Returns false on out-of-range index. Does NOT auto-trigger
+	// compute_orientations — the caller batches that to amortize cost
+	// across multi-knot edits (e.g. xr_demo pose mode emits one transform
+	// per frame and re-orients only when needed).
+	bool set_knot_transform(int p_knot_idx, const Transform3D &p_transform);
+
+	// add_curve: append p_curve to the curve list, link its endpoints to
+	// the named knots, refresh the affected knots' incident_curve_ids.
+	// p_start_knot_idx / p_end_knot_idx may be -1 to leave that endpoint
+	// floating (no adjacency). Returns the new curve index.
+	int add_curve(const Ref<CassieFinalStroke> &p_curve,
+			int p_start_knot_idx, int p_end_knot_idx);
+
+	// delete_curve: remove the curve at p_curve_idx, shift higher curve
+	// indices down by 1, and rewrite the affected knots' incident lists.
+	// Returns false on out-of-range index.
+	bool delete_curve(int p_curve_idx);
+
+	// replace_curve: swap the curve at p_curve_idx for p_new_curve while
+	// preserving the original curve's endpoint knot adjacency. Returns
+	// false on out-of-range index or null replacement.
+	bool replace_curve(int p_curve_idx, const Ref<CassieFinalStroke> &p_new_curve);
+
 	// Step 1.3 (ENG-45) — Pixar Curvenet Adjuster Mover algorithm.
 	// Intersection knots (≥ 3 incident tangents): solve Wahba via SVD.
 	// Non-intersection knots: parallel-transport from the nearest
