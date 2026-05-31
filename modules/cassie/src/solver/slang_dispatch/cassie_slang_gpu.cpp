@@ -2,7 +2,19 @@
 
 // SPIR-V byte arrays are baked at SCons build time from the .spv files
 // at modules/cassie/thirdparty/avbd/. The .spv.gen.h headers each
-// declare `cassie_slang_spirv::<name>_spv` and `<name>_spv_size`.
+// declare `cassie_slang_spirv::<name>_spv` and `<name>_spv_size`. The
+// cg_pcg.<entry>.spv files emit symbols `cg_pcg_<entry>_spv` because
+// the SCons builder rewrites `.` → `_` for C-identifier safety.
+#include "../../../thirdparty/avbd/cg_pcg.alpha_update.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg.beta_update.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg.dot_p_ap.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg.dot_r_z.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg.init.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg.jacobi_z.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg.p_update.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg.r_axpy_neg_ap.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg.spmv_p_to_ap.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg.x_axpy_p.spv.gen.h"
 #include "../../../thirdparty/avbd/saxpby.spv.gen.h"
 #include "../../../thirdparty/avbd/spmv.spv.gen.h"
 
@@ -57,15 +69,27 @@ CassieSlangGpu::CassieSlangGpu() {
 		return;
 	}
 
-	// Load each kernel from the embedded byte arrays.
+	// Load each kernel from the embedded byte arrays. Order must match
+	// the enum Kernel { ... } in the header.
 	struct KernelBlob {
 		const uint8_t *data;
 		size_t size;
 		const char *name;
 	};
+	using namespace cassie_slang_spirv;
 	const KernelBlob blobs[KERNEL_COUNT] = {
-		{ cassie_slang_spirv::spmv_spv,   cassie_slang_spirv::spmv_spv_size,   "cassie_slang_gpu_spmv" },
-		{ cassie_slang_spirv::saxpby_spv, cassie_slang_spirv::saxpby_spv_size, "cassie_slang_gpu_saxpby" },
+		{ spmv_spv,                   spmv_spv_size,                   "cassie_slang_gpu_spmv" },
+		{ saxpby_spv,                 saxpby_spv_size,                 "cassie_slang_gpu_saxpby" },
+		{ cg_pcg_init_spv,            cg_pcg_init_spv_size,            "cassie_slang_gpu_cg_init" },
+		{ cg_pcg_spmv_p_to_ap_spv,    cg_pcg_spmv_p_to_ap_spv_size,    "cassie_slang_gpu_cg_spmv_p_to_ap" },
+		{ cg_pcg_dot_p_ap_spv,        cg_pcg_dot_p_ap_spv_size,        "cassie_slang_gpu_cg_dot_p_ap" },
+		{ cg_pcg_alpha_update_spv,    cg_pcg_alpha_update_spv_size,    "cassie_slang_gpu_cg_alpha_update" },
+		{ cg_pcg_x_axpy_p_spv,        cg_pcg_x_axpy_p_spv_size,        "cassie_slang_gpu_cg_x_axpy_p" },
+		{ cg_pcg_r_axpy_neg_ap_spv,   cg_pcg_r_axpy_neg_ap_spv_size,   "cassie_slang_gpu_cg_r_axpy_neg_ap" },
+		{ cg_pcg_jacobi_z_spv,        cg_pcg_jacobi_z_spv_size,        "cassie_slang_gpu_cg_jacobi_z" },
+		{ cg_pcg_dot_r_z_spv,         cg_pcg_dot_r_z_spv_size,         "cassie_slang_gpu_cg_dot_r_z" },
+		{ cg_pcg_beta_update_spv,     cg_pcg_beta_update_spv_size,     "cassie_slang_gpu_cg_beta_update" },
+		{ cg_pcg_p_update_spv,        cg_pcg_p_update_spv_size,        "cassie_slang_gpu_cg_p_update" },
 	};
 
 	for (int i = 0; i < KERNEL_COUNT; ++i) {
@@ -452,6 +476,242 @@ String resolve_spv_dir() {
 	// superseded by the embedded byte-array headers. Returns empty
 	// String now — callers should not need to resolve a path.
 	return String();
+}
+
+// === CgUbershader (Jacobi-PCG) dispatch ====================================
+
+CassieSlangGpu::CgPcgHandle CassieSlangGpu::upload_cg_state(int p_rows,
+		const int32_t *p_row_ptr,
+		const int32_t *p_col_idx, int p_nnz,
+		const float *p_values,
+		const float *p_diag_inv,
+		const float *p_b) {
+	CgPcgHandle h;
+	if (rd == nullptr || pipeline[KERNEL_CG_INIT].is_null() || p_rows == 0) {
+		return h;
+	}
+
+	struct alignas(16) CgPcgParams {
+		uint32_t rows;
+		uint32_t pad0 = 0;
+		uint32_t pad1 = 0;
+		uint32_t pad2 = 0;
+	} params;
+	params.rows = uint32_t(p_rows);
+
+	Vector<uint8_t> param_bytes;
+	param_bytes.resize(sizeof(CgPcgParams));
+	memcpy(param_bytes.ptrw(), &params, sizeof(CgPcgParams));
+
+	h.b_params = rd->uniform_buffer_create(param_bytes.size(), param_bytes);
+	h.b_row_ptr = rd->storage_buffer_create(MAX(int((p_rows + 1) * sizeof(int32_t)), 4),
+			_ints_to_bytes(p_row_ptr, p_rows + 1));
+	h.b_col_idx = rd->storage_buffer_create(MAX(int(p_nnz * sizeof(int32_t)), 4),
+			_ints_to_bytes(p_col_idx, p_nnz));
+	h.b_values = rd->storage_buffer_create(MAX(int(p_nnz * sizeof(float)), 4),
+			_floats_to_bytes(p_values, p_nnz));
+	h.b_diag_inv = rd->storage_buffer_create(int(p_rows * sizeof(float)),
+			_floats_to_bytes(p_diag_inv, p_rows));
+	h.b_rhs = rd->storage_buffer_create(int(p_rows * sizeof(float)),
+			_floats_to_bytes(p_b, p_rows));
+
+	// Scratch buffers — zero-initialized; init kernel writes r, z, p
+	// from b - A·x_initial on the first dispatch.
+	Vector<uint8_t> zero_rows;
+	zero_rows.resize(int(p_rows * sizeof(float)));
+	memset(zero_rows.ptrw(), 0, zero_rows.size());
+	h.b_x  = rd->storage_buffer_create(zero_rows.size(), zero_rows);
+	h.b_r  = rd->storage_buffer_create(zero_rows.size(), zero_rows);
+	h.b_z  = rd->storage_buffer_create(zero_rows.size(), zero_rows);
+	h.b_p  = rd->storage_buffer_create(zero_rows.size(), zero_rows);
+	h.b_ap = rd->storage_buffer_create(zero_rows.size(), zero_rows);
+
+	// scalars: 8 floats — [rz_hi, rz_lo, pAp_hi, pAp_lo, alpha, -alpha,
+	// beta_or_rz_new_hi, rz_new_lo]
+	Vector<uint8_t> zero_scalars;
+	zero_scalars.resize(8 * sizeof(float));
+	memset(zero_scalars.ptrw(), 0, zero_scalars.size());
+	h.b_scalars = rd->storage_buffer_create(zero_scalars.size(), zero_scalars);
+
+	if (h.b_params.is_null() || h.b_row_ptr.is_null() || h.b_col_idx.is_null() ||
+			h.b_values.is_null() || h.b_diag_inv.is_null() || h.b_rhs.is_null() ||
+			h.b_x.is_null() || h.b_r.is_null() || h.b_z.is_null() ||
+			h.b_p.is_null() || h.b_ap.is_null() || h.b_scalars.is_null()) {
+		free_cg_state(h);
+		return CgPcgHandle();
+	}
+
+	// Per-pipeline binding masks. Each entry point in cg_pcg.slang
+	// references a subset of the 12 module-level bindings; slangc strips
+	// the unreferenced ones from the pipeline's expected layout, so we
+	// build a uniform set tailored to each pipeline's subset.
+	//
+	// Layout: bit b set iff binding b is referenced. Derived from the
+	// CgUbershader.lean source (the entry point bodies grep "params" →
+	// 0, "rowPtr" → 1, ..., "scalars" → 11). If the Lean kernel changes,
+	// the mask here MUST follow — there's no auto-reflection yet.
+	static constexpr uint32_t bind_mask_init           = 0b0000'0011'1111'1111u; // 0-9
+	static constexpr uint32_t bind_mask_spmv_p_to_ap   = 0b0000'0110'0000'1111u; // 0,1,2,3,9,10
+	static constexpr uint32_t bind_mask_dot_p_ap       = 0b0000'1110'0000'0001u; // 0,9,10,11
+	static constexpr uint32_t bind_mask_alpha_update   = 0b0000'1000'0000'0000u; // 11
+	static constexpr uint32_t bind_mask_x_axpy_p       = 0b0000'1010'0100'0001u; // 0,6,9,11
+	static constexpr uint32_t bind_mask_r_axpy_neg_ap  = 0b0000'1100'1000'0001u; // 0,7,10,11
+	static constexpr uint32_t bind_mask_jacobi_z       = 0b0000'0001'1001'0001u; // 0,4,7,8
+	static constexpr uint32_t bind_mask_dot_r_z        = 0b0000'1001'1000'0001u; // 0,7,8,11
+	static constexpr uint32_t bind_mask_beta_update    = 0b0000'1000'0000'0000u; // 11
+	static constexpr uint32_t bind_mask_p_update       = 0b0000'1011'0000'0001u; // 0,8,9,11
+	const uint32_t bind_masks[10] = {
+		bind_mask_init, bind_mask_spmv_p_to_ap, bind_mask_dot_p_ap,
+		bind_mask_alpha_update, bind_mask_x_axpy_p,
+		bind_mask_r_axpy_neg_ap, bind_mask_jacobi_z, bind_mask_dot_r_z,
+		bind_mask_beta_update, bind_mask_p_update,
+	};
+	// Binding b → RID + uniform_type. Index by binding number.
+	const RID bind_rids[12] = {
+		h.b_params, h.b_row_ptr, h.b_col_idx, h.b_values, h.b_diag_inv,
+		h.b_rhs, h.b_x, h.b_r, h.b_z, h.b_p, h.b_ap, h.b_scalars,
+	};
+	for (int k = 0; k < 10; ++k) {
+		Vector<RenderingDevice::Uniform> uniforms;
+		const uint32_t mask = bind_masks[k];
+		for (int b = 0; b < 12; ++b) {
+			if (!(mask & (1u << b))) {
+				continue;
+			}
+			RenderingDevice::Uniform u;
+			u.uniform_type = (b == 0)
+					? RenderingDevice::UNIFORM_TYPE_UNIFORM_BUFFER
+					: RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER;
+			u.binding = uint32_t(b);
+			u.append_id(bind_rids[b]);
+			uniforms.push_back(u);
+		}
+		const int kernel_id = KERNEL_CG_INIT + k;
+		h.uniform_sets[k] = rd->uniform_set_create(uniforms,
+				shader[kernel_id], 0);
+		if (h.uniform_sets[k].is_null()) {
+			ERR_PRINT("cassie_slang_gpu: uniform_set_create failed for cg kernel " + itos(k));
+			free_cg_state(h);
+			return CgPcgHandle();
+		}
+	}
+
+	h.rows = p_rows;
+	h.nnz = p_nnz;
+	return h;
+}
+
+void CassieSlangGpu::free_cg_state(CgPcgHandle &r_handle) {
+	if (rd == nullptr) {
+		return;
+	}
+	for (int i = 0; i < 10; ++i) {
+		if (r_handle.uniform_sets[i].is_valid()) {
+			rd->free_rid(r_handle.uniform_sets[i]);
+		}
+	}
+	const RID rids[] = {
+		r_handle.b_scalars, r_handle.b_ap, r_handle.b_p,
+		r_handle.b_z, r_handle.b_r, r_handle.b_x, r_handle.b_rhs,
+		r_handle.b_diag_inv, r_handle.b_values, r_handle.b_col_idx,
+		r_handle.b_row_ptr, r_handle.b_params,
+	};
+	for (RID rid : rids) {
+		if (rid.is_valid()) {
+			rd->free_rid(rid);
+		}
+	}
+	r_handle = CgPcgHandle();
+}
+
+bool CassieSlangGpu::solve_sparse_gpu(const CgPcgHandle &p_handle,
+		const float *p_x_initial, int p_max_iter, float *r_x_out) {
+	if (rd == nullptr || !p_handle.is_valid() || p_max_iter < 1) {
+		return false;
+	}
+
+	const int rows = p_handle.rows;
+
+	// Upload the initial guess to x.
+	rd->buffer_update(p_handle.b_x, 0,
+			uint32_t(rows * sizeof(float)), p_x_initial);
+
+	const uint32_t per_row_groups = uint32_t((rows + 255) / 256);
+
+	// All N iters land in one compute list, one submit, one sync.
+	// Per iter the dispatch sequence:
+	//
+	//   spmv_p_to_ap → dot_p_ap → alpha_update → x_axpy_p → r_axpy_neg_ap
+	//   → jacobi_z → dot_r_z → beta_update → p_update
+	//
+	// The `init` entry runs once before the loop. Every dispatch
+	// references the same uniform set — no rebinds across the entire
+	// solve. The compute_list_add_barrier between dispatches forces
+	// the GPU to wait for prior writes to commit before the next
+	// dispatch reads them.
+	RenderingDevice::ComputeListID cl = rd->compute_list_begin();
+
+	// Helper: bind pipeline + its specific uniform set, then dispatch.
+	// Per-pipeline uniform sets (slangc strips bindings the entry point
+	// doesn't reference, so each pipeline has its own subset).
+	auto cg_dispatch = [&](int kernel_id, uint32_t groups) {
+		const int ub_idx = kernel_id - KERNEL_CG_INIT;
+		rd->compute_list_bind_compute_pipeline(cl, pipeline[kernel_id]);
+		rd->compute_list_bind_uniform_set(cl, p_handle.uniform_sets[ub_idx], 0);
+		rd->compute_list_dispatch(cl, groups, 1, 1);
+	};
+
+	// init: r = b - A·x_initial; z = M⁻¹r; p = z
+	cg_dispatch(KERNEL_CG_INIT, per_row_groups);
+	rd->compute_list_add_barrier(cl);
+
+	// Single-workgroup dot reductions use 1 group of 256 threads.
+	const uint32_t dot_groups = 1;
+
+	for (int iter = 0; iter < p_max_iter; ++iter) {
+		// Ap = A · p
+		cg_dispatch(KERNEL_CG_SPMV_P_TO_AP, per_row_groups);
+		rd->compute_list_add_barrier(cl);
+
+		// scalars[2..3] = p · Ap  (df32 reduce)
+		cg_dispatch(KERNEL_CG_DOT_P_AP, dot_groups);
+		rd->compute_list_add_barrier(cl);
+
+		// scalars[4] = alpha; scalars[5] = -alpha
+		cg_dispatch(KERNEL_CG_ALPHA_UPDATE, 1);
+		rd->compute_list_add_barrier(cl);
+
+		// x += alpha · p     ; r -= alpha · Ap   (independent — no
+		// barrier between them; both read alpha; the next iter's spmv
+		// reads x/r so we barrier after both finish.)
+		cg_dispatch(KERNEL_CG_X_AXPY_P, per_row_groups);
+		cg_dispatch(KERNEL_CG_R_AXPY_NEG_AP, per_row_groups);
+		rd->compute_list_add_barrier(cl);
+
+		// z = diag_inv · r
+		cg_dispatch(KERNEL_CG_JACOBI_Z, per_row_groups);
+		rd->compute_list_add_barrier(cl);
+
+		// scalars[6..7] = r · z  (df32 reduce)
+		cg_dispatch(KERNEL_CG_DOT_R_Z, dot_groups);
+		rd->compute_list_add_barrier(cl);
+
+		// beta = rz_new / rz_old ; rolls rz_new into scalars[0..1]
+		cg_dispatch(KERNEL_CG_BETA_UPDATE, 1);
+		rd->compute_list_add_barrier(cl);
+
+		// p = z + beta · p
+		cg_dispatch(KERNEL_CG_P_UPDATE, per_row_groups);
+		rd->compute_list_add_barrier(cl);
+	}
+
+	rd->compute_list_end();
+	rd->submit();
+	rd->sync();
+
+	Vector<uint8_t> x_back = rd->buffer_get_data(p_handle.b_x);
+	memcpy(r_x_out, x_back.ptr(), size_t(rows) * sizeof(float));
+	return true;
 }
 
 } // namespace cassie_slang_gpu

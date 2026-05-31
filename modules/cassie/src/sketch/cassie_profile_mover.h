@@ -148,6 +148,22 @@ public:
 	//                          iters × 3 axes)
 	static Dictionary benchmark_gpu_spmv(int p_n = 4096, int p_iterations = 100);
 
+	// Bench the CgUbershader CG-solve path: build a tridiag SPD CSR of
+	// size p_n with diag 4, off-diag -1 (1D Poisson stencil); upload
+	// once; time p_max_iter PCG iterations on the GPU (single submit)
+	// vs cassie_pcg::solve_sparse on CPU with the same matrix.
+	//
+	// Returns a Dictionary with keys:
+	//   "available"     : bool   — false means no local RD
+	//   "n", "nnz"      : ints
+	//   "max_iter"      : int    — iters scheduled per solve
+	//   "gpu_solve_ms"  : float  — wall ms for the GPU solve (1 submit)
+	//   "cpu_solve_ms"  : float  — wall ms for cassie_pcg::solve_sparse
+	//   "cpu_iters"     : int    — iters CPU CG ran (early-exits on tol)
+	//   "ratio"         : float  — gpu_solve_ms / cpu_solve_ms
+	//   "per_iter_gpu_us": float — gpu_solve_ms × 1000 / max_iter
+	static Dictionary benchmark_gpu_pcg_solve(int p_n = 4096, int p_max_iter = 100);
+
 	// Bind to a (patch, curvenet) pair. Snapshots mesh + curvenet positions,
 	// samples curves, computes per-vertex IDW weights.
 	void bind(const Ref<CassieSurfacePatch> &p_patch,

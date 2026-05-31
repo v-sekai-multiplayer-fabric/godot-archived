@@ -1000,10 +1000,131 @@ Dictionary CassieProfileMover::benchmark_gpu_spmv(int p_n, int p_iterations) {
 	return result;
 }
 
+Dictionary CassieProfileMover::benchmark_gpu_pcg_solve(int p_n, int p_max_iter) {
+	Dictionary result;
+
+	cassie_slang_gpu::CassieSlangGpu gpu;
+	if (!gpu.is_available()) {
+		result["available"] = false;
+		return result;
+	}
+
+	// 1D Poisson stencil (tridiag SPD): diag = 4, off-diag = -1.
+	// Used identically by benchmark_gpu_spmv so the two perf numbers
+	// share a fixture and the user can correlate.
+	cassie_pcg::CSRMatrix A;
+	A.rows = p_n;
+	A.cols = p_n;
+	A.row_ptr.resize(p_n + 1);
+	A.row_ptr[0] = 0;
+	for (int i = 0; i < p_n; ++i) {
+		if (i > 0) {
+			A.col_idx.push_back(i - 1);
+			A.val.push_back(-1.0);
+		}
+		A.col_idx.push_back(i);
+		A.val.push_back(4.0);
+		if (i < p_n - 1) {
+			A.col_idx.push_back(i + 1);
+			A.val.push_back(-1.0);
+		}
+		A.row_ptr[i + 1] = int(A.col_idx.size());
+	}
+	const int nnz = int(A.val.size());
+
+	// RHS = a non-trivial vector so CG actually iterates.
+	LocalVector<double> b_d;
+	LocalVector<double> x_d;
+	LocalVector<double> diag_inv_d;
+	b_d.resize(p_n);
+	x_d.resize(p_n);
+	diag_inv_d.resize(p_n);
+	for (int i = 0; i < p_n; ++i) {
+		b_d[i] = Math::sin(double(i) * 0.01) + 0.5;
+		x_d[i] = 0.0; // cold start
+		diag_inv_d[i] = 1.0 / 4.0; // diag(A) is uniformly 4
+	}
+
+	LocalVector<float> values_f;
+	LocalVector<float> b_f;
+	LocalVector<float> x_f;
+	LocalVector<float> diag_inv_f;
+	values_f.resize(nnz);
+	b_f.resize(p_n);
+	x_f.resize(p_n);
+	diag_inv_f.resize(p_n);
+	for (int i = 0; i < nnz; ++i) {
+		values_f[i] = float(A.val[i]);
+	}
+	for (int i = 0; i < p_n; ++i) {
+		b_f[i] = float(b_d[i]);
+		x_f[i] = 0.0f;
+		diag_inv_f[i] = float(diag_inv_d[i]);
+	}
+
+	cassie_slang_gpu::CassieSlangGpu::CgPcgHandle handle = gpu.upload_cg_state(
+			p_n, A.row_ptr.ptr(), A.col_idx.ptr(), nnz,
+			values_f.ptr(), diag_inv_f.ptr(), b_f.ptr());
+	if (!handle.is_valid()) {
+		result["available"] = false;
+		result["error"] = "upload_cg_state failed";
+		return result;
+	}
+
+	const Time *time = Time::get_singleton();
+
+	// Warm-up — first submit pays a one-time pipeline-cache cost.
+	LocalVector<float> x_out_f;
+	x_out_f.resize(p_n);
+	gpu.solve_sparse_gpu(handle, x_f.ptr(), 1, x_out_f.ptr());
+
+	// GPU timing — one full p_max_iter solve, one submit, one sync.
+	const uint64_t gpu_t0 = time->get_ticks_usec();
+	const bool ok = gpu.solve_sparse_gpu(handle, x_f.ptr(), p_max_iter, x_out_f.ptr());
+	const uint64_t gpu_t1 = time->get_ticks_usec();
+	const double gpu_solve_ms = double(gpu_t1 - gpu_t0) / 1000.0;
+	if (!ok) {
+		gpu.free_cg_state(handle);
+		result["available"] = false;
+		result["error"] = "solve_sparse_gpu dispatch failed";
+		return result;
+	}
+
+	// CPU timing — same matrix, same tol target.
+	LocalVector<double> x_out_d;
+	x_out_d.resize(p_n);
+	for (int i = 0; i < p_n; ++i) {
+		x_out_d[i] = 0.0;
+	}
+	double residual = 0.0;
+	const uint64_t cpu_t0 = time->get_ticks_usec();
+	const int cpu_iters = cassie_pcg::solve_sparse(A, b_d.ptr(), x_out_d.ptr(),
+			diag_inv_d.ptr(), p_max_iter, 1e-8, &residual);
+	const uint64_t cpu_t1 = time->get_ticks_usec();
+	const double cpu_solve_ms = double(cpu_t1 - cpu_t0) / 1000.0;
+
+	gpu.free_cg_state(handle);
+
+	result["available"] = true;
+	result["n"] = p_n;
+	result["nnz"] = nnz;
+	result["max_iter"] = p_max_iter;
+	result["gpu_solve_ms"] = gpu_solve_ms;
+	result["cpu_solve_ms"] = cpu_solve_ms;
+	result["cpu_iters"] = cpu_iters;
+	result["ratio"] = gpu_solve_ms / MAX(cpu_solve_ms, 1e-3);
+	result["per_iter_gpu_us"] = gpu_solve_ms * 1000.0 / double(p_max_iter);
+	return result;
+}
+
 void CassieProfileMover::_bind_methods() {
 	ClassDB::bind_static_method("CassieProfileMover",
 			D_METHOD("benchmark_gpu_spmv", "n", "iterations"),
 			&CassieProfileMover::benchmark_gpu_spmv,
+			DEFVAL(4096), DEFVAL(100));
+	ClassDB::bind_static_method("CassieProfileMover",
+			D_METHOD("benchmark_gpu_pcg_solve", "n", "max_iter"),
+			&CassieProfileMover::benchmark_gpu_pcg_solve,
 			DEFVAL(4096), DEFVAL(100));
 	ClassDB::bind_method(D_METHOD("bind", "patch", "curvenet"),
 			&CassieProfileMover::bind);

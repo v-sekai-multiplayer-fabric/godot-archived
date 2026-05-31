@@ -35,6 +35,20 @@ namespace cassie_slang_gpu {
 enum Kernel {
 	KERNEL_SPMV = 0,
 	KERNEL_SAXPBY,
+	// CgUbershader entries — 10 compute pipelines emitted from one
+	// cg_pcg.slang source (modules/cassie/lean/CassieAvbd/CgUbershader.lean).
+	// All 10 reference the same 12-binding set; the dispatch loop
+	// rebinds nothing between them.
+	KERNEL_CG_INIT,
+	KERNEL_CG_SPMV_P_TO_AP,
+	KERNEL_CG_DOT_P_AP,
+	KERNEL_CG_ALPHA_UPDATE,
+	KERNEL_CG_X_AXPY_P,
+	KERNEL_CG_R_AXPY_NEG_AP,
+	KERNEL_CG_JACOBI_Z,
+	KERNEL_CG_DOT_R_Z,
+	KERNEL_CG_BETA_UPDATE,
+	KERNEL_CG_P_UPDATE,
 	KERNEL_COUNT,
 };
 
@@ -126,6 +140,65 @@ public:
 			const float *p_x,
 			const float *p_y,
 			float *r_dst);
+
+	// --- CgUbershader (Jacobi-PCG) -----------------------------------
+
+	// Persistent state for one solver instance. All 12 bindings of the
+	// cg_pcg ubershader live here; the uniform set is built once at
+	// upload time and re-used across every solve. Matrix + RHS +
+	// preconditioner are uploaded once; x/r/z/p/Ap/scalars stay GPU-
+	// resident across calls so a re-solve with a new initial x just
+	// updates the x buffer.
+	struct CgPcgHandle {
+		RID b_params;
+		RID b_row_ptr;
+		RID b_col_idx;
+		RID b_values;
+		RID b_diag_inv;
+		RID b_rhs;
+		RID b_x;
+		RID b_r;
+		RID b_z;
+		RID b_p;
+		RID b_ap;
+		RID b_scalars;
+		// One uniform set per ubershader pipeline. slangc strips bindings
+		// an entry point doesn't reference, so each pipeline has its own
+		// expected binding subset and Godot validates strictly against
+		// that. All sets reference the same SSBOs/UBO above — the GPU
+		// memory is shared.
+		// Indexed by (kernel_id - KERNEL_CG_INIT).
+		RID uniform_sets[10];
+		int rows = 0;
+		int nnz = 0;
+
+		bool is_valid() const { return b_params.is_valid(); }
+	};
+
+	// Upload a CSR matrix + diag preconditioner + RHS to the GPU and
+	// pre-allocate the iteration scratch (r, z, p, Ap, scalars[8]).
+	// Builds the shared uniform set once. Returns an invalid handle if
+	// GPU is unavailable or any allocation fails.
+	CgPcgHandle upload_cg_state(int p_rows,
+			const int32_t *p_row_ptr,
+			const int32_t *p_col_idx, int p_nnz,
+			const float *p_values,
+			const float *p_diag_inv,
+			const float *p_b);
+
+	// Release every buffer tied to a CgPcgHandle. Idempotent.
+	void free_cg_state(CgPcgHandle &r_handle);
+
+	// Solve A x = b via Jacobi-PCG on the GPU. p_x_initial is uploaded
+	// to the handle's x buffer as the warm-start guess (pass a zero
+	// buffer for a cold solve). Runs exactly p_max_iter iterations in
+	// one compute list (no convergence check yet — that's the next
+	// follow-up; for now the caller picks a max that's tight enough).
+	// On return, r_x_out holds the final solution. Returns false on
+	// dispatch failure.
+	bool solve_sparse_gpu(const CgPcgHandle &p_handle,
+			const float *p_x_initial, int p_max_iter,
+			float *r_x_out);
 
 private:
 	RenderingDevice *rd = nullptr;

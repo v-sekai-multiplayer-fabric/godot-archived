@@ -32,7 +32,12 @@ def spv_to_header_builder(target, source, env):
     # Strip the .spv extension to get the kernel name. e.g. "spmv".
     if stem.endswith(".spv"):
         stem = stem[: -len(".spv")]
-    var = f"{stem}_spv"
+    # Multi-entry ubershader files use the form `<module>.<entry>.spv`
+    # (e.g. cg_pcg.init.spv). Dots are not valid in C identifiers, so
+    # rewrite them to underscores for both the array variable name and
+    # the size constant. Same rewrite applied to dashes for safety.
+    safe_stem = stem.replace(".", "_").replace("-", "_")
+    var = f"{safe_stem}_spv"
 
     lines = []
     lines.append(f"// Auto-generated from {src_path}.")

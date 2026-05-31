@@ -13,6 +13,7 @@ extends SceneTree
 # fused CG-iter ubershader becomes necessary.
 
 func _init():
+	print("=== Bench 1: GPU spmv dispatch overhead (one-shot vs batched) ===")
 	var result := CassieProfileMover.benchmark_gpu_spmv(4096, 100)
 	print(result)
 	if result.has("available") and result["available"]:
@@ -44,4 +45,30 @@ func _init():
 			print("VERDICT: per-dispatch incremental is significant. Ubershader is mandatory.")
 	else:
 		print("RD unavailable — cannot benchmark. Try without --headless, or in editor mode.")
+		quit()
+		return
+
+	print("")
+	print("=== Bench 2: CgUbershader full Jacobi-PCG solve (one submit) ===")
+	var pcg := CassieProfileMover.benchmark_gpu_pcg_solve(4096, 100)
+	print(pcg)
+	if pcg.has("available") and pcg["available"]:
+		print("---")
+		print("GPU full solve:   %.3f ms  (one submit, %d iters)" % [pcg["gpu_solve_ms"], pcg["max_iter"]])
+		print("CPU full solve:   %.3f ms  (cassie_pcg::solve_sparse, %d iters used)"
+				% [pcg["cpu_solve_ms"], pcg["cpu_iters"]])
+		print("GPU per-iter (av):%.2f µs" % pcg["per_iter_gpu_us"])
+		print("Ratio:            %.2fx (GPU/CPU)" % pcg["ratio"])
+		print("")
+		# Quest 3 90Hz budget per axis ≈ 11.1 / 3 = 3.7 ms (3 axes serial).
+		# Or 11.1 ms / 1 = 11.1 ms total if 3 RHS run in one ubershader.
+		var quest_3_budget_ms := 3.7
+		if pcg["gpu_solve_ms"] <= quest_3_budget_ms:
+			print("Quest 3 90Hz per-axis budget %.1f ms — within budget." % quest_3_budget_ms)
+		else:
+			print("Quest 3 90Hz per-axis budget %.1f ms — over by %.1f ms; either"
+					% [quest_3_budget_ms, pcg["gpu_solve_ms"] - quest_3_budget_ms])
+			print("multi-RHS (3 axes/dispatch) or convergence-driven early-exit needed.")
+	else:
+		print("Solve bench skipped (error: %s)." % str(pcg.get("error", "<none>")))
 	quit()
