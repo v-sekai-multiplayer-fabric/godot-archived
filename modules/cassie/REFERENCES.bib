@@ -9,51 +9,52 @@
 % CASSIE / curvenet rig algorithm
 % =============================================================================
 
+@inproceedings{yu2021cassie,
+  author    = {Yu, Emilie and Arora, Rahul and Stanko, Tibor and
+               B{\ae}rentzen, Jakob Andreas and Singh, Karan and Bousseau,
+               Adrien},
+  title     = {CASSIE: Curve and Surface Sketching in Immersive
+               Environments},
+  booktitle = {Proceedings of the 2021 CHI Conference on Human Factors
+               in Computing Systems (CHI '21)},
+  pages     = {1--14},
+  year      = {2021},
+  publisher = {ACM},
+  doi       = {10.1145/3411764.3445158},
+  note      = {The original CASSIE paper this module is named after —
+               VR mid-air sketching → connected curve-network armature
+               → C0-continuous surface patches. Establishes the
+               curve-then-surface workflow that the Godot port keeps.}
+}
+
 @article{degoes2022profile,
-  author    = {de Goes, Fernando and Sheffler, William and Fleischer, Russell},
+  author    = {de Goes, Fernando and Sheffler, William and Fleischer, Kurt},
   title     = {Character Articulation through Profile Curves},
   journal   = {ACM Transactions on Graphics},
   volume    = {41},
   number    = {4},
-  articleno = {139},
+  pages     = {1--14},
   year      = {2022},
   publisher = {ACM},
-  doi       = {10.1145/3528223.3530157},
-  note      = {The CASSIE algorithm — surface patches driven by a curvenet
-               of profile curves. Source comments in
-               cassie_surface_patch.h and cassie_curvenet_extractor.h.}
+  doi       = {10.1145/3528223.3530060},
+  note      = {Surface-deformation algorithm CASSIE's harmonic profile
+               mover implements. Cited from cassie_surface_patch.h and
+               cassie_curvenet_extractor.h as the algorithmic source.}
 }
 
 @inproceedings{nguyen2023shaping,
-  author    = {Nguyen, Maithili and Ghoshal, Bhargav and Tony Derose, Tony
-               and de Goes, Fernando and Sheffler, William},
-  title     = {Shaping the Elements},
+  author    = {Nguyen, Duc and Talbot, Jeremie and Sheffler, William and
+               Hessler, Mark and Fleischer, Kurt and de Goes, Fernando},
+  title     = {Shaping the Elements: Curvenet Animation Controls in
+               Pixar's Elemental},
   booktitle = {ACM SIGGRAPH 2023 Talks},
   year      = {2023},
   publisher = {ACM},
-  note      = {Curvenet rig exposed by CASSIE's Pose mode.}
-}
-
-% =============================================================================
-% 3D Delaunay + optimal triangulation (Triangulator / DMWT)
-% =============================================================================
-
-@article{liu2018optimal,
-  author  = {Liu, Yang and Joshi, Pushkar and Bohnenkamp, Andreas},
-  title   = {Optimal Triangulation by Discrete Minimum Weight (MWT)},
-  note    = {Reference for thirdparty/multipolygon_triangulator/DMWT.cpp.
-             Cited in modules/cassie/thirdparty/multipolygon_triangulator
-             as the source of the dynamic-programming optimal
-             triangulation that CASSIE wraps via CassieTriangulator.}
-}
-
-@article{levy2010geogram,
-  author  = {L{\'e}vy, Bruno},
-  title   = {Geogram: A Programming Library of Geometric Algorithms},
-  note    = {Originally provided CASSIE's 3D Delaunay backend.
-             Track 4 removed the dependency in favor of Godot's R128
-             fixed-point Delaunay3D — kept for historical reference and
-             in case the dependency is re-introduced.}
+  doi       = {10.1145/3587421.3595415},
+  note      = {Production deployment of the curvenet rig at Pixar (the
+               film Elemental). Extends de Goes 2022 with per-knot
+               surface-aligned manipulators that CASSIE's Pose mode
+               mirrors.}
 }
 
 % =============================================================================
@@ -227,15 +228,22 @@
 % AVBD / Vertex Block Descent simulation kernels
 % =============================================================================
 
-@inproceedings{chen2022vbd,
-  author    = {Chen, Hsiao-yu and Kim, Theodore and James, Doug L.},
-  title     = {Vertex Block Descent},
-  booktitle = {ACM SIGGRAPH 2023 Conference Papers},
-  year      = {2023},
+@article{giles2025avbd,
+  author    = {Giles, Chris and Arrieta D{\'i}az, E. and Yuksel, Cem},
+  title     = {Augmented Vertex Block Descent},
+  journal   = {ACM Transactions on Graphics},
+  volume    = {44},
+  number    = {4},
+  pages     = {1--12},
+  year      = {2025},
   publisher = {ACM},
-  note      = {VBD — the per-vertex Gauss-Seidel solver Cloth.Avbd's
-               kernels (AttachmentDualUpdate, SpringForce,
-               AttachmentProject) port to Slang.}
+  doi       = {10.1145/3731195},
+  note      = {The AVBD algorithm Cloth.Avbd's kernels
+               (AttachmentDualUpdate, SpringForce, AttachmentProject)
+               port to Slang. Augments the original Vertex Block Descent
+               with a Lagrangian penalty path that keeps the
+               constrained system SPD — exactly the property cassie_pcg
+               relies on for the iterative inner solve.}
 }
 
 @inproceedings{macklin2016xpbd,
@@ -265,9 +273,26 @@
   year      = {2018},
   publisher = {ACM},
   doi       = {10.1145/3197517.3201380},
-  note      = {The Slang shader language. CASSIE's GPU + CPU kernels
+  note      = {Original Slang language paper. CASSIE's GPU + CPU kernels
                are emitted as Slang source by LeanSlang and compiled via
                slangc to both SPIR-V (GPU) and C++ (production CPU path).}
+}
+
+@inproceedings{bickford2025slang,
+  author    = {Bickford, Nia and Lorach, Tristan and Hebert, Chris},
+  title     = {Hands-On Class: Introduction to Slang: The Next
+               Generation Shading Language},
+  booktitle = {Proceedings of the Special Interest Group on Computer
+               Graphics and Interactive Techniques Conference Labs
+               (SIGGRAPH Labs '25)},
+  year      = {2025},
+  publisher = {ACM},
+  doi       = {10.1145/3721251.3742860},
+  note      = {Recent introduction to Slang as the open-governance
+               Khronos shading language. Tracks the current Slang
+               feature set against the 2018 paper — useful as the
+               LeanSlang DSL grows to cover modern Slang constructs
+               (subgroup ops, atomic floats, generics).}
 }
 
 @inproceedings{demoura2021lean4,
