@@ -13,6 +13,7 @@ def get_doc_classes():
         "CassieCurvenet",
         "CassieCurvenetExtractor",
         "CassieCurvenetKnot",
+        "CassieEdgeCollider",
         "CassieFinalStroke",
         "CassieInputStroke",
         "CassieIntersectionConstraint",

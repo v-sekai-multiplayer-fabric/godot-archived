@@ -16,6 +16,7 @@
 #include "polygon_triangulation.h"
 #include "sketch/cassie_curvenet.h"
 #include "sketch/cassie_curvenet_extractor.h"
+#include "sketch/cassie_edge_collider.h"
 #include "sketch/cassie_curvenet_knot.h"
 #include "sketch/cassie_final_stroke.h"
 #include "sketch/cassie_input_stroke.h"
@@ -49,6 +50,7 @@ void initialize_cassie_module(ModuleInitializationLevel p_level) {
 	ClassDB::register_class<CassieCurvenet>();
 	ClassDB::register_class<CassieCurvenetExtractor>();
 	ClassDB::register_class<CassieProfileMover>();
+	ClassDB::register_class<CassieEdgeCollider>();
 	ClassDB::register_class<CassieSolverParams>();
 	ClassDB::register_class<CassieConstraintSolver>();
 	ClassDB::register_class<CassieBeautifierParams>();
