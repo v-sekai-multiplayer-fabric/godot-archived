@@ -59,6 +59,14 @@ public:
 	Transform3D get_transform() const { return xform; }
 
 	int get_triangle_count() const { return int(triangles.size()); }
+	int get_vertex_count() const { return int(vertices.size()); }
+
+	// Triangle / vertex accessors used by CassieCurvenetExtractor (ENG-42).
+	// Returns Vector3i() / Vector3() on out-of-range indices so a stray call
+	// from GDScript can't crash the editor.
+	Vector3i get_triangle_indices(int p_idx) const;
+	Vector3 get_vertex_position(int p_idx) const;
+	Vector3 get_triangle_normal(int p_idx) const;
 
 	// Returns Dictionary { "on_surface": bool, "patch_id": int,
 	// "projected": Vector3, "normal": Vector3, "distance": float }.

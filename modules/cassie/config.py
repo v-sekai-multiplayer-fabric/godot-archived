@@ -11,6 +11,7 @@ def get_doc_classes():
         "CassieConstraint",
         "CassieConstraintSolver",
         "CassieCurvenet",
+        "CassieCurvenetExtractor",
         "CassieCurvenetKnot",
         "CassieFinalStroke",
         "CassieInputStroke",

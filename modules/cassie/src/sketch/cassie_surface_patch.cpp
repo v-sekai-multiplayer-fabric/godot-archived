@@ -228,6 +228,27 @@ Callable CassieSurfacePatch::get_callback() {
 	return Callable(this, "project");
 }
 
+Vector3i CassieSurfacePatch::get_triangle_indices(int p_idx) const {
+	if (p_idx < 0 || uint32_t(p_idx) >= triangles.size()) {
+		return Vector3i();
+	}
+	return triangles[p_idx];
+}
+
+Vector3 CassieSurfacePatch::get_vertex_position(int p_idx) const {
+	if (p_idx < 0 || uint32_t(p_idx) >= vertices.size()) {
+		return Vector3();
+	}
+	return vertices[p_idx];
+}
+
+Vector3 CassieSurfacePatch::get_triangle_normal(int p_idx) const {
+	if (p_idx < 0 || uint32_t(p_idx) >= triangle_normals.size()) {
+		return Vector3();
+	}
+	return triangle_normals[p_idx];
+}
+
 void CassieSurfacePatch::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_mesh", "mesh"), &CassieSurfacePatch::set_mesh);
 	ClassDB::bind_method(D_METHOD("get_mesh"), &CassieSurfacePatch::get_mesh);
@@ -238,6 +259,14 @@ void CassieSurfacePatch::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_transform"), &CassieSurfacePatch::get_transform);
 	ClassDB::bind_method(D_METHOD("get_triangle_count"),
 			&CassieSurfacePatch::get_triangle_count);
+	ClassDB::bind_method(D_METHOD("get_vertex_count"),
+			&CassieSurfacePatch::get_vertex_count);
+	ClassDB::bind_method(D_METHOD("get_triangle_indices", "idx"),
+			&CassieSurfacePatch::get_triangle_indices);
+	ClassDB::bind_method(D_METHOD("get_vertex_position", "idx"),
+			&CassieSurfacePatch::get_vertex_position);
+	ClassDB::bind_method(D_METHOD("get_triangle_normal", "idx"),
+			&CassieSurfacePatch::get_triangle_normal);
 	ClassDB::bind_method(D_METHOD("project", "position"), &CassieSurfacePatch::project);
 	ClassDB::bind_method(D_METHOD("get_callback"), &CassieSurfacePatch::get_callback);
 
