@@ -42,6 +42,72 @@ private def floatTy  : SlangType := .scalar .float
 private def uintTy   : SlangType := .scalar .uint
 private def float3Ty : SlangType := .vec .float 3
 
+private def fIn  (name : String) : SlangBinding :=
+  ⟨name, floatTy, Semantic.none, none, none, .qIn⟩
+private def fOut (name : String) : SlangBinding :=
+  ⟨name, floatTy, Semantic.none, none, none, .qOut⟩
+
+-- df32 error-free transform helpers shared by all three reductions.
+-- Same form as CgUbershader's — duplicated rather than imported because
+-- LeanSlang emits each module's helpers inline.
+
+private def two_sum : SlangFunctionDecl :=
+  { attrs   := []
+  , retType := .named "void"
+  , name    := "two_sum"
+  , params  := [fIn "a", fIn "b", fOut "hi", fOut "lo"]
+  , body    :=
+      [ .declInit floatTy "h"    (.bin "+" (.var "a") (.var "b"))
+      , .declInit floatTy "bb"   (.bin "-" (.var "h") (.var "a"))
+      , .declInit floatTy "ah"   (.bin "-" (.var "h") (.var "bb"))
+      , .declInit floatTy "lo_a" (.bin "-" (.var "a") (.var "ah"))
+      , .declInit floatTy "lo_b" (.bin "-" (.var "b") (.var "bb"))
+      , .assign (.var "hi") (.var "h")
+      , .assign (.var "lo") (.bin "+" (.var "lo_a") (.var "lo_b"))
+      , .ret none ] }
+
+private def quick_two_sum : SlangFunctionDecl :=
+  { attrs   := []
+  , retType := .named "void"
+  , name    := "quick_two_sum"
+  , params  := [fIn "a", fIn "b", fOut "hi", fOut "lo"]
+  , body    :=
+      [ .declInit floatTy "h" (.bin "+" (.var "a") (.var "b"))
+      , .declInit floatTy "t" (.bin "-" (.var "h") (.var "a"))
+      , .assign (.var "hi") (.var "h")
+      , .assign (.var "lo") (.bin "-" (.var "b") (.var "t"))
+      , .ret none ] }
+
+private def two_prod : SlangFunctionDecl :=
+  { attrs   := []
+  , retType := .named "void"
+  , name    := "two_prod"
+  , params  := [fIn "a", fIn "b", fOut "hi", fOut "lo"]
+  , body    :=
+      [ .declInit floatTy "h" (.bin "*" (.var "a") (.var "b"))
+      , .assign (.var "hi") (.var "h")
+      , .assign (.var "lo")
+          (.call "fma" [.var "a", .var "b", .un "-" (.var "h")])
+      , .ret none ] }
+
+private def df_add : SlangFunctionDecl :=
+  { attrs   := []
+  , retType := .named "void"
+  , name    := "df_add"
+  , params  :=
+      [ fIn "x_hi", fIn "x_lo", fIn "y_hi", fIn "y_lo"
+      , fOut "z_hi", fOut "z_lo" ]
+  , body    :=
+      [ .declare floatTy "sh" none
+      , .declare floatTy "sl" none
+      , .expr (.call "two_sum"
+          [.var "x_hi", .var "y_hi", .var "sh", .var "sl"])
+      , .declInit floatTy "xy_lo" (.bin "+" (.var "x_lo") (.var "y_lo"))
+      , .declInit floatTy "sl2"   (.bin "+" (.var "sl")  (.var "xy_lo"))
+      , .expr (.call "quick_two_sum"
+          [.var "sh", .var "sl2", .var "z_hi", .var "z_lo"])
+      , .ret none ] }
+
 private def paramsStruct : SlangStructDecl :=
   { name := "CgPcg3Params"
   , fields :=
@@ -254,6 +320,175 @@ private def jacobiZEntry : SlangFunctionDecl :=
             , .bin "*" (.var "d") (.member (.var "ri") "z") ])
       , .ret none ] }
 
+/-- Build a single-workgroup df32 dot-reduce entry over float3 buffers.
+    Computes Σ dot(inputA[i], inputB[i]) and writes the (hi, lo) pair
+    to scalars[outHiIdx..outHiIdx+1]. Workgroup width 256; each thread
+    strides through the full vector.
+
+    Per-iter inner work: 3 two_prods (component products) + 2 df_adds
+    (chain into a single (p_hi, p_lo) df32 pair) + 1 df_add to
+    accumulate into (acc_hi, acc_lo). Total: 3 EFT prods + 3 df adds
+    per iter vs scalar reduce's 1 prod + 1 add. The extra cost is the
+    real per-iter overhead of multi-RHS via float3 inside the reduce. -/
+private def buildFloat3DotReduceEntry (name : String) (inputA inputB : String)
+    (outHiIdx : Nat) : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := name
+  , params := [⟨"tid", .vec .uint 3, .svGroupThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit uintTy "t"      (.member (.var "tid") "x")
+      , .declInit uintTy "stride" (.litUint 256)
+      , .declInit floatTy "acc_hi" (.litFloat 0.0)
+      , .declInit floatTy "acc_lo" (.litFloat 0.0)
+      , .declInit uintTy "i" (.var "t")
+      , .whileLoop (.bin "<" (.var "i") (.member (.var "params") "rows"))
+          [ .declInit float3Ty "ai" (.index (.var inputA) (.var "i"))
+          , .declInit float3Ty "bi" (.index (.var inputB) (.var "i"))
+          -- Three component products → three df32 pairs.
+          , .declare floatTy "px_hi" none
+          , .declare floatTy "px_lo" none
+          , .expr (.call "two_prod"
+              [ .member (.var "ai") "x", .member (.var "bi") "x"
+              , .var "px_hi", .var "px_lo" ])
+          , .declare floatTy "py_hi" none
+          , .declare floatTy "py_lo" none
+          , .expr (.call "two_prod"
+              [ .member (.var "ai") "y", .member (.var "bi") "y"
+              , .var "py_hi", .var "py_lo" ])
+          , .declare floatTy "pz_hi" none
+          , .declare floatTy "pz_lo" none
+          , .expr (.call "two_prod"
+              [ .member (.var "ai") "z", .member (.var "bi") "z"
+              , .var "pz_hi", .var "pz_lo" ])
+          -- Chain px + py → t, then t + pz → p (df32 pair).
+          , .declare floatTy "t_hi" none
+          , .declare floatTy "t_lo" none
+          , .expr (.call "df_add"
+              [ .var "px_hi", .var "px_lo", .var "py_hi", .var "py_lo"
+              , .var "t_hi", .var "t_lo" ])
+          , .declare floatTy "p_hi" none
+          , .declare floatTy "p_lo" none
+          , .expr (.call "df_add"
+              [ .var "t_hi", .var "t_lo", .var "pz_hi", .var "pz_lo"
+              , .var "p_hi", .var "p_lo" ])
+          -- Accumulate into the per-thread df32 acc.
+          , .declare floatTy "new_hi" none
+          , .declare floatTy "new_lo" none
+          , .expr (.call "df_add"
+              [ .var "acc_hi", .var "acc_lo", .var "p_hi", .var "p_lo"
+              , .var "new_hi", .var "new_lo" ])
+          , .assign (.var "acc_hi") (.var "new_hi")
+          , .assign (.var "acc_lo") (.var "new_lo")
+          , .assign (.var "i") (.bin "+" (.var "i") (.var "stride")) ]
+      -- Tree reduce across the workgroup via shared memory.
+      , .assign (.index (.var "s_hi") (.var "t")) (.var "acc_hi")
+      , .assign (.index (.var "s_lo") (.var "t")) (.var "acc_lo")
+      , .expr (.call "GroupMemoryBarrierWithGroupSync" [])
+      , .declInit uintTy "step" (.litUint 128)
+      , .whileLoop (.bin ">" (.var "step") (.litUint 0))
+          [ .ifNoElse (.bin "<" (.var "t") (.var "step"))
+              [ .declare floatTy "new_hi" none
+              , .declare floatTy "new_lo" none
+              , .expr (.call "df_add"
+                  [ .index (.var "s_hi") (.var "t")
+                  , .index (.var "s_lo") (.var "t")
+                  , .index (.var "s_hi") (.bin "+" (.var "t") (.var "step"))
+                  , .index (.var "s_lo") (.bin "+" (.var "t") (.var "step"))
+                  , .var "new_hi", .var "new_lo" ])
+              , .assign (.index (.var "s_hi") (.var "t")) (.var "new_hi")
+              , .assign (.index (.var "s_lo") (.var "t")) (.var "new_lo") ]
+          , .expr (.call "GroupMemoryBarrierWithGroupSync" [])
+          , .assign (.var "step") (.bin ">>" (.var "step") (.litUint 1)) ]
+      , .ifNoElse (.bin "==" (.var "t") (.litUint 0))
+          [ .assign (.index (.var "scalars") (.litUint outHiIdx))
+              (.index (.var "s_hi") (.litUint 0))
+          , .assign (.index (.var "scalars") (.litUint (outHiIdx + 1)))
+              (.index (.var "s_lo") (.litUint 0)) ]
+      , .ret none ] }
+
+/-- p · Ap → scalars[2..3] (the df32 pair alpha_update consumes). -/
+private def dotPApEntry : SlangFunctionDecl :=
+  buildFloat3DotReduceEntry "dot_p_ap" "p" "Ap" 2
+
+/-- r · z → scalars[6..7] (the df32 pair beta_update consumes as the
+    next-iter rz). -/
+private def dotRZEntry : SlangFunctionDecl :=
+  buildFloat3DotReduceEntry "dot_r_z" "r" "z" 6
+
+/-- Single-workgroup df32 reduce of dot(r,r), write the collapsed fp32
+    result to scalars[9]. Dispatched ONCE at end of solve_sparse_gpu
+    for caller observability; does not influence the iter loop under
+    the constant-work design. -/
+private def checkResidualEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "check_residual"
+  , params := [⟨"tid", .vec .uint 3, .svGroupThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit uintTy "t"      (.member (.var "tid") "x")
+      , .declInit uintTy "stride" (.litUint 256)
+      , .declInit floatTy "acc_hi" (.litFloat 0.0)
+      , .declInit floatTy "acc_lo" (.litFloat 0.0)
+      , .declInit uintTy "i" (.var "t")
+      , .whileLoop (.bin "<" (.var "i") (.member (.var "params") "rows"))
+          [ .declInit float3Ty "ri" (.index (.var "r") (.var "i"))
+          , .declare floatTy "px_hi" none
+          , .declare floatTy "px_lo" none
+          , .expr (.call "two_prod"
+              [ .member (.var "ri") "x", .member (.var "ri") "x"
+              , .var "px_hi", .var "px_lo" ])
+          , .declare floatTy "py_hi" none
+          , .declare floatTy "py_lo" none
+          , .expr (.call "two_prod"
+              [ .member (.var "ri") "y", .member (.var "ri") "y"
+              , .var "py_hi", .var "py_lo" ])
+          , .declare floatTy "pz_hi" none
+          , .declare floatTy "pz_lo" none
+          , .expr (.call "two_prod"
+              [ .member (.var "ri") "z", .member (.var "ri") "z"
+              , .var "pz_hi", .var "pz_lo" ])
+          , .declare floatTy "t_hi" none
+          , .declare floatTy "t_lo" none
+          , .expr (.call "df_add"
+              [ .var "px_hi", .var "px_lo", .var "py_hi", .var "py_lo"
+              , .var "t_hi", .var "t_lo" ])
+          , .declare floatTy "p_hi" none
+          , .declare floatTy "p_lo" none
+          , .expr (.call "df_add"
+              [ .var "t_hi", .var "t_lo", .var "pz_hi", .var "pz_lo"
+              , .var "p_hi", .var "p_lo" ])
+          , .declare floatTy "new_hi" none
+          , .declare floatTy "new_lo" none
+          , .expr (.call "df_add"
+              [ .var "acc_hi", .var "acc_lo", .var "p_hi", .var "p_lo"
+              , .var "new_hi", .var "new_lo" ])
+          , .assign (.var "acc_hi") (.var "new_hi")
+          , .assign (.var "acc_lo") (.var "new_lo")
+          , .assign (.var "i") (.bin "+" (.var "i") (.var "stride")) ]
+      , .assign (.index (.var "s_hi") (.var "t")) (.var "acc_hi")
+      , .assign (.index (.var "s_lo") (.var "t")) (.var "acc_lo")
+      , .expr (.call "GroupMemoryBarrierWithGroupSync" [])
+      , .declInit uintTy "step" (.litUint 128)
+      , .whileLoop (.bin ">" (.var "step") (.litUint 0))
+          [ .ifNoElse (.bin "<" (.var "t") (.var "step"))
+              [ .declare floatTy "new_hi" none
+              , .declare floatTy "new_lo" none
+              , .expr (.call "df_add"
+                  [ .index (.var "s_hi") (.var "t")
+                  , .index (.var "s_lo") (.var "t")
+                  , .index (.var "s_hi") (.bin "+" (.var "t") (.var "step"))
+                  , .index (.var "s_lo") (.bin "+" (.var "t") (.var "step"))
+                  , .var "new_hi", .var "new_lo" ])
+              , .assign (.index (.var "s_hi") (.var "t")) (.var "new_hi")
+              , .assign (.index (.var "s_lo") (.var "t")) (.var "new_lo") ]
+          , .expr (.call "GroupMemoryBarrierWithGroupSync" [])
+          , .assign (.var "step") (.bin ">>" (.var "step") (.litUint 1)) ]
+      , .ifNoElse (.bin "==" (.var "t") (.litUint 0))
+          [ .declInit floatTy "rr"
+              (.bin "+" (.index (.var "s_hi") (.litUint 0))
+                        (.index (.var "s_lo") (.litUint 0)))
+          , .assign (.index (.var "scalars") (.litUint 9)) (.var "rr") ]
+      , .ret none ] }
+
 /-- p[i] = z[i] + beta · p[i]. Reads beta from scalars[6]. -/
 private def pUpdateEntry : SlangFunctionDecl :=
   { attrs  := [.shaderCompute, .numthreads 256 1 1]
@@ -275,21 +510,30 @@ private def pUpdateEntry : SlangFunctionDecl :=
 
 def shader : SlangShaderModule :=
   { structs   := [paramsStruct]
-  , groupShared := []
+  , groupShared :=
+      -- Shared by dot_p_ap, dot_r_z, and check_residual — three
+      -- reductions in separate dispatches so reuse is safe.
+      [ { name := "s_hi", elemType := floatTy, dims := [256] }
+      , { name := "s_lo", elemType := floatTy, dims := [256] } ]
   , globals   := globals
   , functions :=
-      [ initEntry
+      [ two_sum, quick_two_sum, two_prod, df_add
+      , initEntry
       , spmvPToApEntry
+      , dotPApEntry
       , alphaUpdateEntry
       , xAxpyPEntry
       , rAxpyNegApEntry
       , jacobiZEntry
+      , dotRZEntry
       , betaUpdateEntry
-      , pUpdateEntry ] }
+      , pUpdateEntry
+      , checkResidualEntry ] }
 
 example : shader.entryPointNames =
-    [ "init", "spmv_p_to_ap", "alpha_update", "x_axpy_p", "r_axpy_neg_ap"
-    , "jacobi_z", "beta_update", "p_update" ] := by native_decide
-example : shader.entryPoints.length = 8 := by native_decide
+    [ "init", "spmv_p_to_ap", "dot_p_ap", "alpha_update", "x_axpy_p"
+    , "r_axpy_neg_ap", "jacobi_z", "dot_r_z", "beta_update"
+    , "p_update", "check_residual" ] := by native_decide
+example : shader.entryPoints.length = 11 := by native_decide
 
 end CassieAvbd.CgUbershader3
