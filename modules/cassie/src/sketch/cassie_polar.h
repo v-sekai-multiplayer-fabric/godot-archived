@@ -23,7 +23,7 @@
 
 #include "core/math/basis.h"
 #include "core/math/vector3.h"
-#include "core/variant/packed_array.h"
+#include "core/variant/typed_array.h"
 
 namespace cassie_polar {
 

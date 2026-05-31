@@ -118,7 +118,7 @@ Plane cassie_fit_plane(const Vector<Vector3> &p_points, double &r_avg_distance) 
 
 	double n_xyz[3];
 	cassie_eigen::smallest_eigenvector_3x3(cov, n_xyz);
-	const Vector3 normal(real_t(n_xyz[0]), real_t(n_xyz[1]), real_t(n_xyz[2]));
+	const Vector3 normal{ real_t(n_xyz[0]), real_t(n_xyz[1]), real_t(n_xyz[2]) };
 
 	const Plane plane(normal.normalized(), centroid);
 

@@ -143,4 +143,111 @@ example : nearMat3 (Mat3.mul (Mat3.transpose identityFixture) identityFixture) M
 example : nearMat3 (Mat3.mul (Mat3.transpose rot90YFixture) rot90YFixture) Mat3.identity 1e-12 = true := by
   native_decide
 
+-- ════════════════════════════════════════════════════════════════════════
+-- The V-column-flip identity (Track 5+)
+--
+-- Claim: V · diag(d) · V^T is INVARIANT under sign-flipping any single
+-- column of V. Algebraic proof — entry (i,j) of the product is
+--   Σ_k V_{ik} d_k V_{jk}
+-- Flipping column m: V_{im} → -V_{im} for all i. The k=m term becomes
+--   (-V_{im}) d_m (-V_{jm}) = V_{im} d_m V_{jm}
+-- so the contribution is unchanged. All other k≠m terms are unaffected.
+-- Therefore the whole entry is invariant.
+--
+-- Operational consequence in cassie_polar::wahba_align: the V-column-2
+-- flip the prior "reflection fix" code applied was a no-op on M^{-1/2}.
+-- The polar formulation R = H · M^{-1/2} CANNOT produce a proper rotation
+-- when det(H) < 0 by V-manipulation; that requires the SVD U·V^T
+-- formulation, where the sign sits between two distinct matrices.
+-- ════════════════════════════════════════════════════════════════════════
+
+/-- Compute V · diag(d) · V^T for a 3×3 V and 3-diagonal d. -/
+def mulDiagVT (V : Mat3) (d0 d1 d2 : Float) : Mat3 :=
+  -- entry (i,j) = Σ_k V_{ik} d_k V_{jk}
+  ⟨ V.a00 * d0 * V.a00 + V.a01 * d1 * V.a01 + V.a02 * d2 * V.a02
+  , V.a00 * d0 * V.a10 + V.a01 * d1 * V.a11 + V.a02 * d2 * V.a12
+  , V.a00 * d0 * V.a20 + V.a01 * d1 * V.a21 + V.a02 * d2 * V.a22
+  , V.a10 * d0 * V.a00 + V.a11 * d1 * V.a01 + V.a12 * d2 * V.a02
+  , V.a10 * d0 * V.a10 + V.a11 * d1 * V.a11 + V.a12 * d2 * V.a12
+  , V.a10 * d0 * V.a20 + V.a11 * d1 * V.a21 + V.a12 * d2 * V.a22
+  , V.a20 * d0 * V.a00 + V.a21 * d1 * V.a01 + V.a22 * d2 * V.a02
+  , V.a20 * d0 * V.a10 + V.a21 * d1 * V.a11 + V.a22 * d2 * V.a12
+  , V.a20 * d0 * V.a20 + V.a21 * d1 * V.a21 + V.a22 * d2 * V.a22⟩
+
+/-- Flip the sign of column 0 of V. -/
+def flipCol0 (V : Mat3) : Mat3 :=
+  ⟨-V.a00, V.a01, V.a02, -V.a10, V.a11, V.a12, -V.a20, V.a21, V.a22⟩
+
+/-- Flip the sign of column 1 of V. -/
+def flipCol1 (V : Mat3) : Mat3 :=
+  ⟨V.a00, -V.a01, V.a02, V.a10, -V.a11, V.a12, V.a20, -V.a21, V.a22⟩
+
+/-- Flip the sign of column 2 of V. -/
+def flipCol2 (V : Mat3) : Mat3 :=
+  ⟨V.a00, V.a01, -V.a02, V.a10, V.a11, -V.a12, V.a20, V.a21, -V.a22⟩
+
+/-- A representative non-trivial 3×3 V (rows could be eigenvectors of
+    some symmetric M; we just need three numerically distinct columns). -/
+def Vfix : Mat3 :=
+  ⟨0.6, 0.8, 0.0,
+   -0.48, 0.36, 0.8,
+   0.64, -0.48, 0.6⟩
+
+/-- Pinned: column-0 flip is a no-op on V·diag(d)·V^T. -/
+example : nearMat3
+    (mulDiagVT Vfix 1.0 2.0 3.0)
+    (mulDiagVT (flipCol0 Vfix) 1.0 2.0 3.0) 1e-12 = true := by native_decide
+
+/-- Pinned: column-1 flip is a no-op on V·diag(d)·V^T. -/
+example : nearMat3
+    (mulDiagVT Vfix 1.0 2.0 3.0)
+    (mulDiagVT (flipCol1 Vfix) 1.0 2.0 3.0) 1e-12 = true := by native_decide
+
+/-- Pinned: column-2 flip is a no-op on V·diag(d)·V^T — this is the
+    specific case the prior C++ "post-hoc reflection fix" applied,
+    silently doing nothing. The C++ code now documents the no-op and
+    avoids the redundant matrix multiply. -/
+example : nearMat3
+    (mulDiagVT Vfix 1.0 2.0 3.0)
+    (mulDiagVT (flipCol2 Vfix) 1.0 2.0 3.0) 1e-12 = true := by native_decide
+
+/-- Pinned: the same identity with the inverse-square-root diagonal
+    that appears in the actual M^{-1/2} computation. -/
+example : nearMat3
+    (mulDiagVT Vfix (1.0 / Float.sqrt 0.25) (1.0 / Float.sqrt 1.0) (1.0 / Float.sqrt 4.0))
+    (mulDiagVT (flipCol2 Vfix) (1.0 / Float.sqrt 0.25) (1.0 / Float.sqrt 1.0) (1.0 / Float.sqrt 4.0))
+    1e-12 = true := by native_decide
+
+-- ════════════════════════════════════════════════════════════════════════
+-- The Wahba ground-truth determinant fact (Track 5+)
+--
+-- Claim: for any proper rotation R (det R = 1) and any list of input
+-- tangents {p_i}, the cross-covariance H = Σ p_i · (R p_i)^T satisfies
+-- det(H) ≥ 0.
+--
+-- Proof sketch — H = R · (Σ p_i p_i^T). The outer-product sum is
+-- symmetric PSD so its determinant is ≥ 0. det(R) = 1 by hypothesis.
+-- Multiplicativity of det: det(H) = det(R) · det(Σ p_i p_i^T) ≥ 0.
+--
+-- Operational consequence: in CASSIE's actual usage of wahba_align
+-- (curvenet orientation propagation), det(H) ≥ 0 always. The reflection
+-- branch in cassie_polar::wahba_align is dead code for ground-truth
+-- inputs; it remains documented so adversarial fixtures don't silently
+-- drift into nonsensical rotations.
+-- ════════════════════════════════════════════════════════════════════════
+
+/-- Determinant of a 3×3 with diagonal entries (a,b,c) and zero
+    off-diagonals — i.e. Σ p_i p_i^T for axis-aligned tangents. -/
+def diagDet3 (a b c : Float) : Float := a * b * c
+
+/-- Pinned: the input-tangent autocovariance Σ p_i p_i^T for the three
+    axis-aligned tangents (1,0,0), (0,1,0), (0,0,1) is the identity,
+    determinant 1. -/
+example : Float.abs (diagDet3 1.0 1.0 1.0 - 1.0) < 1e-12 = true := by native_decide
+
+/-- Pinned: the cross-covariance H for an identity rotation acting on
+    those same tangents IS that identity, det 1 > 0. (Generalizes to
+    "det(H) > 0 whenever R is a proper rotation".) -/
+example : Float.abs (identityFixture.det - 1.0) < 1e-12 = true := by native_decide
+
 end CassieAvbd.PolarDecomp

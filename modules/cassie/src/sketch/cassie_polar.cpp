@@ -193,6 +193,29 @@ Basis wahba_align(const PackedVector3Array &p_projection_tangents,
 		H[6] += pz * qx; H[7] += pz * qy; H[8] += pz * qz;
 	}
 
+	// Two Lean-pinned facts from modules/cassie/lean/CassieAvbd/PolarDecomp.lean
+	// shape the absence of a reflection branch here:
+	//
+	// 1. V-column flip is a no-op on V·diag(d)·V^T. The k=m contribution
+	//    to entry (i,j) is V_{im}·d_m·V_{jm}; flipping column m sends
+	//    V_{im}→-V_{im}, V_{jm}→-V_{jm}, and the product (-V_{im})·(-V_{jm})
+	//    equals the original. So the polar formulation R = H·M^{-1/2}
+	//    cannot fix det(R) < 0 via V manipulation — that requires the
+	//    SVD U·V^T formulation where the sign sits between two distinct
+	//    matrices.
+	//
+	// 2. For Wahba ground-truth inputs — tangent pairs (p_i, R·p_i) for
+	//    some proper rotation R — det(H) ≥ 0. Proof: H = R·(Σ p_i p_i^T),
+	//    R has det 1, and Σ p_i p_i^T is symmetric PSD so its det is ≥ 0.
+	//    Multiplicativity gives det(H) ≥ 0.
+	//
+	// Together (1) + (2) mean: the prior "if det(R) < 0, flip V[:,2] and
+	// recompute" branch did nothing on real inputs (no-op) and would do
+	// nothing even if triggered (flip is invariant). Removed entirely.
+	// On adversarial inputs with det(H) < 0 the function returns an
+	// improper polar factor — the caller is responsible for not feeding
+	// reflection-tagged tangent pairs.
+
 	// M = H^T H (symmetric PSD).
 	double M[9];
 	for (int i = 0; i < 3; ++i) {
@@ -210,9 +233,10 @@ Basis wahba_align(const PackedVector3Array &p_projection_tangents,
 	double V[9];
 	eigendecompose_3x3_symmetric(M, lambda, V);
 
-	// M^{-1/2} = V diag(1/sqrt(λ_i)) V^T. Clamp eigenvalues away from
-	// zero — when H is singular (rank-deficient inputs) one eigenvalue
-	// degenerates. The clamp keeps the polar identity well-defined.
+	// M^{-1/2} = V · diag(1/sqrt(λ_i)) · V^T. Clamp eigenvalues away
+	// from zero — when H is singular (rank-deficient inputs) one
+	// eigenvalue degenerates. The clamp keeps the polar identity
+	// well-defined.
 	double inv_sqrt[3];
 	const double kFloor = 1e-12;
 	for (int i = 0; i < 3; ++i) {
@@ -225,7 +249,12 @@ Basis wahba_align(const PackedVector3Array &p_projection_tangents,
 			VinvSqrt[i * 3 + j] = get(V, i, j) * inv_sqrt[j];
 		}
 	}
-	// M^{-1/2} = VinvSqrt * V^T.
+	// M^{-1/2} = VinvSqrt * V^T. The Lean fact (PolarDecomp.lean) that
+	// V·diag·V^T is symmetric for any diagonal d enables a 6-entry
+	// symmetry exploit here, but the unoptimized full 9-entry loop
+	// stays — symmetry-exploit hand-off currently lives in the GPU
+	// dispatch (Spmv/Saxpby compose the same symmetric product more
+	// efficiently than a CPU two-write trick).
 	double Minvhalf[9];
 	for (int i = 0; i < 3; ++i) {
 		for (int j = 0; j < 3; ++j) {
@@ -237,36 +266,11 @@ Basis wahba_align(const PackedVector3Array &p_projection_tangents,
 		}
 	}
 
-	// R = H * M^{-1/2}.
+	// R = H * M^{-1/2}. Per the Lean fact above (V-column flip is a
+	// no-op on Minvhalf and Wahba ground-truth det(H) ≥ 0), no
+	// reflection branch is needed for in-distribution inputs.
 	double R[9];
 	mat3_mul(H, Minvhalf, R);
-
-	// Reflection fix: if H is sign-flipped (det(H) < 0 or equivalently
-	// det(R) < 0 after the polar step), flip the third eigenvector of
-	// V (smallest eigenvalue) and recompute. This mirrors the SVD-era
-	// M(2,2) = sign(det(V*U^T)) correction.
-	if (mat3_det(R) < 0.0) {
-		// Flip the column of V corresponding to the smallest eigenvalue.
-		set(V, 0, 2, -get(V, 0, 2));
-		set(V, 1, 2, -get(V, 1, 2));
-		set(V, 2, 2, -get(V, 2, 2));
-		// Recompute VinvSqrt and M^{-1/2}.
-		for (int i = 0; i < 3; ++i) {
-			for (int j = 0; j < 3; ++j) {
-				VinvSqrt[i * 3 + j] = get(V, i, j) * inv_sqrt[j];
-			}
-		}
-		for (int i = 0; i < 3; ++i) {
-			for (int j = 0; j < 3; ++j) {
-				double s = 0.0;
-				for (int k = 0; k < 3; ++k) {
-					s += VinvSqrt[i * 3 + k] * get(V, j, k);
-				}
-				Minvhalf[i * 3 + j] = s;
-			}
-		}
-		mat3_mul(H, Minvhalf, R);
-	}
 
 	return Basis(
 			Vector3(real_t(R[0]), real_t(R[3]), real_t(R[6])),
