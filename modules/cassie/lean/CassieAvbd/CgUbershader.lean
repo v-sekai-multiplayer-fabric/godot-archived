@@ -51,11 +51,14 @@ Slang kernels via cassie_slang_dispatch.
 
 ## Status
 
-Implements `init` + `spmv_p_to_ap`. Remaining 8 entries land in
-follow-up commits; until then the C++ dispatch wires them to the
-existing single-kernel wrappers. This iteration confirms that
-`Codegen.lean` walks `shader.entryPointNames` correctly and that
-slangc accepts a multi-entry .slang.
+Eight entries land in this iteration: `init`, `spmv_p_to_ap`,
+`alpha_update`, `x_axpy_p`, `r_axpy_neg_ap`, `jacobi_z`,
+`beta_update`, `p_update`. The two missing pieces are the dot
+reductions — `dot_p_ap` and `dot_r_z`. Both reuse the existing
+`Cloth.SlangCodegen.DotReduce` kernel under its own binding set; the
+C++ dispatch rebinds before each dot dispatch. Folding the reductions
+into this module is a follow-up that needs cross-workgroup atomic
+adds on float (VK_KHR_shader_atomic_float) before it pays off.
 -/
 
 namespace CassieAvbd.CgUbershader
@@ -138,13 +141,137 @@ private def spmvPToApEntry : SlangFunctionDecl :=
       , .assign (.index (.var "Ap") (.var "i")) (.var "s")
       , .ret none ] }
 
+/-- Single-thread entry. Reads df32 rz pair from scalars[0..1] and
+    df32 pAp pair from scalars[2..3], writes alpha = rz / pAp to
+    scalars[4] and -alpha to scalars[5]. The CG-side `cg_alpha` kernel
+    does the same job for the modular dispatch; bundling it here means
+    one fewer uniform-set rebind in the ubershader's per-iter sequence. -/
+private def alphaUpdateEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 1 1 1]
+  , name   := "alpha_update"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit (.scalar .float) "rz"
+          (.bin "+" (.index (.var "scalars") (.litUint 0))
+                    (.index (.var "scalars") (.litUint 1)))
+      , .declInit (.scalar .float) "pAp"
+          (.bin "+" (.index (.var "scalars") (.litUint 2))
+                    (.index (.var "scalars") (.litUint 3)))
+      , .declInit (.scalar .float) "alpha"
+          (.bin "/" (.var "rz") (.var "pAp"))
+      , .assign (.index (.var "scalars") (.litUint 4)) (.var "alpha")
+      , .assign (.index (.var "scalars") (.litUint 5))
+          (.un "-" (.var "alpha"))
+      , .ret none ] }
+
+/-- x[i] += alpha · p[i]. Reads alpha from scalars[4]. -/
+private def xAxpyPEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "x_axpy_p"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit (.scalar .uint) "i" (.member (.var "tid") "x")
+      , .ifNoElse (.bin ">=" (.var "i") (.member (.var "params") "rows"))
+          [ .ret none ]
+      , .assign (.index (.var "x") (.var "i"))
+          (.call "fma"
+            [ .index (.var "scalars") (.litUint 4)
+            , .index (.var "p") (.var "i")
+            , .index (.var "x") (.var "i") ])
+      , .ret none ] }
+
+/-- r[i] -= alpha · Ap[i]. Reads -alpha from scalars[5] so the fma
+    multiplies the negative directly — saves one negation per thread. -/
+private def rAxpyNegApEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "r_axpy_neg_ap"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit (.scalar .uint) "i" (.member (.var "tid") "x")
+      , .ifNoElse (.bin ">=" (.var "i") (.member (.var "params") "rows"))
+          [ .ret none ]
+      , .assign (.index (.var "r") (.var "i"))
+          (.call "fma"
+            [ .index (.var "scalars") (.litUint 5)
+            , .index (.var "Ap") (.var "i")
+            , .index (.var "r") (.var "i") ])
+      , .ret none ] }
+
+/-- z[i] = diag_inv[i] · r[i]. Jacobi preconditioner step. -/
+private def jacobiZEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "jacobi_z"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit (.scalar .uint) "i" (.member (.var "tid") "x")
+      , .ifNoElse (.bin ">=" (.var "i") (.member (.var "params") "rows"))
+          [ .ret none ]
+      , .assign (.index (.var "z") (.var "i"))
+          (.bin "*" (.index (.var "diag_inv") (.var "i"))
+                    (.index (.var "r") (.var "i")))
+      , .ret none ] }
+
+/-- Single-thread entry. Reads df32 rz_old from scalars[0..1] and
+    df32 rz_new from scalars[6..7] (the per-iter dot reduce writes the
+    new pair there), writes beta = rz_new / rz_old to scalars[6] and
+    rolls the rz_new pair into scalars[0..1] for the next iter. -/
+private def betaUpdateEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 1 1 1]
+  , name   := "beta_update"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit (.scalar .float) "rz_old"
+          (.bin "+" (.index (.var "scalars") (.litUint 0))
+                    (.index (.var "scalars") (.litUint 1)))
+      , .declInit (.scalar .float) "rz_new_hi"
+          (.index (.var "scalars") (.litUint 6))
+      , .declInit (.scalar .float) "rz_new_lo"
+          (.index (.var "scalars") (.litUint 7))
+      , .declInit (.scalar .float) "rz_new"
+          (.bin "+" (.var "rz_new_hi") (.var "rz_new_lo"))
+      , .declInit (.scalar .float) "beta"
+          (.ternary (.bin ">" (.var "rz_old") (.litFloat 0.0))
+                    (.bin "/" (.var "rz_new") (.var "rz_old"))
+                    (.litFloat 0.0))
+      , .assign (.index (.var "scalars") (.litUint 6)) (.var "beta")
+      , .assign (.index (.var "scalars") (.litUint 0)) (.var "rz_new_hi")
+      , .assign (.index (.var "scalars") (.litUint 1)) (.var "rz_new_lo")
+      , .ret none ] }
+
+/-- p[i] = z[i] + beta · p[i]. Reads beta from scalars[6]. -/
+private def pUpdateEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "p_update"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit (.scalar .uint) "i" (.member (.var "tid") "x")
+      , .ifNoElse (.bin ">=" (.var "i") (.member (.var "params") "rows"))
+          [ .ret none ]
+      , .assign (.index (.var "p") (.var "i"))
+          (.call "fma"
+            [ .index (.var "scalars") (.litUint 6)
+            , .index (.var "p") (.var "i")
+            , .index (.var "z") (.var "i") ])
+      , .ret none ] }
+
 def shader : SlangShaderModule :=
   { structs   := [paramsStruct]
   , globals   := globals
-  , functions := [initEntry, spmvPToApEntry] }
+  , functions :=
+      [ initEntry
+      , spmvPToApEntry
+      , alphaUpdateEntry
+      , xAxpyPEntry
+      , rAxpyNegApEntry
+      , jacobiZEntry
+      , betaUpdateEntry
+      , pUpdateEntry ] }
 
--- Sanity: confirms entryPoints accessor picks up both kernels.
-example : shader.entryPointNames = ["init", "spmv_p_to_ap"] := by native_decide
-example : shader.entryPoints.length = 2 := by native_decide
+example : shader.entryPointNames =
+    [ "init", "spmv_p_to_ap", "alpha_update", "x_axpy_p",
+      "r_axpy_neg_ap", "jacobi_z", "beta_update", "p_update" ] := by
+  native_decide
+
+example : shader.entryPoints.length = 8 := by native_decide
 
 end CassieAvbd.CgUbershader
