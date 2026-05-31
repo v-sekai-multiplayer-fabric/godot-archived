@@ -1,5 +1,7 @@
 #include "cassie_pcg.h"
 
+#include "slang_dispatch/spmv_dispatch.h"
+
 #include "core/math/math_funcs.h"
 
 #include <cmath>
@@ -46,14 +48,40 @@ inline void mvm_dense(const double *p_A, int p_n, const double *p_x, double *p_y
 } // namespace
 
 void spmv(const CSRMatrix &p_A, const double *p_x, double *p_y) {
-	for (int i = 0; i < p_A.rows; ++i) {
-		double s = 0.0;
-		const int row_start = p_A.row_ptr[i];
-		const int row_end = p_A.row_ptr[i + 1];
-		for (int k = row_start; k < row_end; ++k) {
-			s += p_A.val[k] * p_x[p_A.col_idx[k]];
-		}
-		p_y[i] = s;
+	// Delegate to the Slang-emitted kernel (slangc -target cpp output of
+	// `Cloth.SlangCodegen.Spmv`). Float32 round-trip — narrowing happens
+	// at the boundary so the kernel matches the GPU SPIR-V dispatch
+	// bit-for-bit. CG callers in `solve_sparse` absorb the precision
+	// floor; tolerance is bounded by float32 mantissa (~1e-6 relative).
+	const int rows = p_A.rows;
+	const int cols = p_A.cols;
+	const int nnz = int(p_A.val.size());
+	if (rows == 0) {
+		return;
+	}
+
+	LocalVector<float> values_f;
+	values_f.resize(nnz);
+	for (int i = 0; i < nnz; ++i) {
+		values_f[i] = float(p_A.val[i]);
+	}
+	LocalVector<float> x_f;
+	x_f.resize(cols);
+	for (int i = 0; i < cols; ++i) {
+		x_f[i] = float(p_x[i]);
+	}
+	LocalVector<float> y_f;
+	y_f.resize(rows);
+
+	cassie_slang_dispatch::spmv(rows,
+			p_A.row_ptr.ptr(),
+			p_A.col_idx.ptr(), nnz,
+			values_f.ptr(),
+			x_f.ptr(), cols,
+			y_f.ptr());
+
+	for (int i = 0; i < rows; ++i) {
+		p_y[i] = double(y_f[i]);
 	}
 }
 

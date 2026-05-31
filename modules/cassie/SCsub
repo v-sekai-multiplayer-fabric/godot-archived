@@ -29,6 +29,11 @@ env_cassie.Append(CPPDEFINES=[
 ])
 
 # --- Source files ---
+# The `slang_dispatch/` subdir holds hand-written wrappers around the
+# slangc -target cpp kernel output under thirdparty/avbd/*.cpu.cpp.
+# Those .cpu.cpp files are NOT compiled directly — each wrapper TU
+# #includes the corresponding .cpu.cpp so the namespaced types are
+# visible only in that one TU (no duplicate-symbol risk).
 mwt_sources = Glob("#thirdparty/multipolygon_triangulator/*.cpp")
 sources = (["register_types.cpp"]
     + Glob("src/*.cpp")
@@ -36,6 +41,7 @@ sources = (["register_types.cpp"]
     + Glob("src/sketch/*.cpp")
     + Glob("src/constraints/*.cpp")
     + Glob("src/solver/*.cpp")
+    + Glob("src/solver/slang_dispatch/*.cpp")
     + mwt_sources)
 
 env_cassie.add_source_files(env.modules_sources, sources)

@@ -31,6 +31,7 @@ import Cloth.SlangCodegen.AttachmentProject
 import Cloth.SlangCodegen.CGAlpha
 import Cloth.SlangCodegen.CGBeta
 import Cloth.SlangCodegen.DotReduce
+import Cloth.SlangCodegen.DotReduceSerial
 import Cloth.SlangCodegen.Saxpby
 import Cloth.SlangCodegen.Spmv
 import Cloth.SlangCodegen.SpringForce
@@ -40,31 +41,43 @@ open LeanSlang
 
 namespace CassieAvbd.Codegen
 
-/-- The CASSIE-relevant subset. Each entry is `(filename_stem,
-    shader_module)`. The names mirror `CassieAvbd.kernelNames`. -/
-def kernels : List (String × SlangShaderModule) :=
+/-- Per-target kernel pair. `gpu` is the parallel SIMT kernel emitted to
+    `<name>.slang` → `<name>.spv` via `slangc -target spirv`. `cpu` is
+    the single-threaded variant emitted to `<name>.cpu.slang` →
+    `<name>.cpu.cpp` via `slangc -target cpp`. For most kernels the two
+    are identical (slangc happily lowers them both ways); for
+    `dot_reduce` the GPU version uses `groupshared` + barriers which
+    slangc's CPU backend can't lower (E36107), so we substitute
+    `DotReduceSerial` — same df32 EFTs, same result, sequential fold. -/
+structure KernelPair where
+  name : String
+  gpu  : SlangShaderModule
+  cpu  : SlangShaderModule
+
+/-- The CASSIE-relevant subset. -/
+def kernels : List KernelPair :=
   -- ENG-52 phase 4.1b — sparse triangular back-sub building blocks.
-  [ ("spmv",                   Spmv.shader)
-  , ("saxpby",                 Saxpby.shader)
+  [ ⟨"spmv",                   Spmv.shader,                 Spmv.shader⟩
+  , ⟨"saxpby",                 Saxpby.shader,               Saxpby.shader⟩
     -- ENG-49 / ENG-50 — AVBD inner-step blocks.
-  , ("dot_reduce",             DotReduce.shader)
-  , ("cg_alpha",               CGAlpha.shader)
-  , ("cg_beta",                CGBeta.shader)
-  , ("attachment_dual_update", AttachmentDualUpdate.shader)
-  , ("spring_force",           SpringForce.shader)
-  , ("attachment_project",     AttachmentProject.shader)
+  , ⟨"dot_reduce",             DotReduce.shader,            DotReduceSerial.shader⟩
+  , ⟨"cg_alpha",               CGAlpha.shader,              CGAlpha.shader⟩
+  , ⟨"cg_beta",                CGBeta.shader,               CGBeta.shader⟩
+  , ⟨"attachment_dual_update", AttachmentDualUpdate.shader, AttachmentDualUpdate.shader⟩
+  , ⟨"spring_force",           SpringForce.shader,          SpringForce.shader⟩
+  , ⟨"attachment_project",     AttachmentProject.shader,    AttachmentProject.shader⟩
   ]
 
 end CassieAvbd.Codegen
 
-/-- Invoke `slangc <input> -target spirv -o <output>`. Captures stdout +
-    stderr and prints them so failures are diagnosable from the lake
+/-- Invoke `slangc <input> -target <target> -o <output>`. Captures stdout
+    + stderr and prints them so failures are diagnosable from the lake
     output. Returns the process exit code. -/
-private def runSlangc (input : System.FilePath) (output : System.FilePath) :
-    IO UInt32 := do
+private def runSlangc (input : System.FilePath) (output : System.FilePath)
+    (target : String) : IO UInt32 := do
   let result ← IO.Process.output {
     cmd := "slangc"
-    args := #[input.toString, "-target", "spirv", "-o", output.toString]
+    args := #[input.toString, "-target", target, "-o", output.toString]
   }
   if result.stdout.length > 0 then
     IO.println s!"  [slangc stdout] {result.stdout.trim}"
@@ -72,7 +85,72 @@ private def runSlangc (input : System.FilePath) (output : System.FilePath) :
     IO.eprintln s!"  [slangc stderr] {result.stderr.trim}"
   return UInt32.ofNat result.exitCode.toNat
 
-/-- Entry point — `lake exe avbd-codegen [output-dir]`. -/
+/-- Post-process a slangc -target cpp output file:
+
+      1. Rewrite the `#include "<absolute path>/slang-cpp-prelude.h"`
+         line (baked at slangc install time) to the vendored relative
+         path `../slang-prelude/slang-cpp-prelude.h` so the file is
+         portable and resolvable from `modules/cassie/thirdparty/avbd/`.
+
+      2. Wrap everything after the `#endif` that closes the
+         `SLANG_PRELUDE_NAMESPACE` using-decl in
+         `namespace cassie_slang_<name> { ... }`. Without this, every
+         emitted kernel exports `_main_0`, `GlobalParams_0`,
+         `KernelContext_0` etc. at file scope — linking all 8 .cpu.cpp
+         into the cassie module would collide on those symbols. The
+         dispatch driver in cassie_pcg.cpp calls
+         `cassie_slang_spmv::_main_0(...)` etc.
+
+    Handles both LF and CRLF line endings. -/
+private def postProcessCpu (path : System.FilePath) (name : String) :
+    IO Unit := do
+  let content ← IO.FS.readFile path
+  let lines := content.splitOn "\n"
+  -- Step 1: rewrite prelude include.
+  let lines := lines.map fun raw =>
+    let line := raw.dropRightWhile (· == '\r')
+    let trailing := raw.takeRightWhile (· == '\r')
+    if line.startsWith "#include " && line.endsWith "slang-cpp-prelude.h\"" then
+      "#include \"../slang-prelude/slang-cpp-prelude.h\"" ++ trailing
+    else
+      raw
+  -- Step 2: locate the `#endif` that closes the SLANG_PRELUDE_NAMESPACE
+  -- using-decl, then insert namespace open after it.
+  let nsName := "cassie_slang_" ++ name
+  let nsOpen := "\nnamespace " ++ nsName ++ " {"
+  let nsClose := "} // namespace " ++ nsName
+  let usingIdx := lines.findIdx? fun raw =>
+    (raw.dropRightWhile (· == '\r')).endsWith "using namespace SLANG_PRELUDE_NAMESPACE;"
+  let endifIdx := match usingIdx with
+    | none => none
+    | some u =>
+      let after := lines.drop (u + 1)
+      let rel := after.findIdx? fun raw =>
+        (raw.dropRightWhile (· == '\r')) == "#endif"
+      rel.map (· + u + 1)
+  let lines := match endifIdx with
+    | none => lines -- couldn't locate; leave file unwrapped (will fail to link, surfaces the bug)
+    | some i => (lines.take (i + 1)) ++ [nsOpen] ++ (lines.drop (i + 1))
+  let body := String.intercalate "\n" lines
+  -- Trim trailing newline before appending the close brace, then put one back.
+  let body := body.dropRightWhile (fun c => c == '\n' || c == '\r')
+  IO.FS.writeFile path (body ++ "\n" ++ nsClose ++ "\n")
+
+/-- Entry point — `lake exe avbd-codegen [output-dir]`.
+
+    For each kernel pair we emit four artifacts:
+
+      * `<name>.slang`        — GPU Slang source (parallel SIMT kernel)
+      * `<name>.spv`          — SPIR-V from `slangc -target spirv`
+      * `<name>.cpu.slang`    — CPU Slang source (single-threaded variant)
+      * `<name>.cpu.cpp`      — C++ from `slangc -target cpp`
+
+    For kernels where the CPU and GPU shader modules are identical
+    (every kernel except `dot_reduce`), the two .slang files are
+    byte-equal — kept separate so the avbd-codegen output tree is
+    uniform. The .cpu.cpp files are tracked in git (they're the
+    production CPU implementation); the .slang and .spv files remain
+    gitignored as regenerable. -/
 def main (args : List String) : IO UInt32 := do
   let outDir : System.FilePath := match args with
     | []     => "../thirdparty/avbd"
@@ -80,24 +158,45 @@ def main (args : List String) : IO UInt32 := do
   IO.FS.createDirAll outDir
 
   let mut emitted := 0
-  let mut compiled := 0
-  let mut failed := 0
+  let mut spv_compiled := 0
+  let mut cpp_compiled := 0
+  let mut spv_failed := 0
+  let mut cpp_failed := 0
 
-  for (name, m) in CassieAvbd.Codegen.kernels do
-    let slangPath := outDir / (name ++ ".slang")
-    let spvPath   := outDir / (name ++ ".spv")
-    IO.FS.writeFile slangPath (LeanSlang.emit m ++ "\n")
-    IO.println s!"emit  {slangPath}"
+  for ⟨name, gpu, cpu⟩ in CassieAvbd.Codegen.kernels do
+    -- GPU pass: <name>.slang → <name>.spv
+    let gpuSlangPath := outDir / (name ++ ".slang")
+    let spvPath      := outDir / (name ++ ".spv")
+    IO.FS.writeFile gpuSlangPath (LeanSlang.emit gpu ++ "\n")
+    IO.println s!"emit  {gpuSlangPath}"
     emitted := emitted + 1
 
-    let rc ← runSlangc slangPath spvPath
+    let rc ← runSlangc gpuSlangPath spvPath "spirv"
     if rc == 0 then
       IO.println s!"spirv {spvPath}"
-      compiled := compiled + 1
+      spv_compiled := spv_compiled + 1
     else
-      IO.eprintln s!"FAIL  {slangPath} (slangc exit {rc})"
-      failed := failed + 1
+      IO.eprintln s!"FAIL  {gpuSlangPath} → spv (slangc exit {rc})"
+      spv_failed := spv_failed + 1
+
+    -- CPU pass: <name>.cpu.slang → <name>.cpu.cpp
+    let cpuSlangPath := outDir / (name ++ ".cpu.slang")
+    let cppPath      := outDir / (name ++ ".cpu.cpp")
+    IO.FS.writeFile cpuSlangPath (LeanSlang.emit cpu ++ "\n")
+    IO.println s!"emit  {cpuSlangPath}"
+    emitted := emitted + 1
+
+    let rc ← runSlangc cpuSlangPath cppPath "cpp"
+    if rc == 0 then
+      postProcessCpu cppPath name
+      IO.println s!"cpp   {cppPath}"
+      cpp_compiled := cpp_compiled + 1
+    else
+      IO.eprintln s!"FAIL  {cpuSlangPath} → cpp (slangc exit {rc})"
+      cpp_failed := cpp_failed + 1
 
   IO.println s!""
-  IO.println s!"emitted {emitted} Slang sources; {compiled} compiled to SPIR-V, {failed} failed"
-  return if failed == 0 then 0 else 1
+  IO.println s!"emitted {emitted} Slang sources"
+  IO.println s!"  SPIR-V: {spv_compiled} compiled, {spv_failed} failed"
+  IO.println s!"  C++   : {cpp_compiled} compiled, {cpp_failed} failed"
+  return if spv_failed == 0 && cpp_failed == 0 then 0 else 1
