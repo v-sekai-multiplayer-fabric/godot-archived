@@ -5,9 +5,12 @@
 #include "cassie_surface_patch.h"
 
 #include "core/io/resource.h"
+#include "core/math/basis.h"
 #include "core/math/transform_3d.h"
+#include "core/math/vector2.h"
 #include "core/math/vector3.h"
 #include "core/object/ref_counted.h"
+#include "core/templates/local_vector.h"
 #include "core/variant/typed_array.h"
 #include "core/variant/variant.h"
 
@@ -42,6 +45,12 @@ private:
 	TypedArray<CassieCurvenetKnot> knots;
 	Ref<CassieSurfacePatch> bound_patch;
 	Mode mode = MODE_EDIT;
+
+	// Adjacency populated by build_from_graph. knot_incident_curves[k] is
+	// the list of curve indices touching knot k; curve_endpoint_knots[c]
+	// is the pair (start_knot, end_knot) for curve c (-1 if unset).
+	LocalVector<PackedInt32Array> knot_incident_curves;
+	LocalVector<Vector2i> curve_endpoint_knots;
 
 protected:
 	static void _bind_methods();
@@ -78,12 +87,30 @@ public:
 	// are NOT recomputed here; call compute_orientations() afterwards.
 	void update_rest_pose(const Ref<CassieSurfacePatch> &p_patch);
 
-	// Step 1.3 (ENG-45) — populated separately. The Step-1.2 shell
-	// reduces to the identity branch: copies projection_pose_transform
-	// into rest_pose_transform and flags needs_setup=true on every knot
-	// that lacks ≥ 3 tangents AND no neighboring intersection. Tests in
-	// ENG-44 only require the shell to be callable.
+	// Step 1.3 (ENG-45) — Pixar Curvenet Adjuster Mover algorithm.
+	// Intersection knots (≥ 3 incident tangents): solve Wahba via SVD.
+	// Non-intersection knots: parallel-transport from the nearest
+	// intersection(s) on incident curves, inverse-distance blend if two.
+	// Isolated curves with no neighboring intersection get identity + the
+	// needs_setup flag.
 	void compute_orientations();
+
+	// Public static helper for ENG-45 Wahba tests. Solves for the
+	// rotation R minimizing sum |R p_i - q_i|^2 via the SVD of the cross-
+	// covariance matrix H = sum p_i q_i^T. Requires ≥ 3 tangent pairs
+	// for a well-determined solution; returns identity when fewer are
+	// provided so the caller can fall through to parallel-transport.
+	// p_projection_tangents and p_rest_tangents must be the same length;
+	// only the first min(N, 3+) entries are used.
+	static Basis wahba_align(const PackedVector3Array &p_projection_tangents,
+			const PackedVector3Array &p_rest_tangents);
+
+	// Public static helper for ENG-45 parallel-transport tests. Returns
+	// the rotation at offset p_dest_offset along p_curve given a known
+	// rotation p_src_basis at offset p_src_offset. Built on top of
+	// Curve3D::sample_baked_with_rotation (Frenet-Serret slerp).
+	static Basis parallel_transport_along(const Ref<Curve3D> &p_curve,
+			real_t p_src_offset, const Basis &p_src_basis, real_t p_dest_offset);
 };
 
 VARIANT_ENUM_CAST(CassieCurvenet::Mode);
