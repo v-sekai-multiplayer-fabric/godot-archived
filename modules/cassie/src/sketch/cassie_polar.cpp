@@ -36,10 +36,26 @@ inline double mat3_det(const double *p_M) {
 }
 
 // Eigenvector for a given eigenvalue λ of symmetric M, computed as
-// the null vector of (M - λI). Uses the cross-product trick on two
-// linearly independent rows. Returns a unit vector in p_out. Returns
-// false if M - λI is rank-3 (numerically; means λ wasn't actually an
-// eigenvalue) — caller picks an axis-aligned fallback.
+// the null vector of A = M - λI. Two cases:
+//
+//   * **Non-degenerate eigenvalue** (1D null space, rank-2 A): the null
+//     vector is the unique direction perpendicular to all rows of A.
+//     Recovered via pairwise row cross products; the largest-magnitude
+//     result is numerically the most reliable.
+//
+//   * **Degenerate eigenvalue** (2D null space, rank-1 A): all rows of
+//     A are scalar multiples of a single direction `r`. Row-pair cross
+//     products all give zero (parallel vectors cross to 0). The null
+//     space is everything perpendicular to `r` — pick any vector in
+//     that 2D subspace by crossing `r` with the canonical axis least
+//     parallel to it. This is the case that the prior version
+//     misfired on (the `(1,0,0)` fallback wasn't actually in the null
+//     space for cross-covariances with M = (I + (1/3)J)² and
+//     eigenvalues (4, 1, 1) — caught by the random-rotation Wahba
+//     test that uses the 4-tangent fixture {e_x, e_y, e_z, (1,1,1)/√3}).
+//
+// Returns false only when A is essentially the zero matrix (λ wasn't
+// actually an eigenvalue) — caller falls back to an arbitrary axis.
 bool eigenvector_for(const double *p_M, double p_lambda, double *p_out) {
 	double A[9];
 	for (int i = 0; i < 9; ++i) {
@@ -48,7 +64,8 @@ bool eigenvector_for(const double *p_M, double p_lambda, double *p_out) {
 	A[0] -= p_lambda;
 	A[4] -= p_lambda;
 	A[8] -= p_lambda;
-	// Try all three row-pair cross products and pick the largest result.
+
+	// Case 1 — try pairwise row cross products. Works for rank-2 A.
 	double best[3] = { 0.0, 0.0, 0.0 };
 	double best_norm2 = 0.0;
 	for (int a = 0; a < 3; ++a) {
@@ -69,17 +86,77 @@ bool eigenvector_for(const double *p_M, double p_lambda, double *p_out) {
 			}
 		}
 	}
-	if (best_norm2 <= 1e-30) {
-		// Degenerate; fall back to canonical axis.
+	// Tolerance scales with the matrix magnitude — squared row norms
+	// can reach ~tr(M)², so a relative cutoff catches both float-noise
+	// and genuine rank-1 cases.
+	double max_row_norm2 = 0.0;
+	for (int a = 0; a < 3; ++a) {
+		const double n2 = A[a * 3 + 0] * A[a * 3 + 0]
+				+ A[a * 3 + 1] * A[a * 3 + 1]
+				+ A[a * 3 + 2] * A[a * 3 + 2];
+		if (n2 > max_row_norm2) {
+			max_row_norm2 = n2;
+		}
+	}
+	const double cross_floor = max_row_norm2 * max_row_norm2 * 1e-20;
+	if (best_norm2 > cross_floor && best_norm2 > 1e-30) {
+		const double inv = 1.0 / std::sqrt(best_norm2);
+		p_out[0] = best[0] * inv;
+		p_out[1] = best[1] * inv;
+		p_out[2] = best[2] * inv;
+		return true;
+	}
+
+	// Case 2 — rank-1 A. All rows parallel to `r`. Pick the largest-
+	// magnitude row as `r`, then construct a vector perpendicular to
+	// it by crossing with the canonical axis least parallel to it.
+	int best_row = 0;
+	double best_row_norm2 = 0.0;
+	for (int a = 0; a < 3; ++a) {
+		const double n2 = A[a * 3 + 0] * A[a * 3 + 0]
+				+ A[a * 3 + 1] * A[a * 3 + 1]
+				+ A[a * 3 + 2] * A[a * 3 + 2];
+		if (n2 > best_row_norm2) {
+			best_row_norm2 = n2;
+			best_row = a;
+		}
+	}
+	if (best_row_norm2 < 1e-30) {
+		// A is essentially zero — λ wasn't actually an eigenvalue. Any
+		// vector is in the null space. Return canonical axis + false.
 		p_out[0] = 1.0;
 		p_out[1] = 0.0;
 		p_out[2] = 0.0;
 		return false;
 	}
-	const double inv = 1.0 / std::sqrt(best_norm2);
-	p_out[0] = best[0] * inv;
-	p_out[1] = best[1] * inv;
-	p_out[2] = best[2] * inv;
+	const double r[3] = { A[best_row * 3 + 0], A[best_row * 3 + 1], A[best_row * 3 + 2] };
+	const double abs_x = std::fabs(r[0]);
+	const double abs_y = std::fabs(r[1]);
+	const double abs_z = std::fabs(r[2]);
+	double axis[3] = { 0.0, 0.0, 0.0 };
+	if (abs_x <= abs_y && abs_x <= abs_z) {
+		axis[0] = 1.0;
+	} else if (abs_y <= abs_z) {
+		axis[1] = 1.0;
+	} else {
+		axis[2] = 1.0;
+	}
+	const double v[3] = {
+		r[1] * axis[2] - r[2] * axis[1],
+		r[2] * axis[0] - r[0] * axis[2],
+		r[0] * axis[1] - r[1] * axis[0]
+	};
+	const double vn2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+	if (vn2 < 1e-30) {
+		p_out[0] = 1.0;
+		p_out[1] = 0.0;
+		p_out[2] = 0.0;
+		return false;
+	}
+	const double inv = 1.0 / std::sqrt(vn2);
+	p_out[0] = v[0] * inv;
+	p_out[1] = v[1] * inv;
+	p_out[2] = v[2] * inv;
 	return true;
 }
 
@@ -181,16 +258,24 @@ Basis wahba_align(const PackedVector3Array &p_projection_tangents,
 		return Basis();
 	}
 
-	// Cross-covariance H = sum p_i q_i^T (3×3, generally non-symmetric).
+	// Cross-covariance H = sum q_i p_i^T (3×3, generally non-symmetric).
+	// Note the q·p^T order — NOT p·q^T. For the polar decomp formulation
+	// R = H · (H^T H)^{-1/2}, the correct cross-covariance puts the
+	// target (rest) tangents on the LEFT outer-product side. Derivation:
+	// with q_i = R · p_i, H = Σ q_i p_i^T = R · (Σ p_i p_i^T) = R · A.
+	// Then H^T H = A² (symmetric PSD), M^{-1/2} = A^{-1}, and
+	// R_polar = H · A^{-1} = R · A · A^{-1} = R. The wrong convention
+	// (p · q^T) returns R^T — caught by the 4-tangent random-rotation
+	// fixture whose A = I + (1/3)J is non-identity.
 	double H[9] = { 0 };
 	for (int i = 0; i < n; ++i) {
 		const Vector3 p = p_projection_tangents[i];
 		const Vector3 q = p_rest_tangents[i];
 		const double px = double(p.x), py = double(p.y), pz = double(p.z);
 		const double qx = double(q.x), qy = double(q.y), qz = double(q.z);
-		H[0] += px * qx; H[1] += px * qy; H[2] += px * qz;
-		H[3] += py * qx; H[4] += py * qy; H[5] += py * qz;
-		H[6] += pz * qx; H[7] += pz * qy; H[8] += pz * qz;
+		H[0] += qx * px; H[1] += qx * py; H[2] += qx * pz;
+		H[3] += qy * px; H[4] += qy * py; H[5] += qy * pz;
+		H[6] += qz * px; H[7] += qz * py; H[8] += qz * pz;
 	}
 
 	// Two Lean-pinned facts from modules/cassie/lean/CassieAvbd/PolarDecomp.lean
