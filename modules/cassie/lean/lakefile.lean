@@ -4,34 +4,42 @@
 -- Lake build config for the CASSIE AVBD Lean proofs + Slang kernels
 -- (ENG-50 + ENG-52 phase 4.1b).
 --
--- Imports DiffCloth's `Cloth.Avbd` (host-side AVBD precomputes) and
--- `Cloth.SlangCodegen` (Spmv / Saxpby / CG primitives, AVBD per-step
--- blocks). See memory/reference_lean-shader-slang.md for the pipeline
--- rationale — Lean kernel → LeanSlang.Emit → slangc → SPIR-V + CPU.
+-- The DiffCloth Cloth + Cloth/SlangCodegen Lean tree (originally at
+-- V-Sekai/TOOL_cloth_dynamics/lean) is vendored in this directory —
+-- previous attempts to require it as a git subdirectory failed because
+-- Lake didn't accept the `/ "lean"` subpath. Vendoring keeps the proofs
+-- + Slang kernels co-located with the C++ that consumes the generated
+-- header. See ../lean/README.md for the pipeline rationale and the
+-- ../memory/reference_lean-shader-slang.md memory.
 
 import Lake
 open System Lake DSL
 
 package «cassie-avbd» where
 
--- DiffCloth supplies the proved AVBD kernel library — Spmv, Saxpby,
--- CGAlpha/CGBeta, DotReduce(Serial), AttachmentDualUpdate, SpringForce
--- (+Backward), AttachmentForce(+Al / AlBackward), AttachmentProject,
--- SpringProject, TriangleBending, SelfCollisionScan — plus the
--- AdjacencySpring / AdjacencyKwise / Coloring host-side data.
--- CASSIE just imports + composes.
-require «Cloth» from git
-  "https://github.com/V-Sekai/TOOL_cloth_dynamics.git" @ "main" / "lean"
+-- LeanSlang — the AST + emitter for Slang shader source.
+require LeanSlang from git
+  "https://github.com/V-Sekai-fire/lean-slang.git" @ "v0.0.5"
 
--- LeanSlang itself comes in transitively through Cloth's lakefile.
+-- DiffCloth's proved AVBD kernel library + host-side AVBD data
+-- (Cloth.Avbd.{AdjacencySpring, AdjacencyKwise, Coloring}) — vendored.
+lean_lib «Cloth» where
+  roots := #[`Cloth]
 
+-- CASSIE-specific composition layer that imports Cloth.* and exports
+-- the CASSIE-shaped theorem statements + codegen entry-point.
 lean_lib «CassieAvbd» where
   roots := #[`CassieAvbd]
 
+-- DiffCloth's original shader-emit exe — kept available because its
+-- IO.FS.writeFile + slangc-invocation pattern is the reference the
+-- CASSIE avbd-codegen mirrors.
+lean_exe «emit_shaders» where
+  root := `EmitShaders
+
 -- Emits modules/cassie/thirdparty/avbd/avbd_step.h from the composed
--- DiffCloth kernels. The pipeline is the same as DiffCloth's
--- `emit_shaders` exe — slangc lowers the Lean-generated Slang source to
--- SPIR-V (GPU) and CPU (fallback) in one pass.
+-- kernels. Pipeline: Lean source → LeanSlang.Emit → Slang text →
+-- slangc -target spirv + -target cpu → embedded byte arrays.
 @[default_target]
 lean_exe «avbd-codegen» where
   root := `CassieAvbd.Codegen
