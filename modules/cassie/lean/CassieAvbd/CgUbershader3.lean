@@ -61,12 +61,130 @@ private def globals : List SlangBinding :=
   , ⟨"Ap",       .rwBuf float3Ty,            Semantic.none, some 10, some 0, .qIn⟩
   , ⟨"scalars",  .rwBuf floatTy,             Semantic.none, some 11, some 0, .qIn⟩ ]
 
-/-- z[i] = diag_inv[i] * r[i]. Jacobi preconditioner step, float3 form.
+/-- One thread per row: computes the initial residual r = b - A·x and
+    sets z = M⁻¹·r, p = z. float3 form: each row block in A is λ_ij · I
+    so the row sum becomes Σ values[k] * x[colIdx[k]] (scalar × float3
+    fma3 per nnz). diag_inv is scalar; Jacobi step is scalar × float3. -/
+private def initEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "init"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit uintTy "i" (.member (.var "tid") "x")
+      , .ifNoElse (.bin ">=" (.var "i") (.member (.var "params") "rows"))
+          [ .ret none ]
+      , .declInit uintTy "rs"
+          (.call "uint" [.index (.var "rowPtr") (.var "i")])
+      , .declInit uintTy "re"
+          (.call "uint" [.index (.var "rowPtr") (.bin "+" (.var "i") (.litUint 1))])
+      -- float3 accumulator: per-component scalars for the inner fma loop.
+      , .declInit floatTy "s_x" (.litFloat 0.0)
+      , .declInit floatTy "s_y" (.litFloat 0.0)
+      , .declInit floatTy "s_z" (.litFloat 0.0)
+      , .forCount "k" (.var "rs") (.var "re")
+          [ .declInit floatTy "v" (.index (.var "values") (.var "k"))
+          , .declInit float3Ty "xj"
+              (.index (.var "x")
+                (.call "uint" [.index (.var "colIdx") (.var "k")]))
+          , .assign (.var "s_x")
+              (.call "fma" [.var "v", .member (.var "xj") "x", .var "s_x"])
+          , .assign (.var "s_y")
+              (.call "fma" [.var "v", .member (.var "xj") "y", .var "s_y"])
+          , .assign (.var "s_z")
+              (.call "fma" [.var "v", .member (.var "xj") "z", .var "s_z"]) ]
+      , .declInit float3Ty "bi" (.index (.var "b") (.var "i"))
+      -- ri = b - A·x  (component-wise subtract)
+      , .declInit float3Ty "ri"
+          (.call "float3"
+            [ .bin "-" (.member (.var "bi") "x") (.var "s_x")
+            , .bin "-" (.member (.var "bi") "y") (.var "s_y")
+            , .bin "-" (.member (.var "bi") "z") (.var "s_z") ])
+      , .declInit floatTy "d" (.index (.var "diag_inv") (.var "i"))
+      -- zi = d · ri  (scalar × float3)
+      , .declInit float3Ty "zi"
+          (.call "float3"
+            [ .bin "*" (.var "d") (.member (.var "ri") "x")
+            , .bin "*" (.var "d") (.member (.var "ri") "y")
+            , .bin "*" (.var "d") (.member (.var "ri") "z") ])
+      , .assign (.index (.var "r") (.var "i")) (.var "ri")
+      , .assign (.index (.var "z") (.var "i")) (.var "zi")
+      , .assign (.index (.var "p") (.var "i")) (.var "zi")
+      , .ret none ] }
 
+/-- One thread per row: Ap = A · p. float3 row sum; scalar values per
+    nnz multiply the float3 p[colIdx[k]] component-wise via fma. -/
+private def spmvPToApEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "spmv_p_to_ap"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit uintTy "i" (.member (.var "tid") "x")
+      , .ifNoElse (.bin ">=" (.var "i") (.member (.var "params") "rows"))
+          [ .ret none ]
+      , .declInit uintTy "rs"
+          (.call "uint" [.index (.var "rowPtr") (.var "i")])
+      , .declInit uintTy "re"
+          (.call "uint" [.index (.var "rowPtr") (.bin "+" (.var "i") (.litUint 1))])
+      , .declInit floatTy "s_x" (.litFloat 0.0)
+      , .declInit floatTy "s_y" (.litFloat 0.0)
+      , .declInit floatTy "s_z" (.litFloat 0.0)
+      , .forCount "k" (.var "rs") (.var "re")
+          [ .declInit floatTy "v" (.index (.var "values") (.var "k"))
+          , .declInit float3Ty "pj"
+              (.index (.var "p")
+                (.call "uint" [.index (.var "colIdx") (.var "k")]))
+          , .assign (.var "s_x")
+              (.call "fma" [.var "v", .member (.var "pj") "x", .var "s_x"])
+          , .assign (.var "s_y")
+              (.call "fma" [.var "v", .member (.var "pj") "y", .var "s_y"])
+          , .assign (.var "s_z")
+              (.call "fma" [.var "v", .member (.var "pj") "z", .var "s_z"]) ]
+      , .assign (.index (.var "Ap") (.var "i"))
+          (.call "float3" [.var "s_x", .var "s_y", .var "s_z"])
+      , .ret none ] }
+
+/-- x[i] += alpha · p[i]. scalar alpha (from scalars[4]) times float3 p. -/
+private def xAxpyPEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "x_axpy_p"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit uintTy "i" (.member (.var "tid") "x")
+      , .ifNoElse (.bin ">=" (.var "i") (.member (.var "params") "rows"))
+          [ .ret none ]
+      , .declInit floatTy "a" (.index (.var "scalars") (.litUint 4))
+      , .declInit float3Ty "pi" (.index (.var "p") (.var "i"))
+      , .declInit float3Ty "xi" (.index (.var "x") (.var "i"))
+      , .assign (.index (.var "x") (.var "i"))
+          (.call "float3"
+            [ .call "fma" [.var "a", .member (.var "pi") "x", .member (.var "xi") "x"]
+            , .call "fma" [.var "a", .member (.var "pi") "y", .member (.var "xi") "y"]
+            , .call "fma" [.var "a", .member (.var "pi") "z", .member (.var "xi") "z"] ])
+      , .ret none ] }
+
+/-- r[i] -= alpha · Ap[i]. Reads -alpha from scalars[5] so fma multiplies
+    the negative directly — saves one negation per thread. -/
+private def rAxpyNegApEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "r_axpy_neg_ap"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit uintTy "i" (.member (.var "tid") "x")
+      , .ifNoElse (.bin ">=" (.var "i") (.member (.var "params") "rows"))
+          [ .ret none ]
+      , .declInit floatTy "na" (.index (.var "scalars") (.litUint 5))
+      , .declInit float3Ty "Api" (.index (.var "Ap") (.var "i"))
+      , .declInit float3Ty "ri"  (.index (.var "r")  (.var "i"))
+      , .assign (.index (.var "r") (.var "i"))
+          (.call "float3"
+            [ .call "fma" [.var "na", .member (.var "Api") "x", .member (.var "ri") "x"]
+            , .call "fma" [.var "na", .member (.var "Api") "y", .member (.var "ri") "y"]
+            , .call "fma" [.var "na", .member (.var "Api") "z", .member (.var "ri") "z"] ])
+      , .ret none ] }
+
+/-- z[i] = diag_inv[i] * r[i]. Jacobi preconditioner step, float3 form.
     diag_inv is scalar per row (cotangent Laplacian's diagonal is
-    scalar; for AVBD future this becomes float3x3 per row). The
-    multiplication is scalar × float3 = float3, expanded as three
-    scalar muls per AttachmentForceAl pattern. -/
+    scalar; for AVBD future this becomes float3x3 per row). -/
 private def jacobiZEntry : SlangFunctionDecl :=
   { attrs  := [.shaderCompute, .numthreads 256 1 1]
   , name   := "jacobi_z"
@@ -84,13 +202,40 @@ private def jacobiZEntry : SlangFunctionDecl :=
             , .bin "*" (.var "d") (.member (.var "ri") "z") ])
       , .ret none ] }
 
+/-- p[i] = z[i] + beta · p[i]. Reads beta from scalars[6]. -/
+private def pUpdateEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "p_update"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit uintTy "i" (.member (.var "tid") "x")
+      , .ifNoElse (.bin ">=" (.var "i") (.member (.var "params") "rows"))
+          [ .ret none ]
+      , .declInit floatTy "b" (.index (.var "scalars") (.litUint 6))
+      , .declInit float3Ty "zi" (.index (.var "z") (.var "i"))
+      , .declInit float3Ty "pi" (.index (.var "p") (.var "i"))
+      , .assign (.index (.var "p") (.var "i"))
+          (.call "float3"
+            [ .call "fma" [.var "b", .member (.var "pi") "x", .member (.var "zi") "x"]
+            , .call "fma" [.var "b", .member (.var "pi") "y", .member (.var "zi") "y"]
+            , .call "fma" [.var "b", .member (.var "pi") "z", .member (.var "zi") "z"] ])
+      , .ret none ] }
+
 def shader : SlangShaderModule :=
   { structs   := [paramsStruct]
   , groupShared := []
   , globals   := globals
-  , functions := [ jacobiZEntry ] }
+  , functions :=
+      [ initEntry
+      , spmvPToApEntry
+      , xAxpyPEntry
+      , rAxpyNegApEntry
+      , jacobiZEntry
+      , pUpdateEntry ] }
 
-example : shader.entryPointNames = [ "jacobi_z" ] := by native_decide
-example : shader.entryPoints.length = 1 := by native_decide
+example : shader.entryPointNames =
+    [ "init", "spmv_p_to_ap", "x_axpy_p", "r_axpy_neg_ap"
+    , "jacobi_z", "p_update" ] := by native_decide
+example : shader.entryPoints.length = 6 := by native_decide
 
 end CassieAvbd.CgUbershader3
