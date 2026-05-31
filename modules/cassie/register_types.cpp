@@ -24,6 +24,14 @@
 #include "solver/cassie_constraint_solver.h"
 
 void initialize_cassie_module(ModuleInitializationLevel p_level) {
+	// Register at SCENE level only. The init function is called once per
+	// level — if we registered at every level the EDITOR-level pass would
+	// re-register every class under API_EDITOR, blocking GDScript .new() at
+	// game-runtime (the symptom seen with ENG-48's curvenet_manipulators.gd
+	// when it tried CassieSurfacePatch.new() from a non-editor demo run).
+	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
+		return;
+	}
 	ClassDB::register_class<PolygonTriangulation>();
 	ClassDB::register_class<PolygonTriangulationGodot>();
 	ClassDB::register_class<CassiePath3D>();

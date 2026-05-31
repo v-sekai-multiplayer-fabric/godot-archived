@@ -29,8 +29,13 @@ const MAX_PENDING := 8 # Backpressure cap; new strokes past this are dropped + l
 @export var beautifier_params: CassieBeautifierParams
 @export var hand_left_path: NodePath
 @export var hand_right_path: NodePath
+# Path B → Path A handover (ENG-48). When set, completed triangulated meshes
+# are also fed into CurvenetManipulators.adopt_mesh so subsequent strokes
+# can edit the freshly-built surface.
+@export var curvenet_manipulators_path: NodePath
 
 var _canvas: MeshInstance3D
+var _curvenet_manipulators: Node
 var _beautifier: CassieBeautifier
 var _sketch_context: CassieSketchContext
 var _pending: Array[CassieInputStroke] = []
@@ -44,6 +49,7 @@ var _current_intersections: Array = []
 
 func _ready() -> void:
 	_canvas = get_node_or_null(canvas) as MeshInstance3D
+	_curvenet_manipulators = get_node_or_null(curvenet_manipulators_path)
 	_beautifier = CassieBeautifier.new()
 	_sketch_context = CassieSketchContext.new()
 	if beautifier_params == null:
@@ -108,6 +114,11 @@ func _emit_triangulated() -> void:
 	var mesh: ArrayMesh = triangulator.triangulate(boundary, beautifier_params.min_distance_between_anchors)
 	if mesh != null and _canvas.has_method("update_mesh"):
 		_canvas.update_mesh(mesh)
+	# Path B → Path A handover: feed the triangulated surface into the
+	# curvenet manipulator so subsequent strokes can edit it.
+	if mesh != null and _curvenet_manipulators != null and \
+			_curvenet_manipulators.has_method("adopt_mesh"):
+		_curvenet_manipulators.adopt_mesh(mesh)
 
 
 func _reset_after_success() -> void:
