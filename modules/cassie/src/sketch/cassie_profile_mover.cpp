@@ -1253,9 +1253,8 @@ Dictionary CassieProfileMover::compare_cpu_gpu_solve(int p_max_iter) {
 	return result;
 }
 
-// Static thunk for the MasApplyFn callback. user_data carries a pair
-// of (CassieMasGpu*, MasGpuHandle*). Forwards the float buffers
-// straight into apply_mas_gpu.
+// Static thunk for the MasApplyFn callback (host-roundtrip path).
+// user_data carries a pair of (CassieMasGpu*, MasGpuHandle*).
 struct MasApplyCtx {
 	cassie_mas_gpu::CassieMasGpu *mas;
 	cassie_mas_gpu::MasGpuHandle *handle;
@@ -1266,6 +1265,16 @@ static bool _mas_apply_thunk(void *p_user_data, const float *p_r,
 	(void)p_count_xyz;
 	MasApplyCtx *ctx = static_cast<MasApplyCtx *>(p_user_data);
 	return ctx->mas->apply_mas_gpu(*ctx->handle, p_r, r_z);
+}
+
+// Shared-RD callback — records GPU buffer_copy + dispatch onto the
+// caller's compute list. No host roundtrip.
+static bool _mas_apply_on_list_thunk(void *p_user_data,
+		RID p_external_r, RID p_external_z,
+		RenderingDevice::ComputeListID p_cl) {
+	MasApplyCtx *ctx = static_cast<MasApplyCtx *>(p_user_data);
+	return ctx->mas->apply_mas_to_compute_list(*ctx->handle,
+			p_external_r, p_external_z, p_cl);
 }
 
 Dictionary CassieProfileMover::compare_jacobi_mas_solve(int p_max_iter) {
@@ -1331,10 +1340,13 @@ Dictionary CassieProfileMover::compare_jacobi_mas_solve(int p_max_iter) {
 		result["error"] = "no local RD for cg_pcg3";
 		return result;
 	}
-	cassie_mas_gpu::CassieMasGpu mas;
+	// Shared-RD construction — mas uses cg's RenderingDevice so MAS
+	// buffers live on the same logical device as cg's CG-loop buffers.
+	// Eliminates per-iter host roundtrip in solve_sparse_gpu_mas3_shared.
+	cassie_mas_gpu::CassieMasGpu mas(cg.get_rd());
 	if (!mas.is_available()) {
 		result["available"] = false;
-		result["error"] = "no local RD for cassie_mas_gpu";
+		result["error"] = "no local RD for cassie_mas_gpu (shared)";
 		return result;
 	}
 
@@ -1371,16 +1383,17 @@ Dictionary CassieProfileMover::compare_jacobi_mas_solve(int p_max_iter) {
 	const uint64_t j_t1 = time->get_ticks_usec();
 	const double jacobi_ms = double(j_t1 - j_t0) / 1000.0;
 
-	// --- Solve B — MAS3 ---
+	// --- Solve B — MAS3 (shared-RD, in-compute-list apply) ---
 	LocalVector<float> x_mas;
 	x_mas.resize(Ni * 3);
 	MasApplyCtx ctx{ &mas, &mas_h };
-	cg.solve_sparse_gpu_mas3(cg_h, x_init.ptr(), 1, _mas_apply_thunk,
-			&ctx, x_mas.ptr()); // warm-up
+	cg.solve_sparse_gpu_mas3_shared(cg_h, x_init.ptr(), 1,
+			_mas_apply_on_list_thunk, &ctx, x_mas.ptr()); // warm-up
 	float mas_residual = 0.0f;
 	const uint64_t m_t0 = time->get_ticks_usec();
-	const bool ok_m = cg.solve_sparse_gpu_mas3(cg_h, x_init.ptr(),
-			p_max_iter, _mas_apply_thunk, &ctx, x_mas.ptr(), &mas_residual);
+	const bool ok_m = cg.solve_sparse_gpu_mas3_shared(cg_h, x_init.ptr(),
+			p_max_iter, _mas_apply_on_list_thunk, &ctx, x_mas.ptr(),
+			&mas_residual);
 	const uint64_t m_t1 = time->get_ticks_usec();
 	const double mas_ms = double(m_t1 - m_t0) / 1000.0;
 

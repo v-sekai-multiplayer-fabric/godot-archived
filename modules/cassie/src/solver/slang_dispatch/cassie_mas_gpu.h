@@ -20,10 +20,9 @@
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "core/templates/vector.h"
+#include "servers/rendering/rendering_device.h"
 
 #include <cstdint>
-
-class RenderingDevice;
 
 namespace cassie_mas_gpu {
 
@@ -126,6 +125,12 @@ struct MasGpuHandle {
 class CassieMasGpu {
 public:
 	CassieMasGpu();
+	// Shared-RD constructor — uses an externally-provided RenderingDevice
+	// instead of creating its own. Caller retains ownership of the RD.
+	// Enables in-compute-list MAS dispatch via apply_mas_to_compute_list
+	// (no host roundtrip per CG iter). Pass cassie_slang_gpu's
+	// get_rd() to wire cg + MAS through the same Vulkan logical device.
+	explicit CassieMasGpu(RenderingDevice *p_external_rd);
 	~CassieMasGpu();
 
 	bool is_available() const { return rd != nullptr; }
@@ -161,12 +166,30 @@ public:
 	bool apply_mas_gpu(const MasGpuHandle &p_handle,
 			const float *p_r, float *r_z);
 
+	// In-compute-list MAS apply. Same algorithm as apply_mas_gpu but
+	// uses GPU buffer_copy + dispatch on a caller-owned compute list,
+	// reading from p_external_r and writing to p_external_z buffers
+	// that the caller's CG outer loop owns. NO submit/sync — the
+	// caller's compute_list_end + submit + sync covers it.
+	//
+	// Requires p_external_r / p_external_z to live on the SAME RD as
+	// this CassieMasGpu instance — i.e., this instance was constructed
+	// with the shared-RD constructor. Returns false otherwise.
+	//
+	// p_external_r and p_external_z must be float[ni * 4] (Slang
+	// float3 padded to 16-byte alignment). Sizes are NOT validated
+	// at runtime — caller is responsible.
+	bool apply_mas_to_compute_list(const MasGpuHandle &p_handle,
+			RID p_external_r, RID p_external_z,
+			RenderingDevice::ComputeListID p_cl);
+
 	// Release every GPU buffer + uniform set in the handle.
 	// Idempotent on invalid handles.
 	void destroy_mas_state(MasGpuHandle &r_handle);
 
 private:
 	RenderingDevice *rd = nullptr;
+	bool owns_rd = true;
 	RID shader[KERNEL_COUNT];
 	RID pipeline[KERNEL_COUNT];
 

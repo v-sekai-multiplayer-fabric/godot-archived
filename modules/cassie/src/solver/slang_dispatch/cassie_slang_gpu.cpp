@@ -1113,4 +1113,103 @@ bool CassieSlangGpu::solve_sparse_gpu_mas3(const CgPcg3Handle &p_handle,
 	return true;
 }
 
+// Shared-RD MAS3 solve — single compute list, no host roundtrip per
+// iter. The MAS apply callback records its own GPU buffer_copy and
+// dispatch commands on the SAME compute list as the cg outer loop.
+bool CassieSlangGpu::solve_sparse_gpu_mas3_shared(
+		const CgPcg3Handle &p_handle, const float *p_x_initial,
+		int p_max_iter, MasApplyOnListFn p_mas_apply, void *p_user_data,
+		float *r_x_out, float *r_residual) {
+	if (rd == nullptr || !p_handle.is_valid() || p_max_iter < 1 ||
+			p_mas_apply == nullptr) {
+		return false;
+	}
+	const int rows = p_handle.rows;
+	_upload_packed_float3(rd, p_handle.b_x, p_x_initial, rows);
+
+	const float zero_pair[2] = { 0.0f, 0.0f };
+	rd->buffer_update(p_handle.b_scalars, uint32_t(8 * sizeof(float)),
+			sizeof(zero_pair), zero_pair);
+
+	const uint32_t per_row_groups = uint32_t((rows + 255) / 256);
+	const uint32_t dot_groups = 1;
+
+	auto bind_cg3 = [&](RenderingDevice::ComputeListID cl, int kernel_id,
+			uint32_t groups) {
+		const int ub_idx = kernel_id - KERNEL_CG3_INIT;
+		rd->compute_list_bind_compute_pipeline(cl, pipeline[kernel_id]);
+		rd->compute_list_bind_uniform_set(cl, p_handle.uniform_sets[ub_idx], 0);
+		rd->compute_list_dispatch(cl, groups, 1, 1);
+	};
+
+	// SETUP PHASE — one short compute list to: init r/z/p, apply MAS
+	// to get the proper MAS-flavored z, compute initial rz via dot_r_z.
+	// Submit + sync once so the small buffer_copys below can run.
+	{
+		RenderingDevice::ComputeListID cl = rd->compute_list_begin();
+		bind_cg3(cl, KERNEL_CG3_INIT, per_row_groups);
+		rd->compute_list_add_barrier(cl);
+		if (!p_mas_apply(p_user_data, p_handle.b_r, p_handle.b_z, cl)) {
+			rd->compute_list_end();
+			return false;
+		}
+		bind_cg3(cl, KERNEL_CG3_DOT_R_Z, dot_groups);
+		rd->compute_list_end();
+		rd->submit();
+		rd->sync();
+	}
+	// Outside any compute list — buffer_copy is allowed now.
+	// 1) p ← z (so the first iter's spmv operates on the proper MAS
+	//    search direction).
+	rd->buffer_copy(p_handle.b_z, p_handle.b_p, 0, 0,
+			uint32_t(rows * 4 * sizeof(float)));
+	// 2) scalars[0..1] ← scalars[6..7] (rz_old = r · z just computed).
+	rd->buffer_copy(p_handle.b_scalars, p_handle.b_scalars,
+			uint32_t(6 * sizeof(float)), 0, uint32_t(2 * sizeof(float)));
+
+	// MAIN PHASE — single compute list for the entire iter loop +
+	// end-of-solve check.
+	RenderingDevice::ComputeListID cl = rd->compute_list_begin();
+	auto cg3 = [&](int kernel_id, uint32_t groups) {
+		bind_cg3(cl, kernel_id, groups);
+	};
+
+	for (int iter = 0; iter < p_max_iter; ++iter) {
+		cg3(KERNEL_CG3_SPMV_P_TO_AP, per_row_groups);
+		rd->compute_list_add_barrier(cl);
+		cg3(KERNEL_CG3_DOT_P_AP, dot_groups);
+		rd->compute_list_add_barrier(cl);
+		cg3(KERNEL_CG3_ALPHA_UPDATE, 1);
+		rd->compute_list_add_barrier(cl);
+		cg3(KERNEL_CG3_X_AXPY_P, per_row_groups);
+		cg3(KERNEL_CG3_R_AXPY_NEG_AP, per_row_groups);
+		rd->compute_list_add_barrier(cl);
+		// MAS apply on the updated r, producing new z, all on this list.
+		if (!p_mas_apply(p_user_data, p_handle.b_r, p_handle.b_z, cl)) {
+			rd->compute_list_end();
+			return false;
+		}
+		cg3(KERNEL_CG3_DOT_R_Z, dot_groups);
+		rd->compute_list_add_barrier(cl);
+		cg3(KERNEL_CG3_BETA_UPDATE, 1);
+		rd->compute_list_add_barrier(cl);
+		cg3(KERNEL_CG3_P_UPDATE, per_row_groups);
+		rd->compute_list_add_barrier(cl);
+	}
+	cg3(KERNEL_CG3_CHECK_RESIDUAL, dot_groups);
+	rd->compute_list_add_barrier(cl);
+
+	rd->compute_list_end();
+	rd->submit();
+	rd->sync();
+
+	_download_packed_float3(rd, p_handle.b_x, r_x_out, rows);
+	if (r_residual) {
+		Vector<uint8_t> sc = rd->buffer_get_data(p_handle.b_scalars);
+		const float *scp = reinterpret_cast<const float *>(sc.ptr());
+		*r_residual = scp[9];
+	}
+	return true;
+}
+
 } // namespace cassie_slang_gpu

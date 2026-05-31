@@ -25,10 +25,9 @@
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "core/templates/vector.h"
+#include "servers/rendering/rendering_device.h"
 
 #include <cstdint>
-
-class RenderingDevice;
 
 namespace cassie_slang_gpu {
 
@@ -108,6 +107,13 @@ public:
 	~CassieSlangGpu();
 
 	bool is_available() const { return rd != nullptr; }
+
+	// Exposes the underlying RenderingDevice. Used by classes that want
+	// to share this instance's RD — see CassieMasGpu(external_rd) — so
+	// the MAS preconditioner's GPU buffers live on the same RD as the
+	// CG outer loop's, allowing in-compute-list dispatch without
+	// per-iter host roundtrips.
+	RenderingDevice *get_rd() const { return rd; }
 
 	// y = A · x, sparse, float32, CSR layout. row_ptr length rows + 1;
 	// col_idx and values length nnz; x length cols; y length rows.
@@ -284,6 +290,24 @@ public:
 	bool solve_sparse_gpu_mas3(const CgPcg3Handle &p_handle,
 			const float *p_x_initial, int p_max_iter,
 			MasApplyFn p_mas_apply, void *p_user_data,
+			float *r_x_out,
+			float *r_residual = nullptr);
+
+	// Shared-RD variant — uses an in-compute-list MAS apply via two
+	// caller-provided buffer RIDs (the cg's `b_r` and `b_z`) and a
+	// callback that records dispatch commands on the same compute
+	// list. NO host roundtrip per iter; everything stays on GPU.
+	//
+	// The callback receives the compute_list_id and is expected to
+	// run GPU buffer_copy + dispatch commands on it, NOT to begin/end
+	// the list. Returns true on successful record; the outer solve
+	// closes + submits + syncs.
+	using MasApplyOnListFn = bool (*)(void *user_data,
+			RID p_external_r, RID p_external_z,
+			RenderingDevice::ComputeListID p_cl);
+	bool solve_sparse_gpu_mas3_shared(const CgPcg3Handle &p_handle,
+			const float *p_x_initial, int p_max_iter,
+			MasApplyOnListFn p_mas_apply, void *p_user_data,
 			float *r_x_out,
 			float *r_residual = nullptr);
 

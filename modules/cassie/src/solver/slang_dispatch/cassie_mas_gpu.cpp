@@ -127,7 +127,18 @@ RID _build_uniform_set(RenderingDevice *rd, const MasGpuHandle &h,
 
 } // namespace
 
+namespace {
+
+// Load the 8 mas_precond pipelines into an already-set-up RD.
+// Used by both constructors. Returns true on success; on failure the
+// caller's _destroy will clean up any partially-loaded state.
+bool _load_mas_pipelines(RenderingDevice *rd, RID shader[KERNEL_COUNT],
+		RID pipeline[KERNEL_COUNT]);
+
+} // namespace
+
 CassieMasGpu::CassieMasGpu() {
+	owns_rd = true;
 	if (!DisplayServer::can_create_rendering_device()) {
 		return;
 	}
@@ -139,7 +150,32 @@ CassieMasGpu::CassieMasGpu() {
 	if (rd == nullptr) {
 		return;
 	}
+	if (!_load_mas_pipelines(rd, shader, pipeline)) {
+		_destroy();
+	}
+}
 
+CassieMasGpu::CassieMasGpu(RenderingDevice *p_external_rd) {
+	owns_rd = false;
+	rd = p_external_rd;
+	if (rd == nullptr) {
+		return;
+	}
+	if (!_load_mas_pipelines(rd, shader, pipeline)) {
+		// On failure free pipelines but don't memdelete the external rd.
+		for (int i = 0; i < KERNEL_COUNT; ++i) {
+			if (pipeline[i].is_valid()) { rd->free_rid(pipeline[i]); pipeline[i] = RID(); }
+			if (shader[i].is_valid())   { rd->free_rid(shader[i]);   shader[i] = RID(); }
+		}
+		rd = nullptr;
+	}
+}
+
+namespace {
+
+bool _load_mas_pipelines(RenderingDevice *rd,
+		RID shader[KERNEL_COUNT],
+		RID pipeline[KERNEL_COUNT]) {
 	// Load each kernel from its embedded byte array. Order MUST match
 	// the enum Kernel { ... } in the header.
 	struct KernelBlob {
@@ -186,17 +222,18 @@ CassieMasGpu::CassieMasGpu() {
 		shader[i] = rd->shader_create_from_spirv(stages, String(blobs[i].name));
 		if (shader[i].is_null()) {
 			ERR_PRINT("cassie_mas_gpu: shader_create_from_spirv failed for kernel " + itos(i));
-			_destroy();
-			return;
+			return false;
 		}
 		pipeline[i] = rd->compute_pipeline_create(shader[i]);
 		if (pipeline[i].is_null()) {
 			ERR_PRINT("cassie_mas_gpu: compute_pipeline_create failed for kernel " + itos(i));
-			_destroy();
-			return;
+			return false;
 		}
 	}
+	return true;
 }
+
+} // namespace
 
 CassieMasGpu::~CassieMasGpu() {
 	_destroy();
@@ -216,7 +253,9 @@ void CassieMasGpu::_destroy() {
 			shader[i] = RID();
 		}
 	}
-	memdelete(rd);
+	if (owns_rd) {
+		memdelete(rd);
+	}
 	rd = nullptr;
 }
 
@@ -575,6 +614,75 @@ bool CassieMasGpu::apply_mas_gpu(const MasGpuHandle &p_handle,
 		r_z[i * 3 + 1] = z_packed[i * 4 + 1];
 		r_z[i * 3 + 2] = z_packed[i * 4 + 2];
 	}
+	return true;
+}
+
+bool CassieMasGpu::apply_mas_to_compute_list(const MasGpuHandle &p_handle,
+		RID p_external_r, RID p_external_z,
+		RenderingDevice::ComputeListID p_cl) {
+	if (rd == nullptr || !p_handle.is_valid()) {
+		return false;
+	}
+	const int total_domains_l0 =
+			(p_handle.ni + p_handle.domain_size - 1) / p_handle.domain_size;
+
+	// buffer_copy is FORBIDDEN inside a compute_list (rendering_device.cpp:1049).
+	// Instead, build a per-call uniform set whose bindings 11 (r_input)
+	// and 12 (z_output) reference the caller's external buffers
+	// directly. The dispatch reads/writes those buffers; no copies.
+	//
+	// Per-call uniform_set_create is the cost; ~50 µs/call ≪ a
+	// submit+sync that buffer_copy would force, so this is still the
+	// fast path. The uniform set is freed after the dispatch records
+	// (Godot defers actual destruction until the GPU is done with it).
+	struct Slot { uint32_t binding; RID rid; bool is_uniform; };
+	const Slot slots[] = {
+		{ 0,  p_handle.b_params,         true  },
+		{ 1,  p_handle.b_row_ptr,        false },
+		{ 2,  p_handle.b_col_idx,        false },
+		{ 3,  p_handle.b_values,         false },
+		{ 4,  p_handle.b_morton,         false },
+		{ 5,  p_handle.b_sorted_idx,     false },
+		{ 6,  p_handle.b_map_per_level,  false },
+		{ 7,  p_handle.b_domain_offsets, false },
+		{ 8,  p_handle.b_m_inv_packed,   false },
+		{ 9,  p_handle.b_r_per_level,    false },
+		{ 10, p_handle.b_z_per_level,    false },
+		{ 11, p_external_r,              false }, // ← cg's b_r, not handle's
+		{ 12, p_external_z,              false }, // ← cg's b_z, not handle's
+		{ 13, p_handle.b_coarse_offsets, false },
+		{ 14, p_handle.b_coarse_indices, false },
+		{ 15, p_handle.b_level_sizes,    false },
+		{ 16, p_handle.b_positions,      false },
+		{ 17, p_handle.b_connect_mask,   false },
+		{ 18, p_handle.b_dense_workspace,false },
+	};
+	Vector<RenderingDevice::Uniform> uniforms;
+	for (const Slot &s : slots) {
+		RenderingDevice::Uniform u;
+		u.uniform_type = s.is_uniform
+				? RenderingDevice::UNIFORM_TYPE_UNIFORM_BUFFER
+				: RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER;
+		u.binding = s.binding;
+		u.append_id(s.rid);
+		uniforms.push_back(u);
+	}
+	RID external_set = rd->uniform_set_create(uniforms,
+			shader[KERNEL_MAS_PER_DOMAIN_SOLVE], 0);
+	if (external_set.is_null()) {
+		return false;
+	}
+
+	rd->compute_list_bind_compute_pipeline(p_cl,
+			pipeline[KERNEL_MAS_PER_DOMAIN_SOLVE]);
+	rd->compute_list_bind_uniform_set(p_cl, external_set, 0);
+	rd->compute_list_dispatch(p_cl, uint32_t(total_domains_l0), 1, 1);
+	rd->compute_list_add_barrier(p_cl);
+
+	// Freeing here is safe: Godot's RD defers actual destruction until
+	// the GPU finishes the work that references this set (per the RID
+	// lifecycle semantics in rendering_device.h).
+	rd->free_rid(external_set);
 	return true;
 }
 
