@@ -42,9 +42,9 @@ OnSurfaceEnergy::OnSurfaceEnergy(const Vector<Vector3> &p_initial_control_points
 	}
 }
 
-void OnSurfaceEnergy::get_blocks(Eigen::MatrixXd &r_A, Eigen::VectorXd &r_b) const {
-	r_A = Eigen::MatrixXd::Zero(3 * N, 3 * N);
-	r_b = Eigen::VectorXd::Zero(3 * N);
+void OnSurfaceEnergy::get_blocks(DenseMatrix &r_A, DenseVector &r_b) const {
+	r_A.zero_resize(3 * N, 3 * N);
+	r_b.zero_resize(3 * N);
 	if (w <= 0.0 || N == 0 || active_count == 0) {
 		return;
 	}

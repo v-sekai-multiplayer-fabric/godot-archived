@@ -23,7 +23,7 @@ class G1Constraint : public HardConstraintBlock {
 public:
 	explicit G1Constraint(const Vector<Vector3> &p_control_points);
 
-	void get_blocks(Eigen::MatrixXd &r_C, Eigen::VectorXd &r_b) const override;
+	void get_blocks(DenseMatrix &r_C, DenseVector &r_b) const override;
 	int row_count() const override { return 3 * n_joints; }
 
 	int get_joint_count() const { return n_joints; }

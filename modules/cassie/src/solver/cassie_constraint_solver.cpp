@@ -1,5 +1,7 @@
 #include "cassie_constraint_solver.h"
 
+#include "cassie_pcg.h"
+#include "dense_matrix.h"
 #include "fidelity_energy.h"
 #include "g1_constraint.h"
 #include "hard_constraint.h"
@@ -15,8 +17,6 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/vector.h"
-
-#include <Eigen/Dense>
 
 #include <memory>
 
@@ -114,108 +114,143 @@ struct ConstraintCandidateByT {
 	}
 };
 
-// Solve [A_grad + Σ A_soft, C^T; C, 0] [x; λ] = [b_top + Σ b_soft; b_hard].
-// Returns the displacement vector x (length 3N).
-Eigen::VectorXd solve_kkt_avbd(const Eigen::MatrixXd &p_A_grad,
-		const Eigen::VectorXd &p_b_top,
-		const LocalVector<std::unique_ptr<HardConstraintBlock>> &p_hard,
-		int p_N, double p_rho, int p_max_iter, double p_tol);
-
-Eigen::VectorXd solve_kkt(const Eigen::MatrixXd &p_A_grad,
-		const Eigen::VectorXd &p_b_top,
-		const LocalVector<std::unique_ptr<HardConstraintBlock>> &p_hard,
-		int p_N) {
-	Eigen::MatrixXd A_grad = p_A_grad;
-	Eigen::VectorXd b_top = p_b_top;
-
-	if (p_hard.is_empty()) {
-		Eigen::FullPivLU<Eigen::MatrixXd> lu(A_grad);
-		return lu.solve(b_top);
-	}
-
-	int total_rows = 0;
-	for (const std::unique_ptr<HardConstraintBlock> &h : p_hard) {
-		total_rows += h->row_count();
-	}
-	const int n3 = 3 * p_N;
-	Eigen::MatrixXd C(total_rows, n3);
-	Eigen::VectorXd b_hard(total_rows);
-	int row_cursor = 0;
-	for (const std::unique_ptr<HardConstraintBlock> &h : p_hard) {
-		Eigen::MatrixXd C_i;
-		Eigen::VectorXd b_i;
-		h->get_blocks(C_i, b_i);
-		C.block(row_cursor, 0, h->row_count(), n3) = C_i;
-		b_hard.segment(row_cursor, h->row_count()) = b_i;
-		row_cursor += h->row_count();
-	}
-
-	const int total = n3 + total_rows;
-	Eigen::MatrixXd M = Eigen::MatrixXd::Zero(total, total);
-	M.topLeftCorner(n3, n3) = A_grad;
-	M.topRightCorner(n3, total_rows) = C.transpose();
-	M.bottomLeftCorner(total_rows, n3) = C;
-	Eigen::VectorXd b(total);
-	b.head(n3) = b_top;
-	b.tail(total_rows) = b_hard;
-
-	Eigen::FullPivLU<Eigen::MatrixXd> lu(M);
-	const Eigen::VectorXd sol = lu.solve(b);
-	return sol.head(n3);
-}
-
-// ENG-49 — Augmented Lagrangian Method (AVBD's outer loop). Solves the same
-// KKT problem as solve_kkt but iteratively, with the augmented system
-// A_aug = A + rho * C^T C cached once and a dual variable updated each step.
-// Wins: unconditional stability (the augmented system is always SPD when A
-// is, even when C has dependent rows that would render the bordered KKT
-// singular under FullPivLU), no NaN fall-through.
+// Track 5 Phase B+C — Eigen-free Augmented Lagrangian. The bordered KKT
+// path that used Eigen::FullPivLU is deleted; ALM (which keeps the
+// augmented Hessian SPD) is the only path. Inner solve is dense Jacobi-
+// PCG over `cassie_solver::DenseMatrix`, matching the sparse PCG path
+// in the Profile Mover.
 //
-// Convergence: residual norm < p_tol or p_max_iter exhausted (whichever
-// first). For CASSIE-scale matrices the loop typically converges in 3-8
-// iterations.
-Eigen::VectorXd solve_kkt_avbd(const Eigen::MatrixXd &p_A_grad,
-		const Eigen::VectorXd &p_b_top,
+// Inputs: p_A_grad is the fidelity + soft Hessian (≤ 45 × 45, SPD).
+// p_b_top is the corresponding RHS. p_hard stacks the row blocks C_i.
+//
+// Wins: unconditional stability — A + rho * C^T C is always SPD when A
+// is SPD, even with dependent C rows the bordered KKT would choke on.
+LocalVector<double> solve_kkt_avbd(const DenseMatrix &p_A_grad,
+		const DenseVector &p_b_top,
 		const LocalVector<std::unique_ptr<HardConstraintBlock>> &p_hard,
 		int p_N, double p_rho, int p_max_iter, double p_tol) {
 	const int n3 = 3 * p_N;
 
+	LocalVector<double> x;
+	x.resize(n3);
+	for (int i = 0; i < n3; ++i) {
+		x[i] = 0.0;
+	}
+
+	// Cache diag(A_grad) for Jacobi preconditioning — used in every
+	// branch so it pays for itself even at small N.
+	LocalVector<double> diag_inv;
+	diag_inv.resize(n3);
+	const double kDiagFloor = 1e-12;
+	for (int i = 0; i < n3; ++i) {
+		const double d = p_A_grad(i, i);
+		diag_inv[i] = 1.0 / (d > kDiagFloor ? d : kDiagFloor);
+	}
+
 	if (p_hard.is_empty()) {
-		Eigen::LDLT<Eigen::MatrixXd> ldlt(p_A_grad);
-		return ldlt.solve(p_b_top);
+		double res = 0.0;
+		cassie_pcg::solve_dense(p_A_grad.data(), n3,
+				p_b_top.data(), x.ptr(),
+				diag_inv.ptr(), p_max_iter, p_tol, &res);
+		return x;
 	}
 
 	int total_rows = 0;
 	for (const std::unique_ptr<HardConstraintBlock> &h : p_hard) {
 		total_rows += h->row_count();
 	}
-	Eigen::MatrixXd C(total_rows, n3);
-	Eigen::VectorXd b_hard(total_rows);
+
+	// Stack C (total_rows × n3) and b_hard from each hard block.
+	DenseMatrix C;
+	C.zero_resize(total_rows, n3);
+	LocalVector<double> b_hard;
+	b_hard.resize(total_rows);
+	for (int i = 0; i < total_rows; ++i) {
+		b_hard[i] = 0.0;
+	}
 	int row_cursor = 0;
 	for (const std::unique_ptr<HardConstraintBlock> &h : p_hard) {
-		Eigen::MatrixXd C_i;
-		Eigen::VectorXd b_i;
+		DenseMatrix C_i;
+		DenseVector b_i;
 		h->get_blocks(C_i, b_i);
-		C.block(row_cursor, 0, h->row_count(), n3) = C_i;
-		b_hard.segment(row_cursor, h->row_count()) = b_i;
-		row_cursor += h->row_count();
+		const int rc = h->row_count();
+		for (int i = 0; i < rc; ++i) {
+			for (int j = 0; j < n3; ++j) {
+				C(row_cursor + i, j) = C_i(i, j);
+			}
+			b_hard[row_cursor + i] = b_i[i];
+		}
+		row_cursor += rc;
 	}
 
-	// Augmented Hessian — factor once, reuse across outer iterations.
-	const Eigen::MatrixXd Ct = C.transpose();
-	const Eigen::MatrixXd A_aug = p_A_grad + p_rho * (Ct * C);
-	Eigen::LDLT<Eigen::MatrixXd> ldlt(A_aug);
+	// Augmented Hessian A_aug = A_grad + rho * C^T C. Factor at row level —
+	// (C^T C)_{ij} = Σ_k C_{ki} C_{kj}.
+	DenseMatrix A_aug;
+	A_aug.zero_resize(n3, n3);
+	for (int i = 0; i < n3; ++i) {
+		for (int j = 0; j < n3; ++j) {
+			A_aug(i, j) = p_A_grad(i, j);
+		}
+	}
+	for (int i = 0; i < n3; ++i) {
+		for (int j = 0; j < n3; ++j) {
+			double s = 0.0;
+			for (int k = 0; k < total_rows; ++k) {
+				s += C(k, i) * C(k, j);
+			}
+			A_aug(i, j) += p_rho * s;
+		}
+	}
 
-	Eigen::VectorXd lambda = Eigen::VectorXd::Zero(total_rows);
-	Eigen::VectorXd x = Eigen::VectorXd::Zero(n3);
+	// Update diag_inv to use A_aug's diagonal.
+	for (int i = 0; i < n3; ++i) {
+		const double d = A_aug(i, i);
+		diag_inv[i] = 1.0 / (d > kDiagFloor ? d : kDiagFloor);
+	}
+
+	LocalVector<double> lambda;
+	lambda.resize(total_rows);
+	for (int i = 0; i < total_rows; ++i) {
+		lambda[i] = 0.0;
+	}
+	LocalVector<double> b_aug;
+	b_aug.resize(n3);
+	LocalVector<double> Cx;
+	Cx.resize(total_rows);
 
 	for (int iter = 0; iter < p_max_iter; ++iter) {
-		// b_aug = b - C^T (lambda - rho * b_hard).
-		const Eigen::VectorXd b_aug = p_b_top - Ct * (lambda - p_rho * b_hard);
-		x = ldlt.solve(b_aug);
-		const Eigen::VectorXd residual = C * x - b_hard;
-		lambda += p_rho * residual;
-		if (residual.norm() < p_tol) {
+		// b_aug = p_b_top - C^T (lambda - rho * b_hard)
+		LocalVector<double> tmp;
+		tmp.resize(total_rows);
+		for (int k = 0; k < total_rows; ++k) {
+			tmp[k] = lambda[k] - p_rho * b_hard[k];
+		}
+		// Ct * tmp (length n3).
+		for (int j = 0; j < n3; ++j) {
+			double s = 0.0;
+			for (int k = 0; k < total_rows; ++k) {
+				s += C(k, j) * tmp[k];
+			}
+			b_aug[j] = p_b_top[j] - s;
+		}
+
+		double res = 0.0;
+		cassie_pcg::solve_dense(A_aug.data(), n3,
+				b_aug.ptr(), x.ptr(),
+				diag_inv.ptr(), 64, p_tol, &res);
+
+		// residual = C x - b_hard ; lambda += rho * residual.
+		double rnorm2 = 0.0;
+		for (int k = 0; k < total_rows; ++k) {
+			double s = 0.0;
+			for (int j = 0; j < n3; ++j) {
+				s += C(k, j) * x[j];
+			}
+			Cx[k] = s - b_hard[k];
+			lambda[k] += p_rho * Cx[k];
+			rnorm2 += Cx[k] * Cx[k];
+		}
+		if (rnorm2 < p_tol * p_tol) {
 			break;
 		}
 	}
@@ -338,28 +373,33 @@ FitCandidate fit_for_constraints(
 		}
 	}
 
-	// Build KKT.
+	// Build KKT. Eigen-free post Track 5 Phase B+C — DenseMatrix + dense
+	// PCG. The bordered KKT path that used FullPivLU is gone; ALM is
+	// the only solver path (use_avbd is now a no-op kept for back-compat).
 	FidelityEnergy fidelity(p_initial_cp, w_p, w_t, proximity);
-	Eigen::MatrixXd A_grad = fidelity.get_block();
-	Eigen::VectorXd b_top = Eigen::VectorXd::Zero(3 * N);
+	DenseMatrix A_grad;
+	fidelity.get_block(A_grad);
+	DenseVector b_top;
+	b_top.zero_resize(3 * N);
 	for (const std::unique_ptr<SoftConstraintBlock> &s : soft) {
-		Eigen::MatrixXd A_c;
-		Eigen::VectorXd b_c;
+		DenseMatrix A_c;
+		DenseVector b_c;
 		s->get_blocks(A_c, b_c);
-		A_grad += A_c;
-		b_top += b_c;
+		A_grad.add_into(A_c);
+		b_top.add_into(b_c);
 	}
 
-	Eigen::VectorXd displacements;
+	LocalVector<double> displacements;
 	if (hard.is_empty() && soft.is_empty()) {
-		displacements = Eigen::VectorXd::Zero(3 * N);
-	} else if (p_params.is_valid() && p_params->get_use_avbd()) {
-		displacements = solve_kkt_avbd(A_grad, b_top, hard, N,
-				p_params->get_avbd_rho(),
-				p_params->get_avbd_max_iter(),
-				p_params->get_avbd_tol());
+		displacements.resize(3 * N);
+		for (int i = 0; i < 3 * N; ++i) {
+			displacements[i] = 0.0;
+		}
 	} else {
-		displacements = solve_kkt(A_grad, b_top, hard, N);
+		const double rho = p_params.is_valid() ? p_params->get_avbd_rho() : 10.0;
+		const int max_iter = p_params.is_valid() ? p_params->get_avbd_max_iter() : 24;
+		const double tol = p_params.is_valid() ? p_params->get_avbd_tol() : 1e-9;
+		displacements = solve_kkt_avbd(A_grad, b_top, hard, N, rho, max_iter, tol);
 	}
 
 	// Apply displacements.
@@ -367,9 +407,9 @@ FitCandidate fit_for_constraints(
 	Vector<Vector3> disp_v3;
 	disp_v3.resize(N);
 	for (int i = 0; i < N; ++i) {
-		disp_v3.write[i] = Vector3(real_t(displacements(3 * i)),
-				real_t(displacements(3 * i + 1)),
-				real_t(displacements(3 * i + 2)));
+		disp_v3.write[i] = Vector3(real_t(displacements[3 * i]),
+				real_t(displacements[3 * i + 1]),
+				real_t(displacements[3 * i + 2]));
 		new_cp.write[i] = p_initial_cp[i] + disp_v3[i];
 	}
 	result.control_points = new_cp;

@@ -34,10 +34,10 @@ G1Constraint::G1Constraint(const Vector<Vector3> &p_control_points) {
 	}
 }
 
-void G1Constraint::get_blocks(Eigen::MatrixXd &r_C, Eigen::VectorXd &r_b) const {
+void G1Constraint::get_blocks(DenseMatrix &r_C, DenseVector &r_b) const {
 	const int n_lines = 3 * n_joints;
-	r_C = Eigen::MatrixXd::Zero(n_lines, 3 * N);
-	r_b = Eigen::VectorXd::Zero(n_lines);
+	r_C.zero_resize(n_lines, 3 * N);
+	r_b.zero_resize(n_lines);
 	if (n_joints == 0) {
 		return;
 	}

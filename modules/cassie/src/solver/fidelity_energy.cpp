@@ -24,30 +24,29 @@ FidelityEnergy::FidelityEnergy(const Vector<Vector3> &p_initial_control_points,
 	}
 }
 
-Eigen::MatrixXd FidelityEnergy::get_block() const {
-	Eigen::MatrixXd A = Eigen::MatrixXd::Zero(3 * N, 3 * N);
+void FidelityEnergy::get_block(DenseMatrix &r_A) const {
+	r_A.zero_resize(3 * N, 3 * N);
 	if (N <= 0) {
-		return A;
+		return;
 	}
 
 	const double eps = 1e-8;
 	for (int i = 0; i < N; ++i) {
 		for (int k = 0; k < 3; ++k) {
 			const int row = 3 * i + k;
-			A(row, row) += 2.0 * p_factor;
+			r_A(row, row) += 2.0 * p_factor;
 			if (i > 0 && tangent_norms2[i - 1] > eps) {
 				const double f = 2.0 * t_factor / tangent_norms2[i - 1];
-				A(row, row) += f;
-				A(row, 3 * (i - 1) + k) -= f;
+				r_A(row, row) += f;
+				r_A(row, 3 * (i - 1) + k) -= f;
 			}
 			if (i < N - 1 && tangent_norms2[i] > eps) {
 				const double f = 2.0 * t_factor / tangent_norms2[i];
-				A(row, row) += f;
-				A(row, 3 * (i + 1) + k) -= f;
+				r_A(row, row) += f;
+				r_A(row, 3 * (i + 1) + k) -= f;
 			}
 		}
 	}
-	return A;
 }
 
 double FidelityEnergy::compute(const Vector<Vector3> &p_displacements) const {

@@ -15,7 +15,7 @@ class PositionConstraint : public HardConstraintBlock {
 public:
 	PositionConstraint(int p_ctrl_pt_idx, const Vector3 &p_displacement, int p_N);
 
-	void get_blocks(Eigen::MatrixXd &r_C, Eigen::VectorXd &r_b) const override;
+	void get_blocks(DenseMatrix &r_C, DenseVector &r_b) const override;
 	int row_count() const override { return 3; }
 
 private:

@@ -18,7 +18,7 @@ public:
 	TangentConstraint(int p_ctrl_pt_idx, const Vector3 &p_t_target,
 			const Vector<Vector3> &p_initial_control_points);
 
-	void get_blocks(Eigen::MatrixXd &r_A, Eigen::VectorXd &r_b) const override;
+	void get_blocks(DenseMatrix &r_A, DenseVector &r_b) const override;
 
 private:
 	int idx_a = 0;

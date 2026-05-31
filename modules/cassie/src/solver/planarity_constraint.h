@@ -18,7 +18,7 @@ class PlanarityConstraint : public SoftConstraintBlock {
 public:
 	PlanarityConstraint(const Vector3 &p_normal, const Vector<Vector3> &p_initial_control_points);
 
-	void get_blocks(Eigen::MatrixXd &r_A, Eigen::VectorXd &r_b) const override;
+	void get_blocks(DenseMatrix &r_A, DenseVector &r_b) const override;
 
 private:
 	int N = 0;

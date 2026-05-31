@@ -38,7 +38,7 @@ public:
 			const Callable &p_project_callback,
 			double p_weight);
 
-	void get_blocks(Eigen::MatrixXd &r_A, Eigen::VectorXd &r_b) const override;
+	void get_blocks(DenseMatrix &r_A, DenseVector &r_b) const override;
 
 	// Number of control points where the projection callback reported
 	// on_surface = true — i.e. the energy actually has a target there.

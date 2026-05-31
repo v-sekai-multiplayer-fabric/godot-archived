@@ -1,11 +1,11 @@
 #pragma once
 
-// Solver-internal header. Eigen leaks only into solver/*.
+// Solver-internal header — Track 5 Eigen-free.
+
+#include "dense_matrix.h"
 
 #include "core/math/vector3.h"
 #include "core/templates/vector.h"
-
-#include <Eigen/Dense>
 
 namespace cassie_solver {
 
@@ -22,8 +22,8 @@ public:
 	FidelityEnergy(const Vector<Vector3> &p_initial_control_points,
 			double p_w_p, double p_w_t, double p_displacement_normalizer);
 
-	// Returns the 3N × 3N Hessian block.
-	Eigen::MatrixXd get_block() const;
+	// Fills r_A with the 3N × 3N Hessian block (resizes to fit).
+	void get_block(DenseMatrix &r_A) const;
 
 	// Computes the scalar energy at the given displacement vector
 	// (length N, displacements applied to the initial control points).

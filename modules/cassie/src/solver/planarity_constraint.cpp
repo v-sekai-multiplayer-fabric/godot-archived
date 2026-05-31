@@ -2,6 +2,12 @@
 
 #include "core/math/math_funcs.h"
 
+// cassie_fit_plane still uses Eigen's 3x3 symmetric eigendecomposition —
+// scheduled for replacement in Phase D alongside the Wahba QCP solver
+// (both are small symmetric-eigenvalue problems). The constraint block
+// itself is Eigen-free per Phase B.
+#include <Eigen/Dense>
+
 namespace cassie_solver {
 
 PlanarityConstraint::PlanarityConstraint(const Vector3 &p_normal,
@@ -24,9 +30,9 @@ PlanarityConstraint::PlanarityConstraint(const Vector3 &p_normal,
 	}
 }
 
-void PlanarityConstraint::get_blocks(Eigen::MatrixXd &r_A, Eigen::VectorXd &r_b) const {
-	r_A = Eigen::MatrixXd::Zero(3 * N, 3 * N);
-	r_b = Eigen::VectorXd::Zero(3 * N);
+void PlanarityConstraint::get_blocks(DenseMatrix &r_A, DenseVector &r_b) const {
+	r_A.zero_resize(3 * N, 3 * N);
+	r_b.zero_resize(3 * N);
 	if (N < 2) {
 		return;
 	}
@@ -81,7 +87,7 @@ void PlanarityConstraint::get_blocks(Eigen::MatrixXd &r_A, Eigen::VectorXd &r_b)
 					r_A(3 * k + i, 3 * (k - 1) + j) -= factor * NN[i * 3 + j] * inv;
 				}
 			}
-			r_b(3 * k + i) = b_k[i];
+			r_b[3 * k + i] = b_k[i];
 		}
 	}
 }

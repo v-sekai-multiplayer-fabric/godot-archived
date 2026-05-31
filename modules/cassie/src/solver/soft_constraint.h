@@ -1,9 +1,11 @@
 #pragma once
 
-// Solver-internal header. Eigen leaks only into solver/* — outside files
-// (constraints/, sketch/, curves/, beautifier, GDScript) never see it.
+// Track 5 Phase B — Eigen-free constraint-block API. The block writes
+// dense Hessian (A_c) and RHS (b_c) contributions to be summed into
+// the augmented KKT system. CASSIE-scale dense ≤ 45 x 45; the cassie
+// PCG path handles the solve.
 
-#include <Eigen/Dense>
+#include "dense_matrix.h"
 
 namespace cassie_solver {
 
@@ -13,7 +15,7 @@ namespace cassie_solver {
 class SoftConstraintBlock {
 public:
 	virtual ~SoftConstraintBlock() = default;
-	virtual void get_blocks(Eigen::MatrixXd &r_A, Eigen::VectorXd &r_b) const = 0;
+	virtual void get_blocks(DenseMatrix &r_A, DenseVector &r_b) const = 0;
 };
 
 } // namespace cassie_solver

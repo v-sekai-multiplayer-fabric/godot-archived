@@ -28,9 +28,9 @@ TangentConstraint::TangentConstraint(int p_ctrl_pt_idx, const Vector3 &p_t_targe
 	t_cross[2 * 3 + 0] = -ty;  t_cross[2 * 3 + 1] = tx;  t_cross[2 * 3 + 2] = 0.0;
 }
 
-void TangentConstraint::get_blocks(Eigen::MatrixXd &r_A, Eigen::VectorXd &r_b) const {
-	r_A = Eigen::MatrixXd::Zero(3 * N, 3 * N);
-	r_b = Eigen::VectorXd::Zero(3 * N);
+void TangentConstraint::get_blocks(DenseMatrix &r_A, DenseVector &r_b) const {
+	r_A.zero_resize(3 * N, 3 * N);
+	r_b.zero_resize(3 * N);
 
 	const double eps = 1e-8;
 	const double t0_norm2 = double(T0.dot(T0));
@@ -52,8 +52,8 @@ void TangentConstraint::get_blocks(Eigen::MatrixXd &r_A, Eigen::VectorXd &r_b) c
 			r_A(3 * idx_b + i, 3 * idx_b + j) = -v;
 			r_A(3 * idx_b + i, 3 * idx_a + j) = v;
 		}
-		r_b(3 * idx_a + i) = b_i[i];
-		r_b(3 * idx_b + i) = -b_i[i];
+		r_b[3 * idx_a + i] = b_i[i];
+		r_b[3 * idx_b + i] = -b_i[i];
 	}
 }
 

@@ -21,7 +21,7 @@ public:
 	SelfIntersectionConstraint(int p_anchor_idx_a, int p_anchor_idx_b,
 			const Vector3 &p_AB0, int p_N);
 
-	void get_blocks(Eigen::MatrixXd &r_C, Eigen::VectorXd &r_b) const override;
+	void get_blocks(DenseMatrix &r_C, DenseVector &r_b) const override;
 	int row_count() const override { return 3; }
 
 private:
