@@ -42,10 +42,16 @@ protected:
 public:
 	// Build the graph-data Dictionary directly. Static so callers don't have
 	// to manage an extractor instance for a one-shot extraction.
+	// p_curvature_weight (ENG-56) blends a per-vertex cotangent-Laplacian
+	// magnitude into the edge score. Default 0 reproduces the original
+	// dihedral-only behavior; positive values lift extraction quality on
+	// smooth scanned input where natural feature lines are curvature
+	// ridges rather than crease edges.
 	static Dictionary extract_graph_data(const Ref<CassieSurfacePatch> &p_patch,
 			int p_target_curve_count = 200,
 			float p_rdp_error = 1e-3f,
-			float p_fit_error = 1e-2f);
+			float p_fit_error = 1e-2f,
+			float p_curvature_weight = 0.0f);
 
 	// Convenience wrapper that extracts and populates a CassieCurvenet
 	// in one call. Equivalent to:
@@ -57,5 +63,6 @@ public:
 	static Ref<CassieCurvenet> extract(const Ref<CassieSurfacePatch> &p_patch,
 			int p_target_curve_count = 200,
 			float p_rdp_error = 1e-3f,
-			float p_fit_error = 1e-2f);
+			float p_fit_error = 1e-2f,
+			float p_curvature_weight = 0.0f);
 };

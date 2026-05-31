@@ -244,6 +244,37 @@ TEST_CASE("[Cassie][Extractor] adjusting target_curve_count shifts output count"
 	CHECK(lo_curves.size() <= hi_curves.size());
 }
 
+TEST_CASE("[Cassie][Extractor] curvature_weight=0 reproduces dihedral-only extraction") {
+	// Default behavior preservation — passing the new ENG-56 parameter at
+	// its default 0 must produce the same cube extraction as the 5-arg call.
+	Ref<CassieSurfacePatch> patch;
+	patch.instantiate();
+	patch->set_mesh(_make_cube_mesh());
+	Dictionary base = CassieCurvenetExtractor::extract_graph_data(patch, 200);
+	Dictionary tagged = CassieCurvenetExtractor::extract_graph_data(
+			patch, 200, 1e-3f, 1e-2f, 0.0f);
+	const TypedArray<CassieFinalStroke> base_curves = base["curves"];
+	const TypedArray<CassieFinalStroke> tag_curves = tagged["curves"];
+	CHECK_EQ(base_curves.size(), tag_curves.size());
+	const Array base_nodes = base["nodes"];
+	const Array tag_nodes = tagged["nodes"];
+	CHECK_EQ(base_nodes.size(), tag_nodes.size());
+}
+
+TEST_CASE("[Cassie][Extractor] curvature_weight>0 doesn't break extraction on sharp meshes") {
+	// On the cube + tetra, dihedrals already dominate; adding curvature
+	// weight should leave the count roughly the same (it can shift K
+	// slightly via the adaptive threshold).
+	Ref<CassieSurfacePatch> patch;
+	patch.instantiate();
+	patch->set_mesh(_make_cube_mesh());
+	Dictionary tagged = CassieCurvenetExtractor::extract_graph_data(
+			patch, 200, 1e-3f, 1e-2f, 0.5f);
+	const TypedArray<CassieFinalStroke> tag_curves = tagged["curves"];
+	CHECK(tag_curves.size() >= 8);
+	CHECK(tag_curves.size() <= 20);
+}
+
 TEST_CASE("[Cassie][Extractor] extract() returns a curvenet bound to the patch") {
 	Ref<CassieSurfacePatch> patch;
 	patch.instantiate();

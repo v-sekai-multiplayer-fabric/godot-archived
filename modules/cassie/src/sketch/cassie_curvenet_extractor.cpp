@@ -169,7 +169,8 @@ int count_chains(const LocalVector<LocalVector<int>> &p_feature_neighbors) {
 
 Dictionary CassieCurvenetExtractor::extract_graph_data(
 		const Ref<CassieSurfacePatch> &p_patch,
-		int p_target_curve_count, float p_rdp_error, float p_fit_error) {
+		int p_target_curve_count, float p_rdp_error, float p_fit_error,
+		float p_curvature_weight) {
 	Dictionary out;
 	TypedArray<CassieFinalStroke> empty_curves;
 	out["curves"] = empty_curves;
@@ -209,6 +210,49 @@ Dictionary CassieCurvenetExtractor::extract_graph_data(
 		}
 	}
 
+	// ── Pass 1b (ENG-56) — per-vertex discrete mean curvature ────────────
+	// Cotangent Laplacian of vertex positions: Δp_i = Σ_j (cot α + cot β)
+	// (p_j - p_i). Magnitude approximates mean curvature × area; we use it
+	// as a relative ridge signal when p_curvature_weight > 0.
+	LocalVector<Vector3> vert_laplacian;
+	LocalVector<real_t> vert_curvature;
+	if (p_curvature_weight > real_t(0.0)) {
+		vert_laplacian.resize(vert_count);
+		for (int v = 0; v < vert_count; ++v) {
+			vert_laplacian[v] = Vector3();
+		}
+		auto cot_at = [](const Vector3 &p, const Vector3 &q, const Vector3 &r) -> real_t {
+			const Vector3 u = q - p;
+			const Vector3 v = r - p;
+			const real_t dot = u.dot(v);
+			const real_t cross = u.cross(v).length();
+			return cross > real_t(1e-12) ? dot / cross : real_t(0.0);
+		};
+		for (int t = 0; t < tri_count; ++t) {
+			const Vector3i tri = p_patch->get_triangle_indices(t);
+			if (tri.x < 0) {
+				continue;
+			}
+			const Vector3 a = p_patch->get_vertex_position(tri.x);
+			const Vector3 b = p_patch->get_vertex_position(tri.y);
+			const Vector3 c = p_patch->get_vertex_position(tri.z);
+			// Half-cot weight on each edge from the opposite-angle cotangent.
+			const real_t half_cot_a = real_t(0.5) * cot_at(a, b, c);
+			const real_t half_cot_b = real_t(0.5) * cot_at(b, c, a);
+			const real_t half_cot_c = real_t(0.5) * cot_at(c, a, b);
+			vert_laplacian[tri.y] += half_cot_a * (c - b);
+			vert_laplacian[tri.z] += half_cot_a * (b - c);
+			vert_laplacian[tri.z] += half_cot_b * (a - c);
+			vert_laplacian[tri.x] += half_cot_b * (c - a);
+			vert_laplacian[tri.x] += half_cot_c * (b - a);
+			vert_laplacian[tri.y] += half_cot_c * (a - b);
+		}
+		vert_curvature.resize(vert_count);
+		for (int v = 0; v < vert_count; ++v) {
+			vert_curvature[v] = vert_laplacian[v].length();
+		}
+	}
+
 	// ── Pass 2 — score each edge ───────────────────────────────────────────
 	// Minimum score below which an edge is never kept regardless of K.
 	// 15° dihedral — keeps real ridges, drops scanner ripple.
@@ -230,6 +274,13 @@ Dictionary CassieCurvenetExtractor::extract_graph_data(
 			const Vector3 nb = p_patch->get_triangle_normal(tb);
 			const real_t dot = CLAMP(na.dot(nb), real_t(-1.0), real_t(1.0));
 			score = Math::acos(dot);
+		}
+		// Blend in the curvature signal when requested. Boundaries already
+		// max out — the curvature lift only matters on interior edges.
+		if (p_curvature_weight > real_t(0.0) && tb >= 0) {
+			const real_t k_v0 = vert_curvature[v0];
+			const real_t k_v1 = vert_curvature[v1];
+			score += real_t(p_curvature_weight) * (k_v0 + k_v1) * real_t(0.5);
 		}
 		if (score < kMinDihedral) {
 			continue;
@@ -396,11 +447,13 @@ Dictionary CassieCurvenetExtractor::extract_graph_data(
 
 Ref<CassieCurvenet> CassieCurvenetExtractor::extract(
 		const Ref<CassieSurfacePatch> &p_patch,
-		int p_target_curve_count, float p_rdp_error, float p_fit_error) {
+		int p_target_curve_count, float p_rdp_error, float p_fit_error,
+		float p_curvature_weight) {
 	Ref<CassieCurvenet> cn;
 	cn.instantiate();
 	const Dictionary graph_data = extract_graph_data(p_patch,
-			p_target_curve_count, p_rdp_error, p_fit_error);
+			p_target_curve_count, p_rdp_error, p_fit_error,
+			p_curvature_weight);
 	cn->build_from_graph(graph_data);
 	cn->set_bound_patch(p_patch);
 	if (p_patch.is_valid()) {
@@ -413,12 +466,12 @@ Ref<CassieCurvenet> CassieCurvenetExtractor::extract(
 void CassieCurvenetExtractor::_bind_methods() {
 	ClassDB::bind_static_method("CassieCurvenetExtractor",
 			D_METHOD("extract_graph_data", "patch", "target_curve_count",
-					"rdp_error", "fit_error"),
+					"rdp_error", "fit_error", "curvature_weight"),
 			&CassieCurvenetExtractor::extract_graph_data,
-			DEFVAL(200), DEFVAL(1e-3f), DEFVAL(1e-2f));
+			DEFVAL(200), DEFVAL(1e-3f), DEFVAL(1e-2f), DEFVAL(0.0f));
 	ClassDB::bind_static_method("CassieCurvenetExtractor",
 			D_METHOD("extract", "patch", "target_curve_count",
-					"rdp_error", "fit_error"),
+					"rdp_error", "fit_error", "curvature_weight"),
 			&CassieCurvenetExtractor::extract,
-			DEFVAL(200), DEFVAL(1e-3f), DEFVAL(1e-2f));
+			DEFVAL(200), DEFVAL(1e-3f), DEFVAL(1e-2f), DEFVAL(0.0f));
 }
