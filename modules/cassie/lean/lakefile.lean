@@ -19,7 +19,7 @@ package «cassie-avbd» where
 
 -- LeanSlang — the AST + emitter for Slang shader source.
 require LeanSlang from git
-  "https://github.com/V-Sekai-fire/lean-slang.git" @ "v0.0.5"
+  "https://github.com/V-Sekai-fire/lean-slang.git" @ "v0.0.6"
 
 -- DiffCloth's proved AVBD kernel library + host-side AVBD data
 -- (Cloth.Avbd.{AdjacencySpring, AdjacencyKwise, Coloring}) — vendored.
