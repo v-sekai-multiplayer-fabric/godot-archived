@@ -28,6 +28,7 @@
 import LeanSlang
 import CassieAvbd.CgUbershader
 import CassieAvbd.CgUbershader3
+import CassieAvbd.CgUbershader3Serial
 import CassieAvbd.MasPreconditioner
 import Cloth.SlangCodegen.AttachmentDualUpdate
 import Cloth.SlangCodegen.AttachmentProject
@@ -85,7 +86,7 @@ def ubershaders : List UbershaderModule :=
     -- construction: today's 3 sequential scalar axis solves collapse
     -- to one float3 solve. Scaffold ships only jacobi_z initially;
     -- subsequent commits add the other 10 entries.
-  , ⟨"cg_pcg3", CgUbershader3.shader, none⟩
+  , ⟨"cg_pcg3", CgUbershader3.shader, some CgUbershader3Serial.shader⟩
     -- Phase C MAS preconditioner. Dual-target: GPU dispatches via
     -- cassie_slang_gpu, CPU runs the .cpu.cpp emit for tests and the
     -- no-RD fallback. Scaffold ships only the per_domain_solve probe
