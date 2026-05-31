@@ -18,6 +18,7 @@
 #include "../src/solver/slang_dispatch/cassie_slang_gpu.h"
 #include "../src/solver/slang_dispatch/saxpby_dispatch.h"
 
+#include "core/os/time.h"
 #include "tests/test_macros.h"
 
 namespace TestCassieSlangDispatch {
@@ -175,6 +176,185 @@ TEST_CASE("[Cassie][SlangDispatch][GPU] spmv matches CPU oracle when RD availabl
 				vformat("spmv CPU/GPU mismatch at row %d: cpu=%f gpu=%f diff=%e",
 						i, y_cpu_d[i], double(y_gpu_f[i]), diff));
 	}
+}
+
+TEST_CASE("[Cassie][SlangDispatch][GPU] persistent CSR upload + spmv_uploaded matches one-shot spmv") {
+	// Inner-loop-shaped dispatch — upload once, dispatch N times. This
+	// is the path harmonic-deform's per-frame CG iters take.
+	cassie_slang_gpu::CassieSlangGpu gpu;
+	if (!gpu.is_available()) {
+		MESSAGE("[Cassie][SlangDispatch][GPU] local RenderingDevice unavailable — skipping.");
+		return;
+	}
+
+	const int n = 96;
+	cassie_pcg::CSRMatrix A;
+	A.rows = n;
+	A.cols = n;
+	A.row_ptr.resize(n + 1);
+	A.row_ptr[0] = 0;
+	for (int i = 0; i < n; ++i) {
+		if (i > 0) {
+			A.col_idx.push_back(i - 1);
+			A.val.push_back(-1.0);
+		}
+		A.col_idx.push_back(i);
+		A.val.push_back(4.0);
+		if (i < n - 1) {
+			A.col_idx.push_back(i + 1);
+			A.val.push_back(-1.0);
+		}
+		A.row_ptr[i + 1] = int(A.col_idx.size());
+	}
+
+	const int nnz = int(A.val.size());
+	LocalVector<float> values_f;
+	values_f.resize(nnz);
+	for (int i = 0; i < nnz; ++i) {
+		values_f[i] = float(A.val[i]);
+	}
+
+	cassie_slang_gpu::CsrHandle handle = gpu.upload_matrix(n, n,
+			A.row_ptr.ptr(), A.col_idx.ptr(), nnz, values_f.ptr());
+	REQUIRE(handle.is_valid());
+
+	// Dispatch a few times with different x to verify state isn't
+	// corrupted across calls.
+	for (int trial = 0; trial < 3; ++trial) {
+		LocalVector<float> x_f;
+		LocalVector<float> y_oneshot;
+		LocalVector<float> y_uploaded;
+		x_f.resize(n);
+		y_oneshot.resize(n);
+		y_uploaded.resize(n);
+		const float phase = 0.1f * float(trial + 1);
+		for (int i = 0; i < n; ++i) {
+			x_f[i] = Math::sin(double(i) * double(phase)) + double(trial);
+		}
+
+		const bool ok_one = gpu.spmv(n, n, A.row_ptr.ptr(), A.col_idx.ptr(),
+				nnz, values_f.ptr(), x_f.ptr(), y_oneshot.ptr());
+		const bool ok_up = gpu.spmv_uploaded(handle, x_f.ptr(), y_uploaded.ptr());
+		REQUIRE(ok_one);
+		REQUIRE(ok_up);
+
+		for (int i = 0; i < n; ++i) {
+			const float diff = Math::abs(y_oneshot[i] - y_uploaded[i]);
+			CHECK_MESSAGE(diff == 0.0f,
+					vformat("trial %d row %d: oneshot=%f uploaded=%f", trial, i,
+							double(y_oneshot[i]), double(y_uploaded[i])));
+		}
+	}
+
+	gpu.free_matrix(handle);
+	CHECK_FALSE(handle.is_valid());
+}
+
+TEST_CASE("[Cassie][SlangDispatch][Bench] GPU spmv dispatch overhead vs CPU") {
+	// Microbenchmark: time M repeated spmv calls on the same matrix.
+	// Reports per-call µs for both paths. Headless / no-Vulkan runs
+	// skip with a MESSAGE. To exercise the GPU path locally, invoke
+	// without --headless:
+	//   bin/godot.<...>.exe --test --test-case="*Bench*"
+	//
+	// Why this matters: a GPU CG inner loop fires ~9 dispatches per iter
+	// (spmv + dot + cg_alpha + 2×saxpby + dot + cg_beta + saxpby). 100
+	// iters × 3 axes = 2700 dispatches per frame; for Quest 3 90 Hz the
+	// per-dispatch budget is ~4 µs. If the measured overhead is
+	// significantly above that, an ubershader (fused CG iter in one
+	// persistent compute shader with on-GPU convergence check) becomes
+	// necessary. If it's at or below, the modular dispatch is viable.
+	cassie_slang_gpu::CassieSlangGpu gpu;
+	if (!gpu.is_available()) {
+		MESSAGE("[Cassie][SlangDispatch][Bench] local RenderingDevice unavailable — "
+				"skipping. Run without --headless to exercise the GPU path.");
+		return;
+	}
+
+	// Build a representative L_II-shaped tridiagonal SPD CSR. n = 4096
+	// approximates a medium harmonic-deform interior; nnz ≈ 3n.
+	const int n = 4096;
+	cassie_pcg::CSRMatrix A;
+	A.rows = n;
+	A.cols = n;
+	A.row_ptr.resize(n + 1);
+	A.row_ptr[0] = 0;
+	for (int i = 0; i < n; ++i) {
+		if (i > 0) {
+			A.col_idx.push_back(i - 1);
+			A.val.push_back(-1.0);
+		}
+		A.col_idx.push_back(i);
+		A.val.push_back(4.0);
+		if (i < n - 1) {
+			A.col_idx.push_back(i + 1);
+			A.val.push_back(-1.0);
+		}
+		A.row_ptr[i + 1] = int(A.col_idx.size());
+	}
+	const int nnz = int(A.val.size());
+
+	LocalVector<float> values_f;
+	LocalVector<float> x_f;
+	LocalVector<float> y_f;
+	values_f.resize(nnz);
+	x_f.resize(n);
+	y_f.resize(n);
+	for (int i = 0; i < nnz; ++i) {
+		values_f[i] = float(A.val[i]);
+	}
+	for (int i = 0; i < n; ++i) {
+		x_f[i] = float(i) * 0.001f;
+	}
+
+	cassie_slang_gpu::CsrHandle handle = gpu.upload_matrix(n, n,
+			A.row_ptr.ptr(), A.col_idx.ptr(), nnz, values_f.ptr());
+	REQUIRE(handle.is_valid());
+
+	const Time *time = Time::get_singleton();
+	const int M = 100;
+
+	// Warm-up: first dispatch typically pays one-time JIT / pipeline-cache
+	// costs. Discard.
+	for (int i = 0; i < 4; ++i) {
+		gpu.spmv_uploaded(handle, x_f.ptr(), y_f.ptr());
+	}
+
+	// GPU measurement.
+	const uint64_t gpu_t0 = time->get_ticks_usec();
+	for (int i = 0; i < M; ++i) {
+		gpu.spmv_uploaded(handle, x_f.ptr(), y_f.ptr());
+	}
+	const uint64_t gpu_t1 = time->get_ticks_usec();
+	const double gpu_us_per = double(gpu_t1 - gpu_t0) / double(M);
+
+	// CPU measurement using the same Slang CPU dispatch path that
+	// cassie_pcg::spmv routes through.
+	LocalVector<double> x_d;
+	LocalVector<double> y_d;
+	x_d.resize(n);
+	y_d.resize(n);
+	for (int i = 0; i < n; ++i) {
+		x_d[i] = double(x_f[i]);
+	}
+	for (int i = 0; i < 4; ++i) {
+		cassie_pcg::spmv(A, x_d.ptr(), y_d.ptr());
+	}
+	const uint64_t cpu_t0 = time->get_ticks_usec();
+	for (int i = 0; i < M; ++i) {
+		cassie_pcg::spmv(A, x_d.ptr(), y_d.ptr());
+	}
+	const uint64_t cpu_t1 = time->get_ticks_usec();
+	const double cpu_us_per = double(cpu_t1 - cpu_t0) / double(M);
+
+	MESSAGE(vformat(
+			"[Cassie][SlangDispatch][Bench] n=%d nnz=%d  GPU: %.2f us/call (%d iters)  "
+			"CPU: %.2f us/call  ratio=%.2fx  per-frame-budget (2700×) GPU=%.1f ms",
+			n, nnz, gpu_us_per, M, cpu_us_per,
+			gpu_us_per / MAX(cpu_us_per, 1e-3),
+			(gpu_us_per * 2700.0) / 1000.0));
+
+	gpu.free_matrix(handle);
 }
 
 } // namespace TestCassieSlangDispatch

@@ -4,8 +4,10 @@
 #include "cassie_final_stroke.h"
 
 #include "../solver/cassie_pcg.h"
+#include "../solver/slang_dispatch/cassie_slang_gpu.h"
 
 #include "core/math/math_funcs.h"
+#include "core/os/time.h"
 #include "core/object/class_db.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/pair.h"
@@ -882,7 +884,127 @@ Ref<ArrayMesh> CassieProfileMover::get_bound_mesh() const {
 	return mesh;
 }
 
+Dictionary CassieProfileMover::benchmark_gpu_spmv(int p_n, int p_iterations) {
+	Dictionary result;
+
+	cassie_slang_gpu::CassieSlangGpu gpu;
+	if (!gpu.is_available()) {
+		result["available"] = false;
+		return result;
+	}
+
+	// Build a representative tridiagonal SPD CSR. Matches the L_II
+	// stencil shape; nnz ≈ 3n.
+	cassie_pcg::CSRMatrix A;
+	A.rows = p_n;
+	A.cols = p_n;
+	A.row_ptr.resize(p_n + 1);
+	A.row_ptr[0] = 0;
+	for (int i = 0; i < p_n; ++i) {
+		if (i > 0) {
+			A.col_idx.push_back(i - 1);
+			A.val.push_back(-1.0);
+		}
+		A.col_idx.push_back(i);
+		A.val.push_back(4.0);
+		if (i < p_n - 1) {
+			A.col_idx.push_back(i + 1);
+			A.val.push_back(-1.0);
+		}
+		A.row_ptr[i + 1] = int(A.col_idx.size());
+	}
+	const int nnz = int(A.val.size());
+
+	LocalVector<float> values_f;
+	LocalVector<float> x_f;
+	LocalVector<float> y_f;
+	values_f.resize(nnz);
+	x_f.resize(p_n);
+	y_f.resize(p_n);
+	for (int i = 0; i < nnz; ++i) {
+		values_f[i] = float(A.val[i]);
+	}
+	for (int i = 0; i < p_n; ++i) {
+		x_f[i] = float(i) * 0.001f;
+	}
+
+	cassie_slang_gpu::CsrHandle handle = gpu.upload_matrix(p_n, p_n,
+			A.row_ptr.ptr(), A.col_idx.ptr(), nnz, values_f.ptr());
+	if (!handle.is_valid()) {
+		result["available"] = false;
+		result["error"] = "upload_matrix failed";
+		return result;
+	}
+
+	const Time *time = Time::get_singleton();
+
+	// Warm-up.
+	for (int i = 0; i < 4; ++i) {
+		gpu.spmv_uploaded(handle, x_f.ptr(), y_f.ptr());
+	}
+
+	// GPU timing — one-dispatch-per-submit (the architecture we'd have
+	// if we naively swapped cassie_pcg::spmv → GPU per CG iter).
+	const uint64_t gpu_t0 = time->get_ticks_usec();
+	for (int i = 0; i < p_iterations; ++i) {
+		gpu.spmv_uploaded(handle, x_f.ptr(), y_f.ptr());
+	}
+	const uint64_t gpu_t1 = time->get_ticks_usec();
+	const double gpu_us = double(gpu_t1 - gpu_t0) / double(p_iterations);
+
+	// GPU timing — N-dispatches-per-submit batched into a single
+	// command list. This is the upper bound on what command batching
+	// alone can deliver (no ubershader). If per-dispatch incremental
+	// cost is small, batching dispatches into a single submit can hide
+	// the submit+sync fixed overhead.
+	const uint64_t batched_t0 = time->get_ticks_usec();
+	gpu.spmv_batched_benchmark(handle, x_f.ptr(), y_f.ptr(), p_iterations);
+	const uint64_t batched_t1 = time->get_ticks_usec();
+	const double batched_total_us = double(batched_t1 - batched_t0);
+	const double batched_per_dispatch_us = batched_total_us / double(p_iterations);
+
+	// CPU timing (same Slang CPU kernel).
+	LocalVector<double> x_d;
+	LocalVector<double> y_d;
+	x_d.resize(p_n);
+	y_d.resize(p_n);
+	for (int i = 0; i < p_n; ++i) {
+		x_d[i] = double(x_f[i]);
+	}
+	for (int i = 0; i < 4; ++i) {
+		cassie_pcg::spmv(A, x_d.ptr(), y_d.ptr());
+	}
+	const uint64_t cpu_t0 = time->get_ticks_usec();
+	for (int i = 0; i < p_iterations; ++i) {
+		cassie_pcg::spmv(A, x_d.ptr(), y_d.ptr());
+	}
+	const uint64_t cpu_t1 = time->get_ticks_usec();
+	const double cpu_us = double(cpu_t1 - cpu_t0) / double(p_iterations);
+
+	gpu.free_matrix(handle);
+
+	result["available"] = true;
+	result["n"] = p_n;
+	result["nnz"] = nnz;
+	result["gpu_us"] = gpu_us;
+	result["cpu_us"] = cpu_us;
+	result["ratio"] = gpu_us / MAX(cpu_us, 1e-3);
+	// 2700 dispatches per full GPU CG frame (9 kernels × 100 iters × 3 axes).
+	result["frame_ms"] = (gpu_us * 2700.0) / 1000.0;
+	result["batched_total_us"] = batched_total_us;
+	result["batched_per_us"] = batched_per_dispatch_us;
+	// Same 2700 dispatches if they all fit in one command list:
+	// fixed submit+sync cost ≈ (one-shot gpu_us) - (batched_per * 1),
+	// per-dispatch incremental ≈ batched_per_us.
+	result["batched_frame_ms"] = (batched_per_dispatch_us * 2700.0 + gpu_us) / 1000.0;
+	return result;
+}
+
 void CassieProfileMover::_bind_methods() {
+	ClassDB::bind_static_method("CassieProfileMover",
+			D_METHOD("benchmark_gpu_spmv", "n", "iterations"),
+			&CassieProfileMover::benchmark_gpu_spmv,
+			DEFVAL(4096), DEFVAL(100));
 	ClassDB::bind_method(D_METHOD("bind", "patch", "curvenet"),
 			&CassieProfileMover::bind);
 	ClassDB::bind_method(D_METHOD("deform"), &CassieProfileMover::deform);

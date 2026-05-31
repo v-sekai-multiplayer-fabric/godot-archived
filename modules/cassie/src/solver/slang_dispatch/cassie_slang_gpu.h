@@ -38,6 +38,39 @@ enum Kernel {
 	KERNEL_COUNT,
 };
 
+// Persistent upload handle for a CSR matrix. The matrix-shaped buffers
+// (params UBO + row_ptr + col_idx + values SSBOs) live on the GPU for
+// the handle's lifetime; the dispatch path that consumes a CsrHandle
+// only uploads x and downloads y per call. Use for inner-loop CG
+// dispatches where the matrix is reused N times per frame.
+//
+// Ownership: the CassieSlangGpu instance that produced the handle. Call
+// `free_matrix` before destroying the CassieSlangGpu, OR let the
+// CassieSlangGpu destructor sweep all live handles. Reusing a freed
+// handle is undefined.
+struct CsrHandle {
+	RID b_params;
+	RID b_row_ptr;
+	RID b_col_idx;
+	RID b_values;
+	// Persistent scratch buffers for x (input) and y (output) of
+	// spmv_uploaded — allocated once at upload_matrix time, reused
+	// across every dispatch via buffer_update / buffer_get_data. Avoids
+	// the storage_buffer_create alloc churn that dominated per-call
+	// dispatch cost on the first cut (539 µs → expected ~50 µs on
+	// RTX 3090; see ENG-61 follow-up).
+	RID b_x_scratch;
+	RID b_y_scratch;
+	// Uniform set built once and reused — uniform_set_create per call
+	// was another non-trivial overhead.
+	RID uniform_set_spmv;
+	int rows = 0;
+	int cols = 0;
+	int nnz = 0;
+
+	bool is_valid() const { return b_params.is_valid(); }
+};
+
 class CassieSlangGpu {
 public:
 	CassieSlangGpu();
@@ -47,15 +80,45 @@ public:
 
 	// y = A · x, sparse, float32, CSR layout. row_ptr length rows + 1;
 	// col_idx and values length nnz; x length cols; y length rows.
-	// Allocates and frees the storage buffers per call — no persistent
-	// matrix upload yet (deferred follow-up). Returns false if GPU is
-	// unavailable or any dispatch step fails; caller falls back to CPU.
+	// Allocates and frees ALL buffers per call — convenient for one-shot
+	// use, wasteful for inner-loop CG. For CG, use upload_matrix +
+	// spmv_uploaded instead.
 	bool spmv(int p_rows, int p_cols,
 			const int32_t *p_row_ptr,
 			const int32_t *p_col_idx, int p_nnz,
 			const float *p_values,
 			const float *p_x,
 			float *r_y);
+
+	// Upload a CSR matrix's params UBO + row_ptr/col_idx/values SSBOs
+	// to the GPU and return a handle for repeated dispatch. Returns an
+	// invalid handle if GPU is unavailable or any allocation fails.
+	CsrHandle upload_matrix(int p_rows, int p_cols,
+			const int32_t *p_row_ptr,
+			const int32_t *p_col_idx, int p_nnz,
+			const float *p_values);
+
+	// Release the GPU buffers backing a handle. Idempotent — invalid
+	// handles are no-ops. Zeros the handle's RIDs.
+	void free_matrix(CsrHandle &r_handle);
+
+	// y = A · x using a pre-uploaded matrix. Only x is uploaded and y
+	// is downloaded per call; A's three SSBOs + params UBO are reused.
+	// p_x length must equal handle.cols; r_y length must equal
+	// handle.rows. Returns false on dispatch failure.
+	bool spmv_uploaded(const CsrHandle &p_handle,
+			const float *p_x, float *r_y);
+
+	// Dispatch p_count repeated SPMVs in a single compute list, one
+	// submit, one sync. Each iter writes y back to x for the next
+	// iter (so this computes y = A^p_count · x). The point of the
+	// method is NOT correctness — it's purely a microbenchmark for
+	// measuring per-dispatch incremental cost vs the fixed
+	// submit+sync overhead. If per-dispatch cost in a batched list
+	// is small, command batching is a viable substitute for an
+	// ubershader. p_iterations >= 1.
+	bool spmv_batched_benchmark(const CsrHandle &p_handle,
+			const float *p_x, float *r_y, int p_iterations);
 
 	// dst[i] = alpha * x[i] + beta * y[i]
 	bool saxpby(int p_n, float p_alpha, float p_beta,

@@ -128,6 +128,26 @@ public:
 	CassieProfileMover();
 	~CassieProfileMover();
 
+	// Microbenchmark: build a representative tridiagonal SPD CSR of size
+	// p_n, upload to GPU once, time p_iterations of spmv_uploaded
+	// dispatches and the same count of CPU `cassie_pcg::spmv` calls,
+	// return per-call timings. Used to decide whether a CG-iter
+	// ubershader is required: at 90 Hz Quest 3 the per-dispatch budget
+	// is ~4 µs (2700 dispatches per frame for a full GPU CG). If gpu_us
+	// >> 4, modular dispatch can't make budget.
+	//
+	// Returns a Dictionary with keys:
+	//   "available" : bool   — false means no local RD, skip the rest
+	//   "n"         : int    — matrix size used
+	//   "nnz"       : int    — nonzero count
+	//   "gpu_us"    : float  — per-call GPU spmv_uploaded µs (avg)
+	//   "cpu_us"    : float  — per-call CPU cassie_pcg::spmv µs (avg)
+	//   "ratio"     : float  — gpu_us / cpu_us
+	//   "frame_ms"  : float  — projected GPU dispatch time per frame
+	//                          assuming 2700 dispatches (9 kernels × 100
+	//                          iters × 3 axes)
+	static Dictionary benchmark_gpu_spmv(int p_n = 4096, int p_iterations = 100);
+
 	// Bind to a (patch, curvenet) pair. Snapshots mesh + curvenet positions,
 	// samples curves, computes per-vertex IDW weights.
 	void bind(const Ref<CassieSurfacePatch> &p_patch,

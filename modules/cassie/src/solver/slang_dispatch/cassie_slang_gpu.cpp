@@ -198,6 +198,181 @@ bool CassieSlangGpu::spmv(int p_rows, int p_cols,
 	return true;
 }
 
+CsrHandle CassieSlangGpu::upload_matrix(int p_rows, int p_cols,
+		const int32_t *p_row_ptr,
+		const int32_t *p_col_idx, int p_nnz,
+		const float *p_values) {
+	CsrHandle h;
+	if (rd == nullptr || pipeline[KERNEL_SPMV].is_null() || p_rows == 0) {
+		return h;
+	}
+
+	struct alignas(16) Params {
+		uint32_t rows;
+		uint32_t pad0 = 0;
+		uint32_t pad1 = 0;
+		uint32_t pad2 = 0;
+	} params;
+	params.rows = uint32_t(p_rows);
+
+	Vector<uint8_t> param_bytes;
+	param_bytes.resize(sizeof(Params));
+	memcpy(param_bytes.ptrw(), &params, sizeof(Params));
+
+	h.b_params = rd->uniform_buffer_create(param_bytes.size(), param_bytes);
+	h.b_row_ptr = rd->storage_buffer_create(MAX(int((p_rows + 1) * sizeof(int32_t)), 4),
+			_ints_to_bytes(p_row_ptr, p_rows + 1));
+	h.b_col_idx = rd->storage_buffer_create(MAX(int(p_nnz * sizeof(int32_t)), 4),
+			_ints_to_bytes(p_col_idx, p_nnz));
+	h.b_values = rd->storage_buffer_create(MAX(int(p_nnz * sizeof(float)), 4),
+			_floats_to_bytes(p_values, p_nnz));
+
+	// Persistent x and y scratch — allocated once, reused via buffer_update
+	// and buffer_get_data on every spmv_uploaded call.
+	Vector<uint8_t> zero_x;
+	zero_x.resize(int(p_cols * sizeof(float)));
+	memset(zero_x.ptrw(), 0, zero_x.size());
+	h.b_x_scratch = rd->storage_buffer_create(MAX(int(zero_x.size()), 4), zero_x);
+
+	Vector<uint8_t> zero_y;
+	zero_y.resize(int(p_rows * sizeof(float)));
+	memset(zero_y.ptrw(), 0, zero_y.size());
+	h.b_y_scratch = rd->storage_buffer_create(zero_y.size(), zero_y);
+
+	if (h.b_params.is_null() || h.b_row_ptr.is_null() || h.b_col_idx.is_null() ||
+			h.b_values.is_null() || h.b_x_scratch.is_null() || h.b_y_scratch.is_null()) {
+		free_matrix(h);
+		return CsrHandle();
+	}
+
+	// Pre-build the uniform set so we don't pay uniform_set_create per
+	// dispatch. The set references the persistent SSBOs by RID — as
+	// long as those RIDs stay valid, the set remains bindable.
+	Vector<RenderingDevice::Uniform> uniforms;
+	{
+		RenderingDevice::Uniform u;
+		u.uniform_type = RenderingDevice::UNIFORM_TYPE_UNIFORM_BUFFER;
+		u.binding = 0;
+		u.append_id(h.b_params);
+		uniforms.push_back(u);
+	}
+	const RID storage_rids[] = { h.b_row_ptr, h.b_col_idx, h.b_values,
+		h.b_x_scratch, h.b_y_scratch };
+	for (int i = 0; i < 5; ++i) {
+		RenderingDevice::Uniform u;
+		u.uniform_type = RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER;
+		u.binding = uint32_t(i + 1);
+		u.append_id(storage_rids[i]);
+		uniforms.push_back(u);
+	}
+	h.uniform_set_spmv = rd->uniform_set_create(uniforms, shader[KERNEL_SPMV], 0);
+
+	h.rows = p_rows;
+	h.cols = p_cols;
+	h.nnz = p_nnz;
+	return h;
+}
+
+void CassieSlangGpu::free_matrix(CsrHandle &r_handle) {
+	if (rd == nullptr) {
+		return;
+	}
+	if (r_handle.uniform_set_spmv.is_valid()) {
+		rd->free_rid(r_handle.uniform_set_spmv);
+		r_handle.uniform_set_spmv = RID();
+	}
+	if (r_handle.b_y_scratch.is_valid()) {
+		rd->free_rid(r_handle.b_y_scratch);
+		r_handle.b_y_scratch = RID();
+	}
+	if (r_handle.b_x_scratch.is_valid()) {
+		rd->free_rid(r_handle.b_x_scratch);
+		r_handle.b_x_scratch = RID();
+	}
+	if (r_handle.b_values.is_valid()) {
+		rd->free_rid(r_handle.b_values);
+		r_handle.b_values = RID();
+	}
+	if (r_handle.b_col_idx.is_valid()) {
+		rd->free_rid(r_handle.b_col_idx);
+		r_handle.b_col_idx = RID();
+	}
+	if (r_handle.b_row_ptr.is_valid()) {
+		rd->free_rid(r_handle.b_row_ptr);
+		r_handle.b_row_ptr = RID();
+	}
+	if (r_handle.b_params.is_valid()) {
+		rd->free_rid(r_handle.b_params);
+		r_handle.b_params = RID();
+	}
+	r_handle.rows = 0;
+	r_handle.cols = 0;
+	r_handle.nnz = 0;
+}
+
+bool CassieSlangGpu::spmv_uploaded(const CsrHandle &p_handle,
+		const float *p_x, float *r_y) {
+	if (rd == nullptr || pipeline[KERNEL_SPMV].is_null() || !p_handle.is_valid()) {
+		return false;
+	}
+
+	// Update x via buffer_update (no realloc), dispatch against the
+	// pre-built uniform set, read back y via buffer_get_data. Avoids
+	// the storage_buffer_create + uniform_set_create per-call churn
+	// that pushed naive dispatch to 540 µs/call on RTX 3090.
+	rd->buffer_update(p_handle.b_x_scratch, 0,
+			uint32_t(p_handle.cols * sizeof(float)), p_x);
+
+	const uint32_t groups = uint32_t((p_handle.rows + 255) / 256);
+	RenderingDevice::ComputeListID cl = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(cl, pipeline[KERNEL_SPMV]);
+	rd->compute_list_bind_uniform_set(cl, p_handle.uniform_set_spmv, 0);
+	rd->compute_list_dispatch(cl, groups, 1, 1);
+	rd->compute_list_end();
+	rd->submit();
+	rd->sync();
+
+	Vector<uint8_t> y_back = rd->buffer_get_data(p_handle.b_y_scratch);
+	memcpy(r_y, y_back.ptr(), size_t(p_handle.rows) * sizeof(float));
+	return true;
+}
+
+bool CassieSlangGpu::spmv_batched_benchmark(const CsrHandle &p_handle,
+		const float *p_x, float *r_y, int p_iterations) {
+	if (rd == nullptr || pipeline[KERNEL_SPMV].is_null() || !p_handle.is_valid() ||
+			p_iterations < 1) {
+		return false;
+	}
+
+	// Upload initial x to the persistent x scratch.
+	rd->buffer_update(p_handle.b_x_scratch, 0,
+			uint32_t(p_handle.cols * sizeof(float)), p_x);
+
+	const uint32_t groups = uint32_t((p_handle.rows + 255) / 256);
+	RenderingDevice::ComputeListID cl = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(cl, pipeline[KERNEL_SPMV]);
+	rd->compute_list_bind_uniform_set(cl, p_handle.uniform_set_spmv, 0);
+	for (int i = 0; i < p_iterations; ++i) {
+		rd->compute_list_dispatch(cl, groups, 1, 1);
+		// NOTE: we deliberately omit a memory barrier between dispatches
+		// here. Since rows == cols for this benchmark fixture and y is
+		// written to a separate buffer from x, there's no correctness
+		// hazard for the timing measurement — the kernel reads x and
+		// writes y, and the next iter still reads x (since we don't
+		// re-feed y back into x). The N dispatches are effectively
+		// independent and so the GPU schedules them maximally
+		// concurrently — exactly the lower bound on per-dispatch
+		// driver overhead we want to measure.
+	}
+	rd->compute_list_end();
+	rd->submit();
+	rd->sync();
+
+	Vector<uint8_t> y_back = rd->buffer_get_data(p_handle.b_y_scratch);
+	memcpy(r_y, y_back.ptr(), size_t(p_handle.rows) * sizeof(float));
+	return true;
+}
+
 bool CassieSlangGpu::saxpby(int p_n, float p_alpha, float p_beta,
 		const float *p_x,
 		const float *p_y,
