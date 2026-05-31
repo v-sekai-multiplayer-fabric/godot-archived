@@ -368,3 +368,28 @@
                   \texttt{LDLT}) in favor of in-tree primitives;
                   \texttt{thirdparty/eigen} stays for other modules.}
 }
+
+% =============================================================================
+% MAS preconditioner port (ENG-62)
+% =============================================================================
+
+@article{wu2022mas,
+  author    = {Wu, Botao and Wang, Zhendong and Wang, Huamin},
+  title     = {A {GPU-Based} Multilevel Additive {Schwarz} Preconditioner
+               for Cloth and Deformable Body Simulation},
+  journal   = {ACM Trans. Graph.},
+  volume    = {41},
+  number    = {4},
+  articleno = {63},
+  pages     = {1--14},
+  year      = {2022},
+  doi       = {10.1145/3528223.3530085},
+  url       = {https://wanghmin.github.io/publication/wu-2022-gbm/Wu-2022-GBM.pdf},
+  note      = {Multilevel additive Schwarz (MAS) preconditioner for
+                ill-conditioned cloth and deformable-body PCG. Source
+                of the algorithm CASSIE ports in
+                \texttt{modules/cassie/lean/CassieAvbd/MasPreconditioner.lean}
+                + \texttt{modules/cassie/src/solver/slang_dispatch/cassie_mas_gpu.\{h,cpp\}}.
+                Reports 4x PCG speedup over Jacobi on cloth meshes
+                76K--467K vertices. Linear ENG-62.}
+}
