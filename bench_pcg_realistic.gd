@@ -172,11 +172,20 @@ func _init():
 			print("  size p50=%d  p90=%d  max=%d" % [
 					p50, p90, sizes[sizes.size() - 1]])
 
-	# CPU mover.deform() takes ~18s on this character fixture (1589 iters
-	# across 3 sequential axis solves). Skipped — the compare_* methods
-	# below run a single 100-iter solve on the same L_II in ~300ms total
-	# and give us the comparison data the bench is actually for.
-	var deformed_mesh : ArrayMesh = null
+	# Real deform() wall time — the realtime gate. CPU path is ~18s; the
+	# GPU Jacobi3 path now lives inside CassieProfileMoverHarmonic and
+	# kicks in whenever a RenderingDevice is available. The deform() call
+	# below is what feature work like Blender round-trip actually
+	# exercises — synthetic compare_* solves below are for tracking
+	# ENG-63 progress on the MAS path, not the production path.
+	var t0_deform : int = Time.get_ticks_usec()
+	var deformed_mesh : ArrayMesh = mover.deform()
+	var dt_deform_ms : float = (Time.get_ticks_usec() - t0_deform) / 1000.0
+	print("Deform wall time: %.2f ms" % dt_deform_ms)
+	if dt_deform_ms < 35.0:
+		print("  REALTIME GATE: PASS (<35 ms)")
+	else:
+		print("  REALTIME GATE: FAIL (>=35 ms)")
 
 	# Apples-to-apples CPU vs GPU on the REAL L_II this bound mover
 	# already holds. compare_cpu_gpu_solve uses the same matrix + diag
@@ -225,10 +234,11 @@ func _init():
 		print("compare_jacobi_mas_solve unavailable: %s" %
 				str(mas.get("error", "no RD")))
 
-	# Export the CPU-deformed mesh so Blender can pick it up for
-	# numerical + visual diff in pass B of the round-trip.
+	# Export the deformed mesh so Blender can pick it up for visual
+	# round-trip. Path is GPU Jacobi3 when an RD is available, CPU PCG
+	# fallback otherwise — the harmonic_impl branches on it internally.
 	if deformed_mesh != null:
-		var out_path := "deformed_cpu.glb"
+		var out_path := "deformed_gpu.glb"
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
 		var inst := MeshInstance3D.new()
