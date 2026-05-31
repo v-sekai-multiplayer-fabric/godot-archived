@@ -1062,9 +1062,10 @@ Dictionary CassieProfileMover::benchmark_gpu_pcg_solve(int p_n, int p_max_iter) 
 		diag_inv_f[i] = float(diag_inv_d[i]);
 	}
 
+	const float tol_sq = 1e-16f; // (1e-8)² for ||r||² < tol²
 	cassie_slang_gpu::CassieSlangGpu::CgPcgHandle handle = gpu.upload_cg_state(
 			p_n, A.row_ptr.ptr(), A.col_idx.ptr(), nnz,
-			values_f.ptr(), diag_inv_f.ptr(), b_f.ptr());
+			values_f.ptr(), diag_inv_f.ptr(), b_f.ptr(), tol_sq);
 	if (!handle.is_valid()) {
 		result["available"] = false;
 		result["error"] = "upload_cg_state failed";
@@ -1078,9 +1079,13 @@ Dictionary CassieProfileMover::benchmark_gpu_pcg_solve(int p_n, int p_max_iter) 
 	x_out_f.resize(p_n);
 	gpu.solve_sparse_gpu(handle, x_f.ptr(), 1, x_out_f.ptr());
 
-	// GPU timing — one full p_max_iter solve, one submit, one sync.
+	// GPU timing — fixed-iter constant-work design: one submit, one sync,
+	// no convergence branching. End-of-solve check_residual writes
+	// final ||r||² for caller observability.
+	float gpu_residual = 0.0f;
 	const uint64_t gpu_t0 = time->get_ticks_usec();
-	const bool ok = gpu.solve_sparse_gpu(handle, x_f.ptr(), p_max_iter, x_out_f.ptr());
+	const bool ok = gpu.solve_sparse_gpu(handle, x_f.ptr(), p_max_iter,
+			x_out_f.ptr(), &gpu_residual);
 	const uint64_t gpu_t1 = time->get_ticks_usec();
 	const double gpu_solve_ms = double(gpu_t1 - gpu_t0) / 1000.0;
 	if (!ok) {
@@ -1110,8 +1115,10 @@ Dictionary CassieProfileMover::benchmark_gpu_pcg_solve(int p_n, int p_max_iter) 
 	result["nnz"] = nnz;
 	result["max_iter"] = p_max_iter;
 	result["gpu_solve_ms"] = gpu_solve_ms;
+	result["gpu_residual"] = double(gpu_residual);
 	result["cpu_solve_ms"] = cpu_solve_ms;
 	result["cpu_iters"] = cpu_iters;
+	result["cpu_residual"] = residual;
 	result["ratio"] = gpu_solve_ms / MAX(cpu_solve_ms, 1e-3);
 	result["per_iter_gpu_us"] = gpu_solve_ms * 1000.0 / double(p_max_iter);
 	return result;

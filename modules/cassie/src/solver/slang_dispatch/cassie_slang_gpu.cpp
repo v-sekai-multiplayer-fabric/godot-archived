@@ -7,6 +7,7 @@
 // the SCons builder rewrites `.` → `_` for C-identifier safety.
 #include "../../../thirdparty/avbd/cg_pcg.alpha_update.spv.gen.h"
 #include "../../../thirdparty/avbd/cg_pcg.beta_update.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg.check_residual.spv.gen.h"
 #include "../../../thirdparty/avbd/cg_pcg.dot_p_ap.spv.gen.h"
 #include "../../../thirdparty/avbd/cg_pcg.dot_r_z.spv.gen.h"
 #include "../../../thirdparty/avbd/cg_pcg.init.spv.gen.h"
@@ -90,6 +91,7 @@ CassieSlangGpu::CassieSlangGpu() {
 		{ cg_pcg_dot_r_z_spv,         cg_pcg_dot_r_z_spv_size,         "cassie_slang_gpu_cg_dot_r_z" },
 		{ cg_pcg_beta_update_spv,     cg_pcg_beta_update_spv_size,     "cassie_slang_gpu_cg_beta_update" },
 		{ cg_pcg_p_update_spv,        cg_pcg_p_update_spv_size,        "cassie_slang_gpu_cg_p_update" },
+		{ cg_pcg_check_residual_spv,  cg_pcg_check_residual_spv_size,  "cassie_slang_gpu_cg_check_residual" },
 	};
 
 	for (int i = 0; i < KERNEL_COUNT; ++i) {
@@ -485,7 +487,7 @@ CassieSlangGpu::CgPcgHandle CassieSlangGpu::upload_cg_state(int p_rows,
 		const int32_t *p_col_idx, int p_nnz,
 		const float *p_values,
 		const float *p_diag_inv,
-		const float *p_b) {
+		const float *p_b, float p_tol_sq) {
 	CgPcgHandle h;
 	if (rd == nullptr || pipeline[KERNEL_CG_INIT].is_null() || p_rows == 0) {
 		return h;
@@ -498,6 +500,7 @@ CassieSlangGpu::CgPcgHandle CassieSlangGpu::upload_cg_state(int p_rows,
 		uint32_t pad2 = 0;
 	} params;
 	params.rows = uint32_t(p_rows);
+	(void)p_tol_sq; // constant-work design: tol no longer drives the kernel
 
 	Vector<uint8_t> param_bytes;
 	param_bytes.resize(sizeof(CgPcgParams));
@@ -526,10 +529,10 @@ CassieSlangGpu::CgPcgHandle CassieSlangGpu::upload_cg_state(int p_rows,
 	h.b_p  = rd->storage_buffer_create(zero_rows.size(), zero_rows);
 	h.b_ap = rd->storage_buffer_create(zero_rows.size(), zero_rows);
 
-	// scalars: 8 floats — [rz_hi, rz_lo, pAp_hi, pAp_lo, alpha, -alpha,
-	// beta_or_rz_new_hi, rz_new_lo]
+	// scalars: 10 floats — [rz_hi, rz_lo, pAp_hi, pAp_lo, alpha, -alpha,
+	// beta_or_rz_new_hi, rz_new_lo, converged_flag, residual_norm2]
 	Vector<uint8_t> zero_scalars;
-	zero_scalars.resize(8 * sizeof(float));
+	zero_scalars.resize(10 * sizeof(float));
 	memset(zero_scalars.ptrw(), 0, zero_scalars.size());
 	h.b_scalars = rd->storage_buffer_create(zero_scalars.size(), zero_scalars);
 
@@ -550,6 +553,8 @@ CassieSlangGpu::CgPcgHandle CassieSlangGpu::upload_cg_state(int p_rows,
 	// CgUbershader.lean source (the entry point bodies grep "params" →
 	// 0, "rowPtr" → 1, ..., "scalars" → 11). If the Lean kernel changes,
 	// the mask here MUST follow — there's no auto-reflection yet.
+	// Per-pipeline binding masks under the constant-work design
+	// (no earlyExitGuard; per-iter entries don't read scalars[8]).
 	static constexpr uint32_t bind_mask_init           = 0b0000'0011'1111'1111u; // 0-9
 	static constexpr uint32_t bind_mask_spmv_p_to_ap   = 0b0000'0110'0000'1111u; // 0,1,2,3,9,10
 	static constexpr uint32_t bind_mask_dot_p_ap       = 0b0000'1110'0000'0001u; // 0,9,10,11
@@ -560,18 +565,19 @@ CassieSlangGpu::CgPcgHandle CassieSlangGpu::upload_cg_state(int p_rows,
 	static constexpr uint32_t bind_mask_dot_r_z        = 0b0000'1001'1000'0001u; // 0,7,8,11
 	static constexpr uint32_t bind_mask_beta_update    = 0b0000'1000'0000'0000u; // 11
 	static constexpr uint32_t bind_mask_p_update       = 0b0000'1011'0000'0001u; // 0,8,9,11
-	const uint32_t bind_masks[10] = {
+	static constexpr uint32_t bind_mask_check_residual = 0b0000'1000'1000'0001u; // 0,7,11
+	const uint32_t bind_masks[11] = {
 		bind_mask_init, bind_mask_spmv_p_to_ap, bind_mask_dot_p_ap,
 		bind_mask_alpha_update, bind_mask_x_axpy_p,
 		bind_mask_r_axpy_neg_ap, bind_mask_jacobi_z, bind_mask_dot_r_z,
-		bind_mask_beta_update, bind_mask_p_update,
+		bind_mask_beta_update, bind_mask_p_update, bind_mask_check_residual,
 	};
 	// Binding b → RID + uniform_type. Index by binding number.
 	const RID bind_rids[12] = {
 		h.b_params, h.b_row_ptr, h.b_col_idx, h.b_values, h.b_diag_inv,
 		h.b_rhs, h.b_x, h.b_r, h.b_z, h.b_p, h.b_ap, h.b_scalars,
 	};
-	for (int k = 0; k < 10; ++k) {
+	for (int k = 0; k < 11; ++k) {
 		Vector<RenderingDevice::Uniform> uniforms;
 		const uint32_t mask = bind_masks[k];
 		for (int b = 0; b < 12; ++b) {
@@ -605,7 +611,7 @@ void CassieSlangGpu::free_cg_state(CgPcgHandle &r_handle) {
 	if (rd == nullptr) {
 		return;
 	}
-	for (int i = 0; i < 10; ++i) {
+	for (int i = 0; i < 11; ++i) {
 		if (r_handle.uniform_sets[i].is_valid()) {
 			rd->free_rid(r_handle.uniform_sets[i]);
 		}
@@ -625,7 +631,8 @@ void CassieSlangGpu::free_cg_state(CgPcgHandle &r_handle) {
 }
 
 bool CassieSlangGpu::solve_sparse_gpu(const CgPcgHandle &p_handle,
-		const float *p_x_initial, int p_max_iter, float *r_x_out) {
+		const float *p_x_initial, int p_max_iter, float *r_x_out,
+		float *r_residual) {
 	if (rd == nullptr || !p_handle.is_valid() || p_max_iter < 1) {
 		return false;
 	}
@@ -635,6 +642,14 @@ bool CassieSlangGpu::solve_sparse_gpu(const CgPcgHandle &p_handle,
 	// Upload the initial guess to x.
 	rd->buffer_update(p_handle.b_x, 0,
 			uint32_t(rows * sizeof(float)), p_x_initial);
+
+	// Reset scalars[9] (residual) so the end-of-solve check_residual
+	// writes a fresh value rather than reading whatever the previous
+	// solve left there. scalars[8] is reserved (no flag in
+	// constant-work design) but cleared too for tidiness.
+	const float zero_pair[2] = { 0.0f, 0.0f };
+	rd->buffer_update(p_handle.b_scalars, uint32_t(8 * sizeof(float)),
+			sizeof(zero_pair), zero_pair);
 
 	const uint32_t per_row_groups = uint32_t((rows + 255) / 256);
 
@@ -705,12 +720,26 @@ bool CassieSlangGpu::solve_sparse_gpu(const CgPcgHandle &p_handle,
 		rd->compute_list_add_barrier(cl);
 	}
 
+	// One end-of-solve residual check for caller observability —
+	// constant-work design (see REFERENCES.bib @maccarthaigh_constant_work):
+	// the iter loop runs a fixed N regardless of convergence, and the
+	// residual is reported rather than acted upon. Caller decides
+	// whether to increase max_iter on subsequent solves.
+	cg_dispatch(KERNEL_CG_CHECK_RESIDUAL, dot_groups);
+	rd->compute_list_add_barrier(cl);
+
 	rd->compute_list_end();
 	rd->submit();
 	rd->sync();
 
 	Vector<uint8_t> x_back = rd->buffer_get_data(p_handle.b_x);
 	memcpy(r_x_out, x_back.ptr(), size_t(rows) * sizeof(float));
+
+	if (r_residual) {
+		Vector<uint8_t> scalars_back = rd->buffer_get_data(p_handle.b_scalars);
+		const float *sc = reinterpret_cast<const float *>(scalars_back.ptr());
+		*r_residual = sc[9];
+	}
 	return true;
 }
 

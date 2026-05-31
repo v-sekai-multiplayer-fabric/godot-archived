@@ -34,7 +34,11 @@ Slang kernels via cassie_slang_dispatch.
 `scalars[4]`    = alpha (from cg_alpha)
 `scalars[5]`    = -alpha (from cg_alpha, for x += α·p / r -= α·Ap fused)
 `scalars[6]`    = beta (from cg_beta)
-`scalars[7]`    = residual_norm2 (for convergence check, optional)
+`scalars[7]`    = (scratch for rz_new_lo; rolled into scalars[1] by beta_update)
+`scalars[8]`    = (reserved)
+`scalars[9]`    = ||r||² written by the single end-of-solve check_residual
+                  dispatch — for caller observability only, not consumed
+                  by any other kernel
 
 ## Entry points (the C++ side dispatches them in this order per CG iter)
 
@@ -139,6 +143,13 @@ private def paramsStruct : SlangStructDecl :=
   , fields :=
       [ ⟨"rows", .scalar .uint, Semantic.none, none, none, .qIn⟩ ] }
 
+-- The ubershader follows a constant-work architecture: every solve
+-- records the same fixed N iters; no early-exit, no convergence
+-- branching. See REFERENCES.bib @maccarthaigh_constant_work for the
+-- pattern's reliability properties. check_residual fires once at the
+-- end of the iter loop for observability only — the per-iter entries
+-- never read scalars[8].
+
 private def globals : List SlangBinding :=
   [ ⟨"params",   .const "CgPcgParams",       Semantic.none, some 0,  some 0, .qIn⟩
   , ⟨"rowPtr",   .roBuf (.scalar .int),      Semantic.none, some 1,  some 0, .qIn⟩
@@ -226,8 +237,16 @@ private def alphaUpdateEntry : SlangFunctionDecl :=
       , .declInit (.scalar .float) "pAp"
           (.bin "+" (.index (.var "scalars") (.litUint 2))
                     (.index (.var "scalars") (.litUint 3)))
+      -- Once CG has converged, both rz and pAp drop to zero. Under
+      -- the constant-work design we keep iterating past convergence,
+      -- so the divide must be guarded: alpha = (pAp > 0) ? rz/pAp : 0.
+      -- alpha = 0 means subsequent x/r updates apply zero delta —
+      -- the iterate stays put without NaN polluting r (which the
+      -- end-of-solve check_residual reads).
       , .declInit (.scalar .float) "alpha"
-          (.bin "/" (.var "rz") (.var "pAp"))
+          (.ternary (.bin ">" (.var "pAp") (.litFloat 0.0))
+                    (.bin "/" (.var "rz") (.var "pAp"))
+                    (.litFloat 0.0))
       , .assign (.index (.var "scalars") (.litUint 4)) (.var "alpha")
       , .assign (.index (.var "scalars") (.litUint 5))
           (.un "-" (.var "alpha"))
@@ -374,6 +393,64 @@ private def dotPApEntry : SlangFunctionDecl :=
 private def dotRZEntry : SlangFunctionDecl :=
   buildDotReduceEntry "dot_r_z" "r" "z" 6
 
+/-- Single-workgroup df32 reduce of r·r, write the collapsed fp32 result
+    to scalars[9]. Dispatched ONCE at the end of solve_sparse_gpu so the
+    caller can observe the final ||r||² — does not influence the iter
+    loop, which runs a fixed N iters under the constant-work design. -/
+private def checkResidualEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "check_residual"
+  , params := [⟨"tid", .vec .uint 3, .svGroupThreadId, none, none, .qIn⟩]
+  , body   :=
+      -- Single call at end of solve_sparse_gpu. Writes ||r||² to
+      -- scalars[9] for the caller to observe convergence quality.
+      -- No tol_sq compare or flag write — the constant-work design
+      -- doesn't act on convergence, only reports it.
+      [ .declInit uintTy "t"      (.member (.var "tid") "x")
+      , .declInit uintTy "stride" (.litUint 256)
+      , .declInit floatTy "acc_hi" (.litFloat 0.0)
+      , .declInit floatTy "acc_lo" (.litFloat 0.0)
+      , .declInit uintTy "i" (.var "t")
+      , .whileLoop (.bin "<" (.var "i") (.member (.var "params") "rows"))
+          [ .declare floatTy "p_hi" none
+          , .declare floatTy "p_lo" none
+          , .expr (.call "two_prod"
+              [ .index (.var "r") (.var "i")
+              , .index (.var "r") (.var "i")
+              , .var "p_hi", .var "p_lo" ])
+          , .declare floatTy "new_hi" none
+          , .declare floatTy "new_lo" none
+          , .expr (.call "df_add"
+              [ .var "acc_hi", .var "acc_lo", .var "p_hi", .var "p_lo"
+              , .var "new_hi", .var "new_lo" ])
+          , .assign (.var "acc_hi") (.var "new_hi")
+          , .assign (.var "acc_lo") (.var "new_lo")
+          , .assign (.var "i") (.bin "+" (.var "i") (.var "stride")) ]
+      , .assign (.index (.var "s_hi") (.var "t")) (.var "acc_hi")
+      , .assign (.index (.var "s_lo") (.var "t")) (.var "acc_lo")
+      , .expr (.call "GroupMemoryBarrierWithGroupSync" [])
+      , .declInit uintTy "step" (.litUint 128)
+      , .whileLoop (.bin ">" (.var "step") (.litUint 0))
+          [ .ifNoElse (.bin "<" (.var "t") (.var "step"))
+              [ .declare floatTy "new_hi" none
+              , .declare floatTy "new_lo" none
+              , .expr (.call "df_add"
+                  [ .index (.var "s_hi") (.var "t")
+                  , .index (.var "s_lo") (.var "t")
+                  , .index (.var "s_hi") (.bin "+" (.var "t") (.var "step"))
+                  , .index (.var "s_lo") (.bin "+" (.var "t") (.var "step"))
+                  , .var "new_hi", .var "new_lo" ])
+              , .assign (.index (.var "s_hi") (.var "t")) (.var "new_hi")
+              , .assign (.index (.var "s_lo") (.var "t")) (.var "new_lo") ]
+          , .expr (.call "GroupMemoryBarrierWithGroupSync" [])
+          , .assign (.var "step") (.bin ">>" (.var "step") (.litUint 1)) ]
+      , .ifNoElse (.bin "==" (.var "t") (.litUint 0))
+          [ .declInit floatTy "rr"
+              (.bin "+" (.index (.var "s_hi") (.litUint 0))
+                        (.index (.var "s_lo") (.litUint 0)))
+          , .assign (.index (.var "scalars") (.litUint 9)) (.var "rr") ]
+      , .ret none ] }
+
 /-- p[i] = z[i] + beta · p[i]. Reads beta from scalars[6]. -/
 private def pUpdateEntry : SlangFunctionDecl :=
   { attrs  := [.shaderCompute, .numthreads 256 1 1]
@@ -409,14 +486,15 @@ def shader : SlangShaderModule :=
       , jacobiZEntry
       , dotRZEntry
       , betaUpdateEntry
-      , pUpdateEntry ] }
+      , pUpdateEntry
+      , checkResidualEntry ] }
 
 example : shader.entryPointNames =
     [ "init", "spmv_p_to_ap", "dot_p_ap", "alpha_update", "x_axpy_p",
       "r_axpy_neg_ap", "jacobi_z", "dot_r_z", "beta_update",
-      "p_update" ] := by
+      "p_update", "check_residual" ] := by
   native_decide
 
-example : shader.entryPoints.length = 10 := by native_decide
+example : shader.entryPoints.length = 11 := by native_decide
 
 end CassieAvbd.CgUbershader

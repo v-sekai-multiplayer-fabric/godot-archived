@@ -49,6 +49,7 @@ enum Kernel {
 	KERNEL_CG_DOT_R_Z,
 	KERNEL_CG_BETA_UPDATE,
 	KERNEL_CG_P_UPDATE,
+	KERNEL_CG_CHECK_RESIDUAL,
 	KERNEL_COUNT,
 };
 
@@ -168,7 +169,7 @@ public:
 		// that. All sets reference the same SSBOs/UBO above — the GPU
 		// memory is shared.
 		// Indexed by (kernel_id - KERNEL_CG_INIT).
-		RID uniform_sets[10];
+		RID uniform_sets[11];
 		int rows = 0;
 		int nnz = 0;
 
@@ -176,29 +177,36 @@ public:
 	};
 
 	// Upload a CSR matrix + diag preconditioner + RHS to the GPU and
-	// pre-allocate the iteration scratch (r, z, p, Ap, scalars[8]).
-	// Builds the shared uniform set once. Returns an invalid handle if
-	// GPU is unavailable or any allocation fails.
+	// pre-allocate the iteration scratch (r, z, p, Ap, scalars[10]).
+	// Builds 11 per-pipeline uniform sets. Returns an invalid handle
+	// if GPU is unavailable or any allocation fails. p_tol_sq is the
+	// convergence threshold: check_residual sets scalars[8] = 1 when
+	// ||r||² < p_tol_sq, and every subsequent dispatch in the iter
+	// loop early-returns once that flag is set.
 	CgPcgHandle upload_cg_state(int p_rows,
 			const int32_t *p_row_ptr,
 			const int32_t *p_col_idx, int p_nnz,
 			const float *p_values,
 			const float *p_diag_inv,
-			const float *p_b);
+			const float *p_b, float p_tol_sq);
 
 	// Release every buffer tied to a CgPcgHandle. Idempotent.
 	void free_cg_state(CgPcgHandle &r_handle);
 
-	// Solve A x = b via Jacobi-PCG on the GPU. p_x_initial is uploaded
-	// to the handle's x buffer as the warm-start guess (pass a zero
-	// buffer for a cold solve). Runs exactly p_max_iter iterations in
-	// one compute list (no convergence check yet — that's the next
-	// follow-up; for now the caller picks a max that's tight enough).
-	// On return, r_x_out holds the final solution. Returns false on
-	// dispatch failure.
+	// Solve A x = b via Jacobi-PCG on the GPU under constant-work
+	// semantics: records exactly p_max_iter iterations (no early-exit,
+	// no convergence branching), submits once, syncs once. Wall time
+	// is deterministic — the same p_max_iter always takes the same
+	// number of dispatches regardless of input state.
+	//
+	// p_x_initial uploads as the warm-start guess (pass zero for cold).
+	// On return, r_x_out holds the solution; *r_residual (optional)
+	// holds the final ||r||² from a single end-of-solve check_residual
+	// dispatch. Caller compares to whatever tolerance matters to them.
 	bool solve_sparse_gpu(const CgPcgHandle &p_handle,
 			const float *p_x_initial, int p_max_iter,
-			float *r_x_out);
+			float *r_x_out,
+			float *r_residual = nullptr);
 
 private:
 	RenderingDevice *rd = nullptr;

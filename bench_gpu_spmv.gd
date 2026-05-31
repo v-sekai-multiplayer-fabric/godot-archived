@@ -54,9 +54,10 @@ func _init():
 	print(pcg)
 	if pcg.has("available") and pcg["available"]:
 		print("---")
-		print("GPU full solve:   %.3f ms  (one submit, %d iters)" % [pcg["gpu_solve_ms"], pcg["max_iter"]])
-		print("CPU full solve:   %.3f ms  (cassie_pcg::solve_sparse, %d iters used)"
-				% [pcg["cpu_solve_ms"], pcg["cpu_iters"]])
+		print("GPU full solve:   %.3f ms  (one submit, fixed %d iters, ||r||²=%f)"
+				% [pcg["gpu_solve_ms"], pcg["max_iter"], pcg["gpu_residual"]])
+		print("CPU full solve:   %.3f ms  (cassie_pcg::solve_sparse, %d iters used, residual=%f)"
+				% [pcg["cpu_solve_ms"], pcg["cpu_iters"], pcg["cpu_residual"]])
 		print("GPU per-iter (av):%.2f µs" % pcg["per_iter_gpu_us"])
 		print("Ratio:            %.2fx (GPU/CPU)" % pcg["ratio"])
 		print("")
