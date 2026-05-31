@@ -29,9 +29,16 @@ private def float3Ty : SlangType := .vec .float 3
 private def paramsStruct : SlangStructDecl :=
   { name    := "MasParams"
   , fields  :=
-      [ ⟨"ni",          uintTy, Semantic.none, none, none, .qIn⟩
-      , ⟨"num_levels",  uintTy, Semantic.none, none, none, .qIn⟩
-      , ⟨"domain_size", uintTy, Semantic.none, none, none, .qIn⟩ ] }
+      [ ⟨"ni",          uintTy,  Semantic.none, none, none, .qIn⟩
+      , ⟨"num_levels",  uintTy,  Semantic.none, none, none, .qIn⟩
+      , ⟨"domain_size", uintTy,  Semantic.none, none, none, .qIn⟩
+      , ⟨"aabb_min_x",  floatTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"aabb_min_y",  floatTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"aabb_min_z",  floatTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"aabb_size_x", floatTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"aabb_size_y", floatTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"aabb_size_z", floatTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"level",       uintTy,  Semantic.none, none, none, .qIn⟩ ] }
 
 private def globals : List SlangBinding :=
   [ ⟨"params",         .const "MasParams",         Semantic.none, some 0,  some 0, .qIn⟩
@@ -40,7 +47,7 @@ private def globals : List SlangBinding :=
   , ⟨"values",         .roBuf floatTy,             Semantic.none, some 3,  some 0, .qIn⟩
   , ⟨"morton",         .rwBuf uintTy,              Semantic.none, some 4,  some 0, .qIn⟩
   , ⟨"sorted_idx",     .roBuf (.scalar .int),      Semantic.none, some 5,  some 0, .qIn⟩
-  , ⟨"map_per_level",  .roBuf (.scalar .int),      Semantic.none, some 6,  some 0, .qIn⟩
+  , ⟨"map_per_level",  .rwBuf (.scalar .int),      Semantic.none, some 6,  some 0, .qIn⟩
   , ⟨"domain_offsets", .roBuf uintTy,              Semantic.none, some 7,  some 0, .qIn⟩
   , ⟨"m_inv_packed",   .rwBuf floatTy,             Semantic.none, some 8,  some 0, .qIn⟩
   , ⟨"r_per_level",    .rwBuf float3Ty,            Semantic.none, some 9,  some 0, .qIn⟩
@@ -49,7 +56,9 @@ private def globals : List SlangBinding :=
   , ⟨"z_output",       .rwBuf float3Ty,            Semantic.none, some 12, some 0, .qIn⟩
   , ⟨"coarse_offsets", .roBuf uintTy,              Semantic.none, some 13, some 0, .qIn⟩
   , ⟨"coarse_indices", .roBuf (.scalar .int),      Semantic.none, some 14, some 0, .qIn⟩
-  , ⟨"level_sizes",    .roBuf uintTy,              Semantic.none, some 15, some 0, .qIn⟩ ]
+  , ⟨"level_sizes",    .roBuf uintTy,              Semantic.none, some 15, some 0, .qIn⟩
+  , ⟨"positions",      .roBuf float3Ty,            Semantic.none, some 16, some 0, .qIn⟩
+  , ⟨"connect_mask",   .rwBuf uintTy,              Semantic.none, some 17, some 0, .qIn⟩ ]
 
 /-- Byte-equal to MasPreconditioner.coarsenResidualEntry. -/
 private def coarsenResidualEntry : SlangFunctionDecl :=

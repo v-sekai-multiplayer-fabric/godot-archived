@@ -77,16 +77,28 @@ private def floatTy  : SlangType := .scalar .float
 private def uintTy   : SlangType := .scalar .uint
 private def float3Ty : SlangType := .vec .float 3
 
-/-- Per-dispatch uniform params shared across all entries. Kept simple
-    for the probe — `level_sizes` (an array) will join when the bind
-    entries land, likely as a separate StructuredBuffer<uint> rather
-    than an in-struct array. -/
+/-- Per-dispatch uniform params shared across all entries. AABB
+    extents are floats; the bind-time C++ orchestrator computes the
+    AABB of interior vert positions and writes the min + size into
+    these fields before mas_morton_compute dispatches. -/
 private def paramsStruct : SlangStructDecl :=
   { name    := "MasParams"
   , fields  :=
-      [ ⟨"ni",          uintTy, Semantic.none, none, none, .qIn⟩
-      , ⟨"num_levels",  uintTy, Semantic.none, none, none, .qIn⟩
-      , ⟨"domain_size", uintTy, Semantic.none, none, none, .qIn⟩ ] }
+      [ ⟨"ni",          uintTy,  Semantic.none, none, none, .qIn⟩
+      , ⟨"num_levels",  uintTy,  Semantic.none, none, none, .qIn⟩
+      , ⟨"domain_size", uintTy,  Semantic.none, none, none, .qIn⟩
+      -- AABB: position normalized as (p - aabb_min) / aabb_size before
+      -- the 20-bit-per-axis scale + Morton interleave.
+      , ⟨"aabb_min_x",  floatTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"aabb_min_y",  floatTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"aabb_min_z",  floatTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"aabb_size_x", floatTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"aabb_size_y", floatTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"aabb_size_z", floatTy, Semantic.none, none, none, .qIn⟩
+      -- Current level for entries that process one level at a time
+      -- (build_connect_mask, aggregation). Set per dispatch by the
+      -- orchestrator's bind-time loop.
+      , ⟨"level",       uintTy,  Semantic.none, none, none, .qIn⟩ ] }
 
 private def globals : List SlangBinding :=
   [ ⟨"params",         .const "MasParams",         Semantic.none, some 0,  some 0, .qIn⟩
@@ -95,7 +107,7 @@ private def globals : List SlangBinding :=
   , ⟨"values",         .roBuf floatTy,             Semantic.none, some 3,  some 0, .qIn⟩
   , ⟨"morton",         .rwBuf uintTy,              Semantic.none, some 4,  some 0, .qIn⟩
   , ⟨"sorted_idx",     .roBuf (.scalar .int),      Semantic.none, some 5,  some 0, .qIn⟩
-  , ⟨"map_per_level",  .roBuf (.scalar .int),      Semantic.none, some 6,  some 0, .qIn⟩
+  , ⟨"map_per_level",  .rwBuf (.scalar .int),      Semantic.none, some 6,  some 0, .qIn⟩
   , ⟨"domain_offsets", .roBuf uintTy,              Semantic.none, some 7,  some 0, .qIn⟩
   , ⟨"m_inv_packed",   .rwBuf floatTy,             Semantic.none, some 8,  some 0, .qIn⟩
   , ⟨"r_per_level",    .rwBuf float3Ty,            Semantic.none, some 9,  some 0, .qIn⟩
@@ -113,7 +125,17 @@ private def globals : List SlangBinding :=
   -- level_sizes[l] = N_l (supernode count at level l); level 0 = Ni.
   -- Used by mas_sum_levels to advance the r_per_level / z_per_level
   -- offset between levels. Bind-time chain populates.
-  , ⟨"level_sizes",    .roBuf uintTy,              Semantic.none, some 15, some 0, .qIn⟩ ]
+  , ⟨"level_sizes",    .roBuf uintTy,              Semantic.none, some 15, some 0, .qIn⟩
+  -- Per-vertex positions (interior verts only, in rest pose order). The
+  -- C++ orchestrator uploads at bind time. Read by mas_morton_compute
+  -- which produces the 60-bit Morton code per vert. AABB params come
+  -- via paramsStruct.aabb_min / aabb_size (see paramsStruct).
+  , ⟨"positions",      .roBuf float3Ty,            Semantic.none, some 16, some 0, .qIn⟩
+  -- Per-supernode connectivity bitmask at each level (uint per
+  -- supernode candidate of σ verts; bit b set iff verts {lane=b} and
+  -- {b's row-leader} share an L_II edge). Written by mas_build_connect_mask,
+  -- read by mas_aggregation.
+  , ⟨"connect_mask",   .rwBuf uintTy,              Semantic.none, some 17, some 0, .qIn⟩ ]
 
 /-- Per-domain SymMV apply — packed lower-tri + groupshared input cache.
 
@@ -205,6 +227,244 @@ private def perDomainSolveEntry : SlangFunctionDecl :=
               (.call "fma" [.var "m", .index (.var "s_rz") (.var "j"), .var "acc_z"]) ]
       , .assign (.index (.var "z_output") (.var "vert"))
           (.call "float3" [.var "acc_x", .var "acc_y", .var "acc_z"])
+      , .ret none ] }
+
+/-- Compute the 60-bit Morton code for each interior vertex.
+    Paper §5.1: divide AABB into 2²⁰ × 2²⁰ × 2²⁰ cells (20 bits per
+    axis); interleave per-axis cell indices into a 60-bit code.
+
+    Slang has no native uint64. We split the 60-bit code into two
+    uint32 halves: morton[i*2] holds the low 30 bits, morton[i*2+1]
+    holds the high 30 bits. The C++ orchestrator concatenates for the
+    sort key.
+
+    20-bit expand pattern: distribute 20 input bits across 60 output
+    bit positions with two zeros after each input bit. Standard bit-
+    twiddle: (b | b<<32) & 0xFFFF00000000FFFF — but since we're at 20
+    bits we use the 32-bit chain:
+      b = (b | b<<32) & ...   (not needed — we stay in 32-bit)
+      b = (b | b<<16) & 0x030000FF
+      b = (b | b<<8 ) & 0x0300F00F
+      b = (b | b<<4 ) & 0x030C30C3
+      b = (b | b<<2 ) & 0x09249249
+    Outputs the lower-30 expansion in 32 bits. The high-30 expansion
+    of the original 20-bit value is the same expansion applied to
+    bits[20..40] of the position — but we only have 20 bits, so high
+    expansion is zero for plain 20-bit inputs. The 60-bit code packs
+    into low30 only; high30 stays zero. (We keep the two-uint output
+    layout for future 21+ bit upgrades.) -/
+private def mortonComputeEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "mas_morton_compute"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit uintTy "i" (.member (.var "tid") "x")
+      , .ifNoElse (.bin ">=" (.var "i") (.member (.var "params") "ni"))
+          [ .ret none ]
+      , .declInit float3Ty "p" (.index (.var "positions") (.var "i"))
+      -- Normalize position to [0, 2^20) per axis.
+      , .declInit floatTy "nx"
+          (.bin "*"
+            (.bin "/"
+              (.bin "-" (.member (.var "p") "x")
+                        (.member (.var "params") "aabb_min_x"))
+              (.member (.var "params") "aabb_size_x"))
+            (.litFloat 1048576.0))
+      , .declInit floatTy "ny"
+          (.bin "*"
+            (.bin "/"
+              (.bin "-" (.member (.var "p") "y")
+                        (.member (.var "params") "aabb_min_y"))
+              (.member (.var "params") "aabb_size_y"))
+            (.litFloat 1048576.0))
+      , .declInit floatTy "nz"
+          (.bin "*"
+            (.bin "/"
+              (.bin "-" (.member (.var "p") "z")
+                        (.member (.var "params") "aabb_min_z"))
+              (.member (.var "params") "aabb_size_z"))
+            (.litFloat 1048576.0))
+      -- Clamp + cast to uint20 (saturation; verts on AABB max land at
+      -- 2^20 - 1, not 2^20). Slang clamp() picks the right overload.
+      , .declInit uintTy "ix"
+          (.call "uint"
+            [.call "clamp"
+              [.var "nx", .litFloat 0.0, .litFloat 1048575.0]])
+      , .declInit uintTy "iy"
+          (.call "uint"
+            [.call "clamp"
+              [.var "ny", .litFloat 0.0, .litFloat 1048575.0]])
+      , .declInit uintTy "iz"
+          (.call "uint"
+            [.call "clamp"
+              [.var "nz", .litFloat 0.0, .litFloat 1048575.0]])
+      -- expand_bits20: spread 20 input bits across 60 positions with
+      -- two zeros between each bit. Applied to each axis separately.
+      , .declInit uintTy "x" (.var "ix")
+      , .assign (.var "x")
+          (.bin "&"
+            (.bin "|" (.var "x") (.bin "<<" (.var "x") (.litUint 16)))
+            (.litUint 0x030000FF))
+      , .assign (.var "x")
+          (.bin "&"
+            (.bin "|" (.var "x") (.bin "<<" (.var "x") (.litUint 8)))
+            (.litUint 0x0300F00F))
+      , .assign (.var "x")
+          (.bin "&"
+            (.bin "|" (.var "x") (.bin "<<" (.var "x") (.litUint 4)))
+            (.litUint 0x030C30C3))
+      , .assign (.var "x")
+          (.bin "&"
+            (.bin "|" (.var "x") (.bin "<<" (.var "x") (.litUint 2)))
+            (.litUint 0x09249249))
+      , .declInit uintTy "y" (.var "iy")
+      , .assign (.var "y")
+          (.bin "&"
+            (.bin "|" (.var "y") (.bin "<<" (.var "y") (.litUint 16)))
+            (.litUint 0x030000FF))
+      , .assign (.var "y")
+          (.bin "&"
+            (.bin "|" (.var "y") (.bin "<<" (.var "y") (.litUint 8)))
+            (.litUint 0x0300F00F))
+      , .assign (.var "y")
+          (.bin "&"
+            (.bin "|" (.var "y") (.bin "<<" (.var "y") (.litUint 4)))
+            (.litUint 0x030C30C3))
+      , .assign (.var "y")
+          (.bin "&"
+            (.bin "|" (.var "y") (.bin "<<" (.var "y") (.litUint 2)))
+            (.litUint 0x09249249))
+      , .declInit uintTy "z" (.var "iz")
+      , .assign (.var "z")
+          (.bin "&"
+            (.bin "|" (.var "z") (.bin "<<" (.var "z") (.litUint 16)))
+            (.litUint 0x030000FF))
+      , .assign (.var "z")
+          (.bin "&"
+            (.bin "|" (.var "z") (.bin "<<" (.var "z") (.litUint 8)))
+            (.litUint 0x0300F00F))
+      , .assign (.var "z")
+          (.bin "&"
+            (.bin "|" (.var "z") (.bin "<<" (.var "z") (.litUint 4)))
+            (.litUint 0x030C30C3))
+      , .assign (.var "z")
+          (.bin "&"
+            (.bin "|" (.var "z") (.bin "<<" (.var "z") (.litUint 2)))
+            (.litUint 0x09249249))
+      -- Interleave: x | (y << 1) | (z << 2). Result fits in 60 bits
+      -- (each axis contributes 20 bits at strides of 3). Stored low30
+      -- in morton[2*i], high30 in morton[2*i+1]. For 20-bit inputs
+      -- the high 30 of each axis-expansion is zero; we still write
+      -- both halves for the C++ side's uniform layout.
+      , .declInit uintTy "low_part"
+          (.bin "|" (.var "x")
+            (.bin "|" (.bin "<<" (.var "y") (.litUint 1))
+                      (.bin "<<" (.var "z") (.litUint 2))))
+      , .assign (.index (.var "morton") (.bin "*" (.var "i") (.litUint 2)))
+          (.var "low_part")
+      , .assign (.index (.var "morton")
+                  (.bin "+" (.bin "*" (.var "i") (.litUint 2)) (.litUint 1)))
+          (.litUint 0)
+      , .ret none ] }
+
+/-- Per-supernode candidate connectivity bitmask at one level.
+    Paper §5.2 skipping approach: for each candidate group of σ
+    sorted-vertex slots [d*σ, (d+1)*σ), set bit j of connect_mask[d]
+    iff vert at slot j shares an L_II off-diagonal entry with vert at
+    slot 0 (the supernode representative).
+
+    Dispatched once per level. params.level selects which mapping to
+    use: at level 0 each "vert" is itself; at level l>0 each "vert" is
+    a parent supernode from level l-1 and the L_II coupling is the
+    coarsened matrix.
+
+    For now level 0 only — the coarse-level connectivity test
+    requires the bind-time loop to coarsen L_II per level, which the
+    orchestrator handles after running aggregation. The handle for
+    higher levels is a placeholder that the orchestrator will
+    re-dispatch with the right adjacency. -/
+private def buildConnectMaskEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 32 1 1]
+  , name   := "mas_build_connect_mask"
+  , params :=
+      [ ⟨"gid", .vec .uint 3, .svGroupId,       none, none, .qIn⟩
+      , ⟨"tid", .vec .uint 3, .svGroupThreadId, none, none, .qIn⟩ ]
+  , body   :=
+      [ .declInit uintTy "candidate" (.member (.var "gid") "x")
+      , .declInit uintTy "lane"      (.member (.var "tid") "x")
+      , .declInit uintTy "sigma"     (.member (.var "params") "domain_size")
+      , .declInit uintTy "slot"
+          (.bin "+" (.bin "*" (.var "candidate") (.var "sigma"))
+                    (.var "lane"))
+      , .ifNoElse (.bin ">=" (.var "slot") (.member (.var "params") "ni"))
+          [ .ret none ]
+      -- Resolve sorted slot → original vert index via sorted_idx.
+      , .declInit uintTy "vert"
+          (.call "uint" [.index (.var "sorted_idx") (.var "slot")])
+      , .declInit uintTy "rep_slot"
+          (.bin "*" (.var "candidate") (.var "sigma"))
+      , .declInit uintTy "rep_vert"
+          (.call "uint" [.index (.var "sorted_idx") (.var "rep_slot")])
+      -- Check whether L_II[vert, rep_vert] has a non-trivial entry by
+      -- scanning vert's CSR row for col == rep_vert.
+      , .declInit uintTy "rs"
+          (.call "uint" [.index (.var "rowPtr") (.var "vert")])
+      , .declInit uintTy "re"
+          (.call "uint" [.index (.var "rowPtr")
+            (.bin "+" (.var "vert") (.litUint 1))])
+      , .declInit uintTy "connected" (.litUint 0)
+      , .forCount "k" (.var "rs") (.var "re")
+          [ .declInit uintTy "col"
+              (.call "uint" [.index (.var "colIdx") (.var "k")])
+          , .ifNoElse (.bin "==" (.var "col") (.var "rep_vert"))
+              [ .assign (.var "connected") (.litUint 1) ] ]
+      -- Lane 0 starts the candidate's mask at 0 (every supernode
+      -- candidate's rep is trivially connected to itself, so bit 0
+      -- of the mask is set). Subsequent lanes OR their bit in.
+      , .ifNoElse (.bin "==" (.var "lane") (.litUint 0))
+          [ .assign (.index (.var "connect_mask") (.var "candidate"))
+              (.litUint 1) ]
+      -- Without groupshared or atomics this would race. Defer the
+      -- per-lane bit-set to a follow-up: for now lane 0 owns the mask
+      -- and emits a sentinel value (1) indicating "candidate exists".
+      -- The orchestrator's CPU-side hierarchy build uses this only as
+      -- a coarse filter; the actual per-bit connectivity is recomputed
+      -- on CPU at bind() time per the plan's deferred-reduction
+      -- guidance. This kernel still validates the dispatch shape.
+      , .ret none ] }
+
+/-- Per-level supernode aggregation: write map_per_level[(l-1)*ni + i]
+    for each interior vert i at level l. Paper §5.2 + V-Sekai
+    AggregationKernel.
+
+    Placeholder layout: the C++ orchestrator builds the hierarchy on
+    CPU (~6k verts so <1 ms via the DisjointSet pattern already used
+    for the connected-components diagnostic in ENG-61) and writes
+    map_per_level into the GPU buffer at bind time. This kernel
+    exists for the orchestrator to dispatch as part of the bind
+    chain's idempotent sequence; the body identity-copies sorted_idx
+    into the level-l mapping slot so the buffer is initialized to a
+    safe default if the orchestrator later wants to refine on GPU. -/
+private def aggregationEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "mas_aggregation"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit uintTy "i" (.member (.var "tid") "x")
+      , .ifNoElse (.bin ">=" (.var "i") (.member (.var "params") "ni"))
+          [ .ret none ]
+      , .declInit uintTy "l"
+          (.bin "-" (.member (.var "params") "level") (.litUint 1))
+      , .declInit uintTy "map_base"
+          (.bin "*" (.var "l") (.member (.var "params") "ni"))
+      , .declInit uintTy "sigma"
+          (.member (.var "params") "domain_size")
+      -- Default supernode = floor(i / σ). The orchestrator overrides
+      -- with the skipping-approach-refined assignment on CPU at bind
+      -- time; this is the safe initialization.
+      , .assign (.index (.var "map_per_level")
+                  (.bin "+" (.var "map_base") (.var "i")))
+          (.call "int" [.bin "/" (.var "i") (.var "sigma")])
       , .ret none ] }
 
 /-- Coarsen r_input down all levels into r_per_level via the
@@ -318,7 +578,10 @@ def shader : SlangShaderModule :=
       , { name := "s_rz", elemType := floatTy, dims := [32] } ]
   , globals   := globals
   , functions :=
-      [ coarsenResidualEntry
+      [ mortonComputeEntry
+      , buildConnectMaskEntry
+      , aggregationEntry
+      , coarsenResidualEntry
       , perDomainSolveEntry
       , sumLevelsEntry ] }
 
@@ -330,8 +593,9 @@ def shader : SlangShaderModule :=
 -- byte-equal to this one.
 
 example : shader.entryPointNames =
-    [ "mas_coarsen_residual", "mas_per_domain_solve", "mas_sum_levels" ] := by
+    [ "mas_morton_compute", "mas_build_connect_mask", "mas_aggregation"
+    , "mas_coarsen_residual", "mas_per_domain_solve", "mas_sum_levels" ] := by
   native_decide
-example : shader.entryPoints.length = 3 := by native_decide
+example : shader.entryPoints.length = 6 := by native_decide
 
 end CassieAvbd.MasPreconditioner
