@@ -177,6 +177,56 @@ TEST_CASE("[Cassie][SurfacePatch] callback round-trip — Callable plugs into Ca
 	CHECK_EQ(int(d["patch_id"]), 0);
 }
 
+// ── Incremental edit (ENG-53) ────────────────────────────────────────────
+
+TEST_CASE("[Cassie][SurfacePatch] add_triangle inserts a new triangle and projects to it") {
+	Ref<CassieSurfacePatch> patch;
+	patch.instantiate();
+	// Start empty; build via incremental add.
+	const int v0 = patch->add_vertex(Vector3(0, 0, 0));
+	const int v1 = patch->add_vertex(Vector3(1, 0, 0));
+	const int v2 = patch->add_vertex(Vector3(0, 0, 1));
+	const int t = patch->add_triangle(v0, v1, v2);
+	REQUIRE(t == 0);
+	CHECK_EQ(patch->get_active_triangle_count(), 1);
+
+	Dictionary r = patch->project(Vector3(real_t(1.0 / 3.0), 1, real_t(1.0 / 3.0)));
+	REQUIRE(bool(r["on_surface"]));
+	const Vector3 proj = r["projected"];
+	CHECK(proj.distance_to(Vector3(real_t(1.0 / 3.0), 0, real_t(1.0 / 3.0))) < 1e-5);
+}
+
+TEST_CASE("[Cassie][SurfacePatch] remove_triangle drops it from project results") {
+	Ref<CassieSurfacePatch> patch;
+	patch.instantiate();
+	const int v0 = patch->add_vertex(Vector3(0, 0, 0));
+	const int v1 = patch->add_vertex(Vector3(1, 0, 0));
+	const int v2 = patch->add_vertex(Vector3(0, 0, 1));
+	const int v3 = patch->add_vertex(Vector3(10, 0, 0));
+	const int v4 = patch->add_vertex(Vector3(11, 0, 0));
+	const int v5 = patch->add_vertex(Vector3(10, 0, 1));
+	const int t0 = patch->add_triangle(v0, v1, v2);
+	const int t1 = patch->add_triangle(v3, v4, v5);
+	REQUIRE(patch->get_active_triangle_count() == 2);
+
+	// Drop t0; queries near (0,1,0) should now reach t1 not t0.
+	CHECK(patch->remove_triangle(t0));
+	CHECK_EQ(patch->get_active_triangle_count(), 1);
+	Dictionary r = patch->project(Vector3(0, 1, 0));
+	REQUIRE(bool(r["on_surface"]));
+	// t0 is gone, so the nearest triangle is t1 at x=10.
+	const Vector3 proj = r["projected"];
+	CHECK(proj.x >= real_t(9.0));
+
+	// Remove already-deleted slot: rejected.
+	CHECK_FALSE(patch->remove_triangle(t0));
+	// Remove t1: BVH is now empty; project returns on_surface = false.
+	CHECK(patch->remove_triangle(t1));
+	CHECK_EQ(patch->get_active_triangle_count(), 0);
+	Dictionary r2 = patch->project(Vector3(0, 0, 0));
+	CHECK_FALSE(bool(r2["on_surface"]));
+}
+
 // ── Scalability ───────────────────────────────────────────────────────────
 
 // Build a synthetic ~100k-triangle grid mesh in the XZ plane. The grid is

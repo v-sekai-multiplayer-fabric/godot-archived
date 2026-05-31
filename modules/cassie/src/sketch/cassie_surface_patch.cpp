@@ -71,6 +71,8 @@ void CassieSurfacePatch::set_mesh(const Ref<Mesh> &p_mesh) {
 	vertices.clear();
 	triangles.clear();
 	triangle_normals.clear();
+	triangle_bvh_ids.clear();
+	active_triangle_count = 0;
 	bvh.clear();
 	initial_search_radius = real_t(0.1);
 
@@ -139,11 +141,64 @@ void CassieSurfacePatch::set_mesh(const Ref<Mesh> &p_mesh) {
 
 void CassieSurfacePatch::_rebuild_bvh() {
 	bvh.clear();
+	triangle_bvh_ids.resize(triangles.size());
+	active_triangle_count = 0;
 	for (uint32_t i = 0; i < triangles.size(); ++i) {
 		const Vector3i &tri = triangles[i];
+		if (tri.x < 0) {
+			triangle_bvh_ids[i] = DynamicBVH::ID();
+			continue;
+		}
 		const AABB box = triangle_aabb(vertices[tri.x], vertices[tri.y], vertices[tri.z]);
-		bvh.insert(box, reinterpret_cast<void *>(uintptr_t(i)));
+		triangle_bvh_ids[i] = bvh.insert(box, reinterpret_cast<void *>(uintptr_t(i)));
+		++active_triangle_count;
 	}
+}
+
+int CassieSurfacePatch::add_vertex(const Vector3 &p_pos) {
+	const int idx = int(vertices.size());
+	vertices.push_back(p_pos);
+	return idx;
+}
+
+int CassieSurfacePatch::add_triangle(int p_v0, int p_v1, int p_v2) {
+	const int n = int(vertices.size());
+	if (p_v0 < 0 || p_v0 >= n || p_v1 < 0 || p_v1 >= n || p_v2 < 0 || p_v2 >= n) {
+		return -1;
+	}
+	const Vector3 &a = vertices[p_v0];
+	const Vector3 &b = vertices[p_v1];
+	const Vector3 &c = vertices[p_v2];
+	const Vector3 n_raw = (b - a).cross(c - a);
+	if (n_raw.length_squared() < real_t(1e-12)) {
+		return -1;
+	}
+	const int idx = int(triangles.size());
+	triangles.push_back(Vector3i(p_v0, p_v1, p_v2));
+	triangle_normals.push_back(n_raw.normalized());
+	const AABB box = triangle_aabb(a, b, c);
+	const DynamicBVH::ID id = bvh.insert(box, reinterpret_cast<void *>(uintptr_t(idx)));
+	triangle_bvh_ids.push_back(id);
+	++active_triangle_count;
+	return idx;
+}
+
+bool CassieSurfacePatch::remove_triangle(int p_idx) {
+	if (p_idx < 0 || uint32_t(p_idx) >= triangles.size()) {
+		return false;
+	}
+	if (triangles[p_idx].x < 0) {
+		return false; // already deleted
+	}
+	const DynamicBVH::ID id = triangle_bvh_ids[p_idx];
+	if (id.is_valid()) {
+		bvh.remove(id);
+	}
+	triangle_bvh_ids[p_idx] = DynamicBVH::ID();
+	triangles[p_idx] = Vector3i(-1, -1, -1);
+	triangle_normals[p_idx] = Vector3();
+	--active_triangle_count;
+	return true;
 }
 
 Dictionary CassieSurfacePatch::project(const Vector3 &p_pos) const {
@@ -259,8 +314,16 @@ void CassieSurfacePatch::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_transform"), &CassieSurfacePatch::get_transform);
 	ClassDB::bind_method(D_METHOD("get_triangle_count"),
 			&CassieSurfacePatch::get_triangle_count);
+	ClassDB::bind_method(D_METHOD("get_active_triangle_count"),
+			&CassieSurfacePatch::get_active_triangle_count);
 	ClassDB::bind_method(D_METHOD("get_vertex_count"),
 			&CassieSurfacePatch::get_vertex_count);
+	ClassDB::bind_method(D_METHOD("add_vertex", "position"),
+			&CassieSurfacePatch::add_vertex);
+	ClassDB::bind_method(D_METHOD("add_triangle", "v0", "v1", "v2"),
+			&CassieSurfacePatch::add_triangle);
+	ClassDB::bind_method(D_METHOD("remove_triangle", "idx"),
+			&CassieSurfacePatch::remove_triangle);
 	ClassDB::bind_method(D_METHOD("get_triangle_indices", "idx"),
 			&CassieSurfacePatch::get_triangle_indices);
 	ClassDB::bind_method(D_METHOD("get_vertex_position", "idx"),

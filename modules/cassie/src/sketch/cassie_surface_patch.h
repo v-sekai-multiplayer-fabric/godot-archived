@@ -33,6 +33,12 @@ class CassieSurfacePatch : public Resource {
 	LocalVector<Vector3> vertices;
 	LocalVector<Vector3i> triangles;
 	LocalVector<Vector3> triangle_normals;
+	// ENG-53 — parallel to `triangles`. Stores the BVH leaf ID per
+	// triangle so incremental remove_triangle/add_triangle don't have to
+	// rebuild the whole BVH. Deleted slots get triangles[i] = (-1,-1,-1)
+	// and an invalid BVH ID — project() skips them.
+	LocalVector<DynamicBVH::ID> triangle_bvh_ids;
+	int active_triangle_count = 0;
 	int patch_id = 0;
 	Transform3D xform;
 
@@ -59,7 +65,21 @@ public:
 	Transform3D get_transform() const { return xform; }
 
 	int get_triangle_count() const { return int(triangles.size()); }
+	int get_active_triangle_count() const { return active_triangle_count; }
 	int get_vertex_count() const { return int(vertices.size()); }
+
+	// ENG-53 incremental editing — append a triangle indexing existing
+	// vertices. Returns the new triangle index, or -1 on invalid indices /
+	// degenerate triangle. Updates the BVH in place.
+	int add_triangle(int p_v0, int p_v1, int p_v2);
+	// Append a new vertex; returns its index. Convenience for callers
+	// growing the mesh by sketch strokes.
+	int add_vertex(const Vector3 &p_pos);
+	// Mark a triangle slot deleted + remove its BVH leaf. Returns true
+	// on success. The slot stays in `triangles` (zeroed) — get_triangle_count
+	// still returns the raw slot count; get_active_triangle_count returns
+	// the live triangle count.
+	bool remove_triangle(int p_idx);
 
 	// Triangle / vertex accessors used by CassieCurvenetExtractor (ENG-42).
 	// Returns Vector3i() / Vector3() on out-of-range indices so a stray call
