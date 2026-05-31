@@ -58,6 +58,47 @@
 }
 
 % =============================================================================
+% Optimal multi-polygon triangulation (thirdparty/multipolygon_triangulator)
+% =============================================================================
+
+@article{zou2013triangulating,
+  author  = {Zou, Ming and Ju, Tao and Carr, Nathan},
+  title   = {An Algorithm for Triangulating Multiple {3D} Polygons},
+  journal = {Computer Graphics Forum},
+  volume  = {32},
+  number  = {5},
+  pages   = {157--166},
+  year    = {2013},
+  doi     = {10.1111/cgf.12182},
+  note    = {The DMWT (Discrete Minimum Weight Triangulation) algorithm
+             implemented under thirdparty/multipolygon_triangulator/.
+             The MingCurve adaptation in that tree was authored by
+             Tibor Stanko and Emilie Yu as part of the original CASSIE
+             paper — see yu2021cassie. License: MPL-2.0
+             (thirdparty/multipolygon_triangulator/LICENSE).}
+}
+
+% =============================================================================
+% Geometric algorithm libraries (Geogram — historical Delaunay backend)
+% =============================================================================
+
+@misc{geogram,
+  author       = {L{\'e}vy, Bruno},
+  title        = {Geogram: a Programming Library of Geometric Algorithms},
+  howpublished = {\url{https://github.com/BrunoLevy/geogram}},
+  note         = {Software, INRIA Nancy / Loria. Originally provided
+                  CASSIE's 3D Delaunay backend; ENG-track-4 swapped
+                  to Godot's R128 fixed-point Delaunay3D for
+                  reproducibility at sub-centimetre scale.
+                  Header reference kept in modules/cassie/src/delaunay_geogram.h.
+                  Year intentionally omitted — Geogram is continuously
+                  versioned software, not a one-shot publication, and
+                  a single fabricated year would mis-cite. Cite the
+                  underlying algorithm (e.g. Zou et al. 2013) when the
+                  specific function used has a known source paper.}
+}
+
+% =============================================================================
 % Wahba's problem + rotation alignment (cassie_polar / cassie_curvenet)
 % =============================================================================
 
