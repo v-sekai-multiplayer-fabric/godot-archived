@@ -99,6 +99,17 @@ class CassieProfileMover : public RefCounted {
 	// Eigen-aware types. Header stays Eigen-free for test discovery.
 	std::unique_ptr<CassieProfileMoverHarmonic> harmonic_impl;
 
+	// ENG-52 — level-set schedule for sparse triangular back-substitution.
+	// Computed at bind time from the L factor's sparsity pattern. Within a
+	// level, all interior rows can solve independently; serialize between
+	// levels. forward_level_offset[k+1] - forward_level_offset[k] = number
+	// of rows in level k; forward_level_rows[forward_level_offset[k] ..]
+	// lists the row indices in that level.
+	LocalVector<int> forward_level_offset;
+	LocalVector<int> forward_level_rows;
+	LocalVector<int> backward_level_offset;
+	LocalVector<int> backward_level_rows;
+
 	// ENG-59 cut-cell state. _apply_cut_topology duplicates each mesh
 	// vertex that lies on a curvenet curve when its incident triangles
 	// straddle the curve (one set on each side of the in-surface curve
@@ -144,4 +155,21 @@ public:
 	bool is_harmonic_ready() const { return harmonic_ready; }
 	int get_interior_count() const { return int(interior_to_mesh.size()); }
 	int get_boundary_count() const { return int(boundary_to_mesh.size()); }
+
+	// ENG-52 introspection — the level-set schedule for the L factor's
+	// forward / backward substitution. Used by the GPU back-sub path and
+	// exposed for tests that pin the scheduler's correctness without
+	// requiring a RenderingDevice.
+	int get_forward_level_count() const {
+		return forward_level_offset.is_empty()
+				? 0
+				: int(forward_level_offset.size()) - 1;
+	}
+	int get_backward_level_count() const {
+		return backward_level_offset.is_empty()
+				? 0
+				: int(backward_level_offset.size()) - 1;
+	}
+	int get_forward_level_size(int p_level) const;
+	int get_backward_level_size(int p_level) const;
 };

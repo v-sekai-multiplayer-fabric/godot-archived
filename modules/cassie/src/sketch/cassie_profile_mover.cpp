@@ -227,6 +227,20 @@ void CassieProfileMover::bind(const Ref<CassieSurfacePatch> &p_patch,
 	_build_harmonic_state();
 }
 
+int CassieProfileMover::get_forward_level_size(int p_level) const {
+	if (p_level < 0 || p_level + 1 >= int(forward_level_offset.size())) {
+		return 0;
+	}
+	return forward_level_offset[p_level + 1] - forward_level_offset[p_level];
+}
+
+int CassieProfileMover::get_backward_level_size(int p_level) const {
+	if (p_level < 0 || p_level + 1 >= int(backward_level_offset.size())) {
+		return 0;
+	}
+	return backward_level_offset[p_level + 1] - backward_level_offset[p_level];
+}
+
 void CassieProfileMover::_apply_cut_topology() {
 	// Vertex-doubling cut. For each mesh vertex whose nearest curvenet
 	// sample is within ~half an edge, classify each incident triangle by
@@ -536,6 +550,76 @@ void CassieProfileMover::_build_harmonic_state() {
 		return;
 	}
 
+	// ENG-52 — build the level-set schedule for L's forward/backward
+	// substitution. For row i, level[i] = 1 + max(level[j]) for all j with
+	// L(i, j) != 0 and j < i. Rows with no off-diagonal nonzeros land at
+	// level 0. Within a level, rows can solve in parallel; serialize
+	// between levels. The same schedule reversed drives backward sub.
+	{
+		const Eigen::SparseMatrix<double> L_view = harmonic_impl->ldlt_factor.matrixL();
+		LocalVector<int> level;
+		level.resize(Ni);
+		int max_level = 0;
+		for (int i = 0; i < Ni; ++i) {
+			level[i] = 0;
+		}
+		for (int k = 0; k < L_view.outerSize(); ++k) {
+			for (Eigen::SparseMatrix<double>::InnerIterator it(L_view, k); it; ++it) {
+				const int row = int(it.row());
+				const int col = int(it.col());
+				if (col >= row) {
+					continue;
+				}
+				const int candidate = level[col] + 1;
+				if (candidate > level[row]) {
+					level[row] = candidate;
+				}
+			}
+		}
+		for (int i = 0; i < Ni; ++i) {
+			if (level[i] > max_level) {
+				max_level = level[i];
+			}
+		}
+		const int num_levels = max_level + 1;
+		forward_level_offset.resize(num_levels + 1);
+		for (int k = 0; k <= num_levels; ++k) {
+			forward_level_offset[k] = 0;
+		}
+		for (int i = 0; i < Ni; ++i) {
+			++forward_level_offset[level[i] + 1];
+		}
+		for (int k = 1; k <= num_levels; ++k) {
+			forward_level_offset[k] += forward_level_offset[k - 1];
+		}
+		forward_level_rows.resize(Ni);
+		LocalVector<int> cursor;
+		cursor.resize(num_levels);
+		for (int k = 0; k < num_levels; ++k) {
+			cursor[k] = forward_level_offset[k];
+		}
+		for (int i = 0; i < Ni; ++i) {
+			const int lv = level[i];
+			forward_level_rows[cursor[lv]++] = i;
+		}
+		// Backward sub mirrors the schedule — same rows, traversed in
+		// reverse level order.
+		backward_level_offset.resize(num_levels + 1);
+		backward_level_rows.resize(Ni);
+		for (int k = 0; k <= num_levels; ++k) {
+			backward_level_offset[k] = forward_level_offset[num_levels] -
+					forward_level_offset[num_levels - k];
+		}
+		int b_cursor = 0;
+		for (int k = num_levels - 1; k >= 0; --k) {
+			const int lo = forward_level_offset[k];
+			const int hi = forward_level_offset[k + 1];
+			for (int j = lo; j < hi; ++j) {
+				backward_level_rows[b_cursor++] = forward_level_rows[j];
+			}
+		}
+	}
+
 	// Detail offsets: d = x_I_rest - L_II^{-1} (-L_IB x_B_rest).
 	Eigen::VectorXd xb_rest(Nb);
 	Eigen::VectorXd yb_rest(Nb);
@@ -739,4 +823,12 @@ void CassieProfileMover::_bind_methods() {
 			&CassieProfileMover::get_interior_count);
 	ClassDB::bind_method(D_METHOD("get_boundary_count"),
 			&CassieProfileMover::get_boundary_count);
+	ClassDB::bind_method(D_METHOD("get_forward_level_count"),
+			&CassieProfileMover::get_forward_level_count);
+	ClassDB::bind_method(D_METHOD("get_backward_level_count"),
+			&CassieProfileMover::get_backward_level_count);
+	ClassDB::bind_method(D_METHOD("get_forward_level_size", "level"),
+			&CassieProfileMover::get_forward_level_size);
+	ClassDB::bind_method(D_METHOD("get_backward_level_size", "level"),
+			&CassieProfileMover::get_backward_level_size);
 }
