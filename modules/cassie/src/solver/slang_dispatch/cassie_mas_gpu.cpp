@@ -1,9 +1,14 @@
 #include "cassie_mas_gpu.h"
 
+#include "core/math/aabb.h"
+#include "core/math/disjoint_set.h"
 #include "core/string/ustring.h"
 #include "servers/display/display_server.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server.h"
+
+#include <algorithm>
+#include <cstring>
 
 // Per-entry SPIR-V byte arrays. Generated at SCons build time by
 // modules/cassie/spv_to_header.py from
@@ -28,6 +33,96 @@ Vector<uint8_t> _bytes_view(const uint8_t *p_data, size_t p_size) {
 	v.resize(int(p_size));
 	memcpy(v.ptrw(), p_data, p_size);
 	return v;
+}
+
+Vector<uint8_t> _bytes_from(const void *p_src, int p_byte_count) {
+	Vector<uint8_t> v;
+	v.resize(MAX(p_byte_count, 4));
+	if (p_byte_count > 0) {
+		memcpy(v.ptrw(), p_src, p_byte_count);
+	} else {
+		memset(v.ptrw(), 0, 4);
+	}
+	return v;
+}
+
+Vector<uint8_t> _zeros(int p_byte_count) {
+	Vector<uint8_t> v;
+	v.resize(MAX(p_byte_count, 4));
+	memset(v.ptrw(), 0, v.size());
+	return v;
+}
+
+// 20-bit Morton-code expansion: spread an integer's low 20 bits across
+// 60 output positions with two zeros between each input bit. Matches
+// the in-kernel implementation in mas_morton_compute so the CPU and
+// GPU hierarchy build produce the same ordering.
+uint32_t _expand_bits20(uint32_t v) {
+	v &= 0x000FFFFF;
+	v = (v | (v << 16)) & 0x030000FF;
+	v = (v | (v << 8))  & 0x0300F00F;
+	v = (v | (v << 4))  & 0x030C30C3;
+	v = (v | (v << 2))  & 0x09249249;
+	return v;
+}
+
+// Paper §5.1 — 60-bit Morton code from normalized AABB position.
+uint64_t _morton60(const Vector3 &p, const Vector3 &aabb_min,
+		const Vector3 &aabb_size) {
+	auto axis = [](real_t v, real_t lo, real_t sz) -> uint32_t {
+		real_t n = (v - lo) / sz * real_t(1048576.0);  // 2^20
+		if (n < 0) n = 0;
+		if (n > 1048575) n = 1048575;
+		return uint32_t(n);
+	};
+	const uint32_t ix = axis(p.x, aabb_min.x, aabb_size.x);
+	const uint32_t iy = axis(p.y, aabb_min.y, aabb_size.y);
+	const uint32_t iz = axis(p.z, aabb_min.z, aabb_size.z);
+	const uint64_t x = _expand_bits20(ix);
+	const uint64_t y = _expand_bits20(iy);
+	const uint64_t z = _expand_bits20(iz);
+	return x | (y << 1) | (z << 2);
+}
+
+// Bind one full uniform set covering bindings 0..18. slangc strips
+// bindings an entry doesn't reference, so each pipeline's uniform set
+// is its own RID — but the underlying buffer RIDs are the same.
+// Returns an invalid RID on uniform_set_create failure.
+RID _build_uniform_set(RenderingDevice *rd, const MasGpuHandle &h,
+		RID p_shader) {
+	struct Slot { uint32_t binding; RID rid; bool is_uniform_buffer; };
+	const Slot slots[] = {
+		{ 0,  h.b_params,         true  },
+		{ 1,  h.b_row_ptr,        false },
+		{ 2,  h.b_col_idx,        false },
+		{ 3,  h.b_values,         false },
+		{ 4,  h.b_morton,         false },
+		{ 5,  h.b_sorted_idx,     false },
+		{ 6,  h.b_map_per_level,  false },
+		{ 7,  h.b_domain_offsets, false },
+		{ 8,  h.b_m_inv_packed,   false },
+		{ 9,  h.b_r_per_level,    false },
+		{ 10, h.b_z_per_level,    false },
+		{ 11, h.b_r_input,        false },
+		{ 12, h.b_z_output,       false },
+		{ 13, h.b_coarse_offsets, false },
+		{ 14, h.b_coarse_indices, false },
+		{ 15, h.b_level_sizes,    false },
+		{ 16, h.b_positions,      false },
+		{ 17, h.b_connect_mask,   false },
+		{ 18, h.b_dense_workspace,false },
+	};
+	Vector<RenderingDevice::Uniform> uniforms;
+	for (const Slot &s : slots) {
+		RenderingDevice::Uniform u;
+		u.uniform_type = s.is_uniform_buffer
+				? RenderingDevice::UNIFORM_TYPE_UNIFORM_BUFFER
+				: RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER;
+		u.binding = s.binding;
+		u.append_id(s.rid);
+		uniforms.push_back(u);
+	}
+	return rd->uniform_set_create(uniforms, p_shader, 0);
 }
 
 } // namespace
@@ -143,9 +238,288 @@ void CassieMasGpu::_destroy() {
 MasGpuHandle CassieMasGpu::build_mas_state(
 		const cassie_pcg::CSRMatrix &p_L_II, const Vector3 *p_positions) {
 	MasGpuHandle h;
-	// TODO(Row 10b): full implementation.
-	(void)p_L_II;
-	(void)p_positions;
+	if (rd == nullptr || pipeline[KERNEL_MAS_GJ_INVERT].is_null() ||
+			p_L_II.rows == 0) {
+		return h;
+	}
+	const int sigma = 32;
+	const int ni = p_L_II.rows;
+	const int nnz = int(p_L_II.col_idx.size());
+
+	// --- CPU phase: AABB + Morton + sort + simple hierarchy ---
+	AABB box(p_positions[0], Vector3());
+	for (int i = 1; i < ni; ++i) {
+		box.expand_to(p_positions[i]);
+	}
+	if (box.size.x == 0) box.size.x = real_t(1e-6);
+	if (box.size.y == 0) box.size.y = real_t(1e-6);
+	if (box.size.z == 0) box.size.z = real_t(1e-6);
+
+	struct MortonSlot { uint64_t code; int vert; };
+	LocalVector<MortonSlot> slots;
+	slots.resize(ni);
+	for (int i = 0; i < ni; ++i) {
+		slots[i].code = _morton60(p_positions[i], box.position, box.size);
+		slots[i].vert = i;
+	}
+	std::sort(slots.ptr(), slots.ptr() + slots.size(),
+			[](const MortonSlot &a, const MortonSlot &b) { return a.code < b.code; });
+
+	// sorted_idx[slot] = original vertex; orig_to_slot[vert] = sorted slot.
+	LocalVector<int32_t> sorted_idx;
+	sorted_idx.resize(ni);
+	LocalVector<int32_t> orig_to_slot;
+	orig_to_slot.resize(ni);
+	for (int i = 0; i < ni; ++i) {
+		sorted_idx[i] = slots[i].vert;
+		orig_to_slot[slots[i].vert] = i;
+	}
+
+	// Hierarchy build — simple σ-bucket (paper §5.2 base case; the
+	// skipping-approach refinement is a follow-up). Per level l, each
+	// sorted slot i belongs to supernode (i / σ); higher levels divide
+	// further by σ. Number of levels chosen so the coarsest level has
+	// ≤ σ supernodes.
+	LocalVector<int32_t> level_sizes;
+	level_sizes.push_back(ni);
+	int cur = ni;
+	while (cur > sigma) {
+		cur = (cur + sigma - 1) / sigma;
+		level_sizes.push_back(cur);
+	}
+	const int num_levels = int(level_sizes.size());
+
+	// map_per_level — flat (L-1) × ni. For interior vertex i (in
+	// original-vert order), entry at offset (l-1)*ni + i is the
+	// parent supernode at level l (sorted slot of i at level 0,
+	// then floor(slot / σ) at level 1, etc.).
+	const int map_count = MAX(num_levels - 1, 0) * ni;
+	LocalVector<int32_t> map_per_level;
+	map_per_level.resize(MAX(map_count, 1));
+	for (int l = 1; l < num_levels; ++l) {
+		int32_t *dst = map_per_level.ptr() + (l - 1) * ni;
+		for (int i = 0; i < ni; ++i) {
+			// Drop down the sorted-slot path: level 1's parent is
+			// floor(sorted_slot(i) / σ); level l's parent is the level
+			// l-1 parent divided by σ again.
+			int32_t bucket = (l == 1)
+					? orig_to_slot[i]
+					: map_per_level[(l - 2) * ni + i];
+			bucket /= sigma;
+			dst[i] = bucket;
+		}
+	}
+
+	// Inverted coarse map: for each non-zero level supernode in flat
+	// order (level 1's supernodes, then level 2's, etc.), record the
+	// member fine-vertex indices in coarse_indices, with start/end
+	// offsets in coarse_offsets. Flat over levels.
+	int total_coarse = 0;
+	for (int l = 1; l < num_levels; ++l) total_coarse += level_sizes[l];
+
+	LocalVector<uint32_t> coarse_offsets;
+	coarse_offsets.resize(total_coarse + 1);
+	LocalVector<int32_t> coarse_indices;
+	coarse_indices.resize(MAX((num_levels - 1) * ni, 1));
+
+	int flat_s = 0;
+	int member_cursor = 0;
+	for (int l = 1; l < num_levels; ++l) {
+		const int N_l = level_sizes[l];
+		// Count members per supernode at this level.
+		LocalVector<int> counts;
+		counts.resize(N_l);
+		for (int s = 0; s < N_l; ++s) counts[s] = 0;
+		const int32_t *map_l = map_per_level.ptr() + (l - 1) * ni;
+		for (int i = 0; i < ni; ++i) {
+			const int32_t s = map_l[i];
+			if (s >= 0 && s < N_l) counts[s]++;
+		}
+		// Build offsets prefix-sum from member_cursor.
+		LocalVector<int> level_starts;
+		level_starts.resize(N_l + 1);
+		level_starts[0] = member_cursor;
+		for (int s = 0; s < N_l; ++s) level_starts[s + 1] = level_starts[s] + counts[s];
+		// Record per-supernode offsets in flat coarse_offsets.
+		for (int s = 0; s < N_l; ++s) {
+			coarse_offsets[flat_s + s] = uint32_t(level_starts[s]);
+		}
+		// Reset cursors for fill phase.
+		LocalVector<int> cursors;
+		cursors.resize(N_l);
+		for (int s = 0; s < N_l; ++s) cursors[s] = level_starts[s];
+		for (int i = 0; i < ni; ++i) {
+			const int32_t s = map_l[i];
+			if (s >= 0 && s < N_l) {
+				coarse_indices[cursors[s]++] = i;
+			}
+		}
+		flat_s += N_l;
+		member_cursor = level_starts[N_l];
+	}
+	coarse_offsets[total_coarse] = uint32_t(member_cursor);
+
+	// Per-domain triangular packed offsets. At each level l, domains
+	// span ceil(N_l / σ) workgroups; each holds σ(σ+1)/2 floats.
+	int total_domains = 0;
+	for (int l = 0; l < num_levels; ++l) {
+		total_domains += (level_sizes[l] + sigma - 1) / sigma;
+	}
+	LocalVector<uint32_t> domain_offsets;
+	domain_offsets.resize(total_domains + 1);
+	{
+		uint32_t off = 0;
+		int d = 0;
+		const int tri_per_domain = sigma * (sigma + 1) / 2;
+		for (int l = 0; l < num_levels; ++l) {
+			const int dom_l = (level_sizes[l] + sigma - 1) / sigma;
+			for (int i = 0; i < dom_l; ++i) {
+				domain_offsets[d++] = off;
+				off += uint32_t(tri_per_domain);
+			}
+		}
+		domain_offsets[d] = off;
+	}
+	const int m_inv_packed_floats = int(domain_offsets[total_domains]);
+
+	// Total per-level flat size for r_per_level / z_per_level (float3
+	// per entry). Level 0 = ni; subsequent levels = N_l.
+	int per_level_total = 0;
+	for (int l = 0; l < num_levels; ++l) per_level_total += level_sizes[l];
+
+	// --- GPU phase: upload all buffers ---
+	struct alignas(16) MasParams {
+		uint32_t ni;
+		uint32_t num_levels;
+		uint32_t domain_size;
+		float aabb_min_x, aabb_min_y, aabb_min_z;
+		float aabb_size_x, aabb_size_y, aabb_size_z;
+		uint32_t level;
+		uint32_t pad[3] = {0,0,0};
+	} params;
+	params.ni = uint32_t(ni);
+	params.num_levels = uint32_t(num_levels);
+	params.domain_size = uint32_t(sigma);
+	params.aabb_min_x = box.position.x;
+	params.aabb_min_y = box.position.y;
+	params.aabb_min_z = box.position.z;
+	params.aabb_size_x = box.size.x;
+	params.aabb_size_y = box.size.y;
+	params.aabb_size_z = box.size.z;
+	params.level = 0;
+	h.b_params = rd->uniform_buffer_create(int(sizeof(MasParams)),
+			_bytes_from(&params, int(sizeof(MasParams))));
+
+	// L_II CSR — convert from double values to float for the GPU.
+	LocalVector<int32_t> row_ptr_i;
+	row_ptr_i.resize(ni + 1);
+	for (int i = 0; i <= ni; ++i) row_ptr_i[i] = int32_t(p_L_II.row_ptr[i]);
+	LocalVector<int32_t> col_idx_i;
+	col_idx_i.resize(nnz);
+	LocalVector<float> values_f;
+	values_f.resize(nnz);
+	for (int k = 0; k < nnz; ++k) {
+		col_idx_i[k] = int32_t(p_L_II.col_idx[k]);
+		values_f[k] = float(p_L_II.val[k]);
+	}
+	h.b_row_ptr = rd->storage_buffer_create(int((ni + 1) * sizeof(int32_t)),
+			_bytes_from(row_ptr_i.ptr(), int((ni + 1) * sizeof(int32_t))));
+	h.b_col_idx = rd->storage_buffer_create(int(nnz * sizeof(int32_t)),
+			_bytes_from(col_idx_i.ptr(), int(nnz * sizeof(int32_t))));
+	h.b_values = rd->storage_buffer_create(int(nnz * sizeof(float)),
+			_bytes_from(values_f.ptr(), int(nnz * sizeof(float))));
+
+	// Float3 positions — pack as 4 floats per entry (Slang's float3 in
+	// a StructuredBuffer is 16-byte aligned).
+	LocalVector<float> pos_f;
+	pos_f.resize(ni * 4);
+	for (int i = 0; i < ni; ++i) {
+		pos_f[i * 4 + 0] = float(p_positions[i].x);
+		pos_f[i * 4 + 1] = float(p_positions[i].y);
+		pos_f[i * 4 + 2] = float(p_positions[i].z);
+		pos_f[i * 4 + 3] = 0.0f;
+	}
+	h.b_positions = rd->storage_buffer_create(int(ni * 4 * sizeof(float)),
+			_bytes_from(pos_f.ptr(), int(ni * 4 * sizeof(float))));
+
+	h.b_morton = rd->storage_buffer_create(int(ni * 2 * sizeof(uint32_t)),
+			_zeros(int(ni * 2 * sizeof(uint32_t))));
+	h.b_sorted_idx = rd->storage_buffer_create(int(ni * sizeof(int32_t)),
+			_bytes_from(sorted_idx.ptr(), int(ni * sizeof(int32_t))));
+	h.b_map_per_level = rd->storage_buffer_create(
+			int(MAX(map_count, 1) * sizeof(int32_t)),
+			_bytes_from(map_per_level.ptr(), int(MAX(map_count, 1) * sizeof(int32_t))));
+	h.b_domain_offsets = rd->storage_buffer_create(
+			int((total_domains + 1) * sizeof(uint32_t)),
+			_bytes_from(domain_offsets.ptr(), int((total_domains + 1) * sizeof(uint32_t))));
+
+	h.b_m_inv_packed = rd->storage_buffer_create(
+			int(MAX(m_inv_packed_floats, 1) * sizeof(float)),
+			_zeros(int(MAX(m_inv_packed_floats, 1) * sizeof(float))));
+	h.b_r_per_level = rd->storage_buffer_create(
+			int(per_level_total * 4 * sizeof(float)),
+			_zeros(int(per_level_total * 4 * sizeof(float))));
+	h.b_z_per_level = rd->storage_buffer_create(
+			int(per_level_total * 4 * sizeof(float)),
+			_zeros(int(per_level_total * 4 * sizeof(float))));
+	h.b_r_input = rd->storage_buffer_create(int(ni * 4 * sizeof(float)),
+			_zeros(int(ni * 4 * sizeof(float))));
+	h.b_z_output = rd->storage_buffer_create(int(ni * 4 * sizeof(float)),
+			_zeros(int(ni * 4 * sizeof(float))));
+
+	h.b_coarse_offsets = rd->storage_buffer_create(
+			int((total_coarse + 1) * sizeof(uint32_t)),
+			_bytes_from(coarse_offsets.ptr(), int((total_coarse + 1) * sizeof(uint32_t))));
+	h.b_coarse_indices = rd->storage_buffer_create(
+			int(MAX((num_levels - 1) * ni, 1) * sizeof(int32_t)),
+			_bytes_from(coarse_indices.ptr(),
+				int(MAX((num_levels - 1) * ni, 1) * sizeof(int32_t))));
+
+	LocalVector<uint32_t> ls_u32;
+	ls_u32.resize(num_levels);
+	for (int l = 0; l < num_levels; ++l) ls_u32[l] = uint32_t(level_sizes[l]);
+	h.b_level_sizes = rd->storage_buffer_create(int(num_levels * sizeof(uint32_t)),
+			_bytes_from(ls_u32.ptr(), int(num_levels * sizeof(uint32_t))));
+
+	h.b_connect_mask = rd->storage_buffer_create(
+			int(MAX(total_domains, 1) * sizeof(uint32_t)),
+			_zeros(int(MAX(total_domains, 1) * sizeof(uint32_t))));
+	h.b_dense_workspace = rd->storage_buffer_create(
+			int(MAX(total_domains * sigma * sigma, 1) * sizeof(float)),
+			_zeros(int(MAX(total_domains * sigma * sigma, 1) * sizeof(float))));
+
+	// Build 8 uniform sets — one per pipeline.
+	for (int i = 0; i < KERNEL_COUNT; ++i) {
+		h.uniform_sets[i] = _build_uniform_set(rd, h, shader[i]);
+		if (h.uniform_sets[i].is_null()) {
+			destroy_mas_state(h);
+			return MasGpuHandle();
+		}
+	}
+
+	h.ni = ni;
+	h.nnz = nnz;
+	h.num_levels = num_levels;
+	h.domain_size = sigma;
+	h.total_domains = total_domains;
+	h.total_coarse_supernodes = total_coarse;
+
+	// --- Dispatch the bind-time chain: assemble then GJ-invert per
+	// domain. One compute list, one submit, one sync. ---
+	RenderingDevice::ComputeListID cl = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(cl, pipeline[KERNEL_MAS_ASSEMBLE_SUBMATRIX]);
+	rd->compute_list_bind_uniform_set(cl,
+			h.uniform_sets[KERNEL_MAS_ASSEMBLE_SUBMATRIX], 0);
+	rd->compute_list_dispatch(cl, uint32_t(total_domains), 1, 1);
+	rd->compute_list_add_barrier(cl);
+	rd->compute_list_bind_compute_pipeline(cl, pipeline[KERNEL_MAS_GJ_INVERT]);
+	rd->compute_list_bind_uniform_set(cl,
+			h.uniform_sets[KERNEL_MAS_GJ_INVERT], 0);
+	rd->compute_list_dispatch(cl, uint32_t(total_domains), 1, 1);
+	rd->compute_list_end();
+	rd->submit();
+	rd->sync();
+
 	return h;
 }
 
