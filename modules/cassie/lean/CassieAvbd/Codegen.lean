@@ -92,6 +92,7 @@ private def runSlangc (input : System.FilePath) (output : System.FilePath)
     IO.eprintln s!"  [slangc stderr] {result.stderr.trim}"
   return UInt32.ofNat result.exitCode.toNat
 
+
 /-- Post-process a slangc -target cpp output file:
 
       1. Rewrite the `#include "<absolute path>/slang-cpp-prelude.h"`

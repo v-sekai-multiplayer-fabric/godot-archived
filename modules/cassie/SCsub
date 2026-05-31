@@ -6,8 +6,15 @@ Dependencies:
   - Godot built-in Delaunay2D / Delaunay3D (core/math/) for Delaunay backend
   - MWT (thirdparty/multipolygon_triangulator) for DMWT optimal triangulation
   - cassie_remesh.cpp (src/) for uniform remeshing
+  - spv_to_header.py — build-time embedder: thirdparty/avbd/*.spv →
+    thirdparty/avbd/*.spv.gen.h byte-array headers consumed by
+    cassie_slang_gpu.cpp via #include.
   No external libraries required.
 """
+import os
+
+from spv_to_header import spv_to_header_builder
+
 Import("env")
 
 env_cassie = env.Clone()
@@ -27,6 +34,23 @@ env_cassie.Append(CPPPATH=[
 env_cassie.Append(CPPDEFINES=[
     "_USE_MATH_DEFINES",
 ])
+
+# --- SPIR-V → byte array headers ---
+# For each .spv under thirdparty/avbd/, emit a sibling .spv.gen.h with
+# the bytes baked into a `static constexpr uint8_t <name>_spv[]` array
+# under `namespace cassie_slang_spirv { ... }`. cassie_slang_gpu.cpp
+# #includes these headers and feeds the byte arrays to
+# RenderingDevice::shader_create_from_spirv. The .gen.h files are
+# regenerable build artifacts (gitignored via the global *.gen.* rule).
+spv_files = Glob("thirdparty/avbd/*.spv")
+spv_gen_headers = []
+for spv in spv_files:
+    spv_path = str(spv)
+    header_path = spv_path + ".gen.h"
+    gen = env_cassie.Command(header_path, spv_path, spv_to_header_builder)
+    spv_gen_headers.append(gen)
+# Force the codegen to run before any TU that may #include the headers.
+env_cassie.Depends(Glob("src/solver/slang_dispatch/*.cpp"), spv_gen_headers)
 
 # --- Source files ---
 # The `slang_dispatch/` subdir holds hand-written wrappers around the
