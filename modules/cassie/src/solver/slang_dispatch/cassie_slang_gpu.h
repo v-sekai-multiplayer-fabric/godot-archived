@@ -271,6 +271,13 @@ public:
 	// Release every buffer + uniform set in a CgPcg3Handle. Idempotent.
 	void free_cg3_state(CgPcg3Handle &r_handle);
 
+	// Update b_rhs in place with a new float3 RHS (length 3 * rows
+	// packed xyz). One buffer_update; matrix + diag_inv + 11 uniform
+	// sets stay cached. Lets the handle be reused across solves whose
+	// only difference is the RHS — e.g. per-frame curvenet deform.
+	void update_cg3_rhs(const CgPcg3Handle &p_handle,
+			const float *p_new_rhs_float3);
+
 	// Float3 Jacobi-PCG solve. p_x_initial is float[3 * rows] xyz;
 	// r_x_out (same layout) holds the solution on return. *r_residual
 	// holds the final ||r||² from a single end-of-solve check_residual.

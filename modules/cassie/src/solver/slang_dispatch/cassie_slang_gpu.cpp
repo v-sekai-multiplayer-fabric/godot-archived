@@ -939,6 +939,12 @@ void _download_packed_float3(RenderingDevice *rd, RID buffer,
 
 } // namespace
 
+void CassieSlangGpu::update_cg3_rhs(const CgPcg3Handle &p_handle,
+		const float *p_new_rhs_float3) {
+	if (rd == nullptr || !p_handle.is_valid()) return;
+	_upload_packed_float3(rd, p_handle.b_rhs, p_new_rhs_float3, p_handle.rows);
+}
+
 bool CassieSlangGpu::solve_sparse_gpu_jacobi3(const CgPcg3Handle &p_handle,
 		const float *p_x_initial, int p_max_iter, float *r_x_out,
 		float *r_residual) {
