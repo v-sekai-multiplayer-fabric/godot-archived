@@ -1,37 +1,43 @@
-# CASSIE AVBD — Lean-proven step formulas (ENG-50)
+# CASSIE Lean tree
 
-Companion proofs for the AVBD path in `src/solver/cassie_constraint_solver.cpp`. Track 3 of the curvenet-shaping initiative.
+Composes DiffCloth's proved AVBD kernel library + LeanSlang codegen into the CASSIE-specific Slang kernels the C++ solver and Profile Mover consume.
 
-## Status
+## Sources
 
-Scaffolding shipped: `lakefile.lean`, `CassieAvbd.lean`, `CassieAvbd/Step.lean` (theorem statements), `CassieAvbd/Codegen.lean` (codegen entry-point). Proof bodies are `sorry`-equivalent `trivial` placeholders; the `lake exe avbd-codegen` target writes a header stub.
+- **`E:\TOOL_cloth_dynamics\lean\` (V-Sekai/TOOL_cloth_dynamics)** — the proved AVBD library. Provides:
+  - `Cloth.Avbd.{AdjacencySpring, AdjacencyKwise, Coloring}` — host-side AVBD precomputes.
+  - `Cloth.SlangCodegen.*` — 20 compute kernels (Spmv, Saxpby variants, CGAlpha/CGBeta, DotReduce, AttachmentDualUpdate, SpringForce/+Backward, AttachmentForce/+Al/+AlBackward, AttachmentProject, SpringProject, TriangleBending, SelfCollisionScan).
+- **`LeanSlang`** (transitively, via DiffCloth's lakefile) — the Lean AST + emitter for Slang shader source (`scalar / vec / mat / rwBuf / roBuf / SV_DispatchThreadID etc.`).
+- **`slangc`** — Slang's reference compiler. Lowers Slang source to SPIR-V (Vulkan), CPU code, HLSL, Metal in one pass. DiffCloth ships it under `E:\TOOL_cloth_dynamics\bin\slangc` with the runtime DLLs.
 
-The C++ AVBD path (commit `dc46169ba7`) inlines the Augmented Lagrangian Method by hand. Once the AmoLean codegen pipeline runs, the generated `thirdparty/avbd/avbd_step.h` replaces the hand-rolled inner-step formulas.
+## Pipeline
 
-## Proof obligations
+1. CASSIE Lean source composes DiffCloth kernels for the CASSIE-shaped problem (`CassieAvbd/Step.lean`, `CassieAvbd/Codegen.lean`).
+2. `lake exe avbd-codegen` runs `LeanSlang.Emit.run` on the composed terms → Slang source.
+3. The codegen exe invokes `slangc -target spirv` and `slangc -target cpu` → two binary outputs.
+4. Both get embedded as byte arrays into `modules/cassie/thirdparty/avbd/avbd_step.h` (gitignored).
+5. C++ side: `RenderingDevice::shader_create_from_spirv` loads the SPIR-V on `Pose-mode-active && rd-not-null`; the CPU output runs in headless tests + when `RenderingDevice` is null.
 
-`CassieAvbd/Step.lean` states three theorems matching `solve_kkt_avbd`'s correctness conditions:
+## What this covers in the issue tracker
 
-1. **`step_descends`** — `A_aug = A + ρ C^T C` is SPD when `A` is SPD and `ρ > 0`. LDLT-solving the augmented system produces the unique minimizer of the per-iteration augmented Lagrangian.
-2. **`dual_monotone`** — `λ_{k+1} = λ_k + ρ (C x_k - b_hard)` moves toward `λ*` monotonically (Bertsekas 1982, §3.4).
-3. **`outer_converges`** — under contraction `κ < 1` (ratio of `cond(A)` to `ρ`), the outer loop converges in `⌈log(ε) / log(κ)⌉` iterations.
-
-The C++ implementation at `cassie_constraint_solver.cpp::solve_kkt_avbd` matches the formulas the theorems pin: `A_aug` is factored once via `Eigen::LDLT`, the dual update runs in lockstep with the primal step, and the loop terminates on residual norm `< tol` or `max_iter`.
+- **ENG-52 phase 4.1b** — the level-set schedule shipped under `ae1af56242` is exactly the input `Cloth.SlangCodegen.Spmv` consumes. Reuse > hand-rolled GLSL.
+- **ENG-49 + ENG-50** — the AVBD inner step uses DiffCloth's already-proved `AttachmentDualUpdate` + `SpringForce` + `CGAlpha` + `CGBeta` + `DotReduce` kernels rather than re-deriving them in CASSIE's Lean tree.
 
 ## How to build
 
 ```
 cd modules/cassie/lean
-lake build              # type-check theorems
-lake exe avbd-codegen   # writes ../thirdparty/avbd/avbd_step.h
+lake build              # pulls TOOL_cloth_dynamics → resolves LeanSlang → builds CassieAvbd
+lake exe avbd-codegen   # writes ../thirdparty/avbd/avbd_step.h with embedded SPIR-V + CPU
 ```
 
-`lakefile.lean` pulls the same `truth_research_zk` (AmoLean + EGraph) dependency that drives `multiplayer_fabric`'s `predictive_bvh.h` — see `E:\lean-predictive-bvh\lakefile.lean` for the working reference.
+The `lake build` step fetches `TOOL_cloth_dynamics @ main` and (transitively) `lean-slang @ v0.0.5` and `truth_research_zk`. Internet + ~1 GB disk for Mathlib closure on first build.
 
-## Why the proof statements are placeholders
+## What's NOT in this Lean tree
 
-Filling in the proof bodies is mechanically straightforward but tedious — each one is a few hundred lines of Mathlib tactic invocations. The scaffolded statements + the C++ implementation that matches them are the load-bearing pieces; the actual proofs are tracked in [ENG-50 continuation](https://linear.app/chibifire/issue/ENG-50).
+The CASSIE-specific theorem instantiations in `CassieAvbd/Step.lean` are still `trivial` placeholders. The actual proofs decompose into:
 
-## Why the codegen entry-point is a stub
+1. **SPD wrapper.** Cassie's cotangent + boundary-driver augmented matrix is SPD because the cotangent Laplacian is PSD + the proximity diagonal is PD. Cite `Cloth.Avbd.Spd` instantiated at CASSIE's matrix shape.
+2. **Slang codegen wiring.** `CassieAvbd/Codegen.lean::main` currently writes a header stub. The DiffCloth `EmitShaders.lean` `IO Unit` body is the working reference for the slangc invocation + `IO.FS.writeFile` pattern.
 
-The AmoLean → C lowering pass that `E:\lean-predictive-bvh\PredictiveBVH\Codegen\CodeGen.lean` runs is ~600 lines of pattern-matching over `Expr Int`. Wiring it for AVBD's formulas is a separate sub-task — the hand-rolled C++ AVBD path covers the runtime behaviour until the generated header takes over.
+Both are mechanical follow-ups — no new math.
