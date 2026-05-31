@@ -174,8 +174,6 @@ private def perDomainSolveEntry : SlangFunctionDecl :=
       , .declInit uintTy "sigma"  (.member (.var "params") "domain_size")
       , .declInit uintTy "vert"
           (.bin "+" (.bin "*" (.var "domain") (.var "sigma")) (.var "lane"))
-      , .ifNoElse (.bin ">=" (.var "vert") (.member (.var "params") "ni"))
-          [ .ret none ]
       -- Domain's packed lower-triangle base in m_inv_packed.
       -- domain_offsets[domain] gives the start (bind-time computes
       -- the prefix sum to account for variable-sized last domains).
@@ -189,49 +187,61 @@ private def perDomainSolveEntry : SlangFunctionDecl :=
               (.bin "*" (.var "lane")
                 (.bin "+" (.var "lane") (.litUint 1)))
               (.litUint 1)))
-      -- Cooperative load: each lane reads its own r_input element into
-      -- groupshared. We stash as three scalar arrays (s_rx/ry/rz) since
-      -- the DSL's groupshared decl is per-typed-array — simpler than
-      -- packing float3. After the barrier all 32 lanes can read any
-      -- entry without going to global memory.
-      , .assign (.index (.var "s_rx") (.var "lane")) (.litFloat 0.0)
-      , .assign (.index (.var "s_ry") (.var "lane")) (.litFloat 0.0)
-      , .assign (.index (.var "s_rz") (.var "lane")) (.litFloat 0.0)
-      -- Only load if this lane's vert is in-bounds; otherwise the
-      -- groupshared slot stays zero (matches the early-return on
-      -- vert >= ni for the out-of-bounds lane).
-      , .declInit float3Ty "ri_local" (.index (.var "r_input") (.var "vert"))
+      -- Cooperative load WITHOUT a divergent early-return. EVERY lane in
+      -- the workgroup must reach the barrier below, so out-of-bounds
+      -- lanes (vert >= ni in the last incomplete domain) participate
+      -- here too: they read a clamped index and store 0 into their
+      -- shared slot. The previous code returned early on vert >= ni,
+      -- which (a) left s_r* uninitialised for those lanes — garbage that
+      -- a later 0·NaN would turn into NaN — and (b) made the
+      -- GroupMemoryBarrierWithGroupSync divergent, which is undefined on
+      -- Vulkan. We stash r as three scalar arrays (s_rx/ry/rz) since the
+      -- DSL's groupshared decl is per-typed-array.
+      , .declInit uintTy "in_bounds"
+          (.ternary (.bin "<" (.var "vert") (.member (.var "params") "ni"))
+            (.litUint 1) (.litUint 0))
+      , .declInit uintTy "safe_vert"
+          (.ternary (.bin "==" (.var "in_bounds") (.litUint 1))
+            (.var "vert") (.litUint 0))
+      , .declInit float3Ty "ri_local" (.index (.var "r_input") (.var "safe_vert"))
       , .assign (.index (.var "s_rx") (.var "lane"))
-          (.member (.var "ri_local") "x")
+          (.ternary (.bin "==" (.var "in_bounds") (.litUint 1))
+            (.member (.var "ri_local") "x") (.litFloat 0.0))
       , .assign (.index (.var "s_ry") (.var "lane"))
-          (.member (.var "ri_local") "y")
+          (.ternary (.bin "==" (.var "in_bounds") (.litUint 1))
+            (.member (.var "ri_local") "y") (.litFloat 0.0))
       , .assign (.index (.var "s_rz") (.var "lane"))
-          (.member (.var "ri_local") "z")
+          (.ternary (.bin "==" (.var "in_bounds") (.litUint 1))
+            (.member (.var "ri_local") "z") (.litFloat 0.0))
       , .expr (.call "GroupMemoryBarrierWithGroupSync" [])
-      , .declInit floatTy "acc_x" (.litFloat 0.0)
-      , .declInit floatTy "acc_y" (.litFloat 0.0)
-      , .declInit floatTy "acc_z" (.litFloat 0.0)
-      , .forCount "j" (.litUint 0) (.var "sigma")
-          [ .declInit uintTy "addr"
-              (.ternary (.bin "<=" (.var "j") (.var "lane"))
-                (.bin "+" (.var "row_base") (.var "j"))
-                (.bin "+"
-                  (.bin "+" (.var "domain_base")
-                    (.bin ">>"
-                      (.bin "*" (.var "j")
-                        (.bin "+" (.var "j") (.litUint 1)))
-                      (.litUint 1)))
-                  (.var "lane")))
-          , .declInit floatTy "m" (.index (.var "m_inv_packed") (.var "addr"))
-          -- Read float3 input from groupshared, not global.
-          , .assign (.var "acc_x")
-              (.call "fma" [.var "m", .index (.var "s_rx") (.var "j"), .var "acc_x"])
-          , .assign (.var "acc_y")
-              (.call "fma" [.var "m", .index (.var "s_ry") (.var "j"), .var "acc_y"])
-          , .assign (.var "acc_z")
-              (.call "fma" [.var "m", .index (.var "s_rz") (.var "j"), .var "acc_z"]) ]
-      , .assign (.index (.var "z_output") (.var "vert"))
-          (.call "float3" [.var "acc_x", .var "acc_y", .var "acc_z"])
+      -- Only in-bounds lanes compute and write z. Out-of-bounds lanes
+      -- have already contributed (zeroing their shared slot) and now do
+      -- nothing — they own no z_output row.
+      , .ifNoElse (.bin "==" (.var "in_bounds") (.litUint 1))
+          [ .declInit floatTy "acc_x" (.litFloat 0.0)
+          , .declInit floatTy "acc_y" (.litFloat 0.0)
+          , .declInit floatTy "acc_z" (.litFloat 0.0)
+          , .forCount "j" (.litUint 0) (.var "sigma")
+              [ .declInit uintTy "addr"
+                  (.ternary (.bin "<=" (.var "j") (.var "lane"))
+                    (.bin "+" (.var "row_base") (.var "j"))
+                    (.bin "+"
+                      (.bin "+" (.var "domain_base")
+                        (.bin ">>"
+                          (.bin "*" (.var "j")
+                            (.bin "+" (.var "j") (.litUint 1)))
+                          (.litUint 1)))
+                      (.var "lane")))
+              , .declInit floatTy "m" (.index (.var "m_inv_packed") (.var "addr"))
+              -- Read float3 input from groupshared, not global.
+              , .assign (.var "acc_x")
+                  (.call "fma" [.var "m", .index (.var "s_rx") (.var "j"), .var "acc_x"])
+              , .assign (.var "acc_y")
+                  (.call "fma" [.var "m", .index (.var "s_ry") (.var "j"), .var "acc_y"])
+              , .assign (.var "acc_z")
+                  (.call "fma" [.var "m", .index (.var "s_rz") (.var "j"), .var "acc_z"]) ]
+          , .assign (.index (.var "z_output") (.var "vert"))
+              (.call "float3" [.var "acc_x", .var "acc_y", .var "acc_z"]) ]
       , .ret none ] }
 
 /-- Compute the 60-bit Morton code for each interior vertex.
@@ -496,8 +506,28 @@ private def assembleSubmatrixEntry : SlangFunctionDecl :=
       , .declInit uintTy "sigma"  (.member (.var "params") "domain_size")
       , .declInit uintTy "slot"
           (.bin "+" (.bin "*" (.var "domain") (.var "sigma")) (.var "lane"))
+      -- Per-domain row base in dense_workspace.
+      , .declInit uintTy "row_base"
+          (.bin "+"
+            (.bin "*" (.var "domain")
+              (.bin "*" (.var "sigma") (.var "sigma")))
+            (.bin "*" (.var "lane") (.var "sigma")))
+      -- Out-of-range row slot — lanes past Ni in the last incomplete
+      -- domain, plus every lane of the coarse-level domains that the
+      -- level-0 assembly dispatch never resolves to a real vert. Write
+      -- an IDENTITY row rather than leaving the dense block at its
+      -- zero-init. A zero row gives gj_invert a 0 pivot → 1/0 = inf →
+      -- NaN that propagates through M⁻¹ and poisons the entire residual
+      -- reduction (the bug behind ||r||²=nan). An identity row makes the
+      -- block [A 0; 0 I], whose inverse [A⁻¹ 0; 0 I] is finite and
+      -- leaves the real sub-block's solve untouched.
       , .ifNoElse (.bin ">=" (.var "slot") (.member (.var "params") "ni"))
-          [ .ret none ]
+          [ .forCount "c" (.litUint 0) (.var "sigma")
+              [ .assign (.index (.var "dense_workspace")
+                          (.bin "+" (.var "row_base") (.var "c")))
+                  (.ternary (.bin "==" (.var "c") (.var "lane"))
+                    (.litFloat 1.0) (.litFloat 0.0)) ]
+          , .ret none ]
       -- Resolve this lane's row vertex (the L_II row to scan).
       , .declInit uintTy "row_vert"
           (.call "uint" [.index (.var "sorted_idx") (.var "slot")])
@@ -506,12 +536,6 @@ private def assembleSubmatrixEntry : SlangFunctionDecl :=
       , .declInit uintTy "re"
           (.call "uint" [.index (.var "rowPtr")
             (.bin "+" (.var "row_vert") (.litUint 1))])
-      -- Per-domain row base in dense_workspace.
-      , .declInit uintTy "row_base"
-          (.bin "+"
-            (.bin "*" (.var "domain")
-              (.bin "*" (.var "sigma") (.var "sigma")))
-            (.bin "*" (.var "lane") (.var "sigma")))
       -- For each column c in this domain, scan the lane's CSR row for
       -- a match against the column vertex. Initialize to 0.
       , .forCount "c" (.litUint 0) (.var "sigma")

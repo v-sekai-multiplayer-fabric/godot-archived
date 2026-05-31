@@ -58,48 +58,48 @@ struct KernelContext_0
 };
 
 
-#line 103
+#line 105
 void _mas_sum_levels(void* _S1, void* entryPointParams_0, void* globalParams_1)
 {
 
-#line 103
+#line 105
     ComputeThreadVaryingInput * _S2 = (slang_bit_cast<ComputeThreadVaryingInput *>(_S1));
 
-#line 103
+#line 105
     KernelContext_0 kernelContext_0;
 
-#line 103
+#line 105
     (&kernelContext_0)->globalParams_0 = (slang_bit_cast<GlobalParams_0*>(globalParams_1));
     uint32_t i_0 = (_S2->groupID * Vector<uint32_t, 3> (256U, 1U, 1U) + _S2->groupThreadID).x;
     if(i_0 >= ((slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->ni_0))
     {
 
-#line 106
+#line 108
         return;
     }
     Vector<float, 3>  * _S3 = (&((&kernelContext_0)->globalParams_0->z_per_level_0)[i_0]);
 
     uint32_t _S4 = (slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->num_levels_0;
 
-#line 110
+#line 112
     uint32_t off_0 = (slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->ni_0;
 
-#line 110
+#line 112
     Vector<float, 3>  acc_0 = *_S3;
 
-#line 110
+#line 112
     uint32_t l_0 = 1U;
     for(;;)
     {
 
-#line 111
+#line 113
         if(l_0 < _S4)
         {
         }
         else
         {
 
-#line 111
+#line 113
             break;
         }
 
@@ -107,22 +107,22 @@ void _mas_sum_levels(void* _S1, void* entryPointParams_0, void* globalParams_1)
         Vector<float, 3>  _S6 = Vector<float, 3> (acc_0.x + (*_S5).x, acc_0.y + (*_S5).y, acc_0.z + (*_S5).z);
         uint32_t _S7 = off_0 + (&kernelContext_0)->globalParams_0->level_sizes_0.Load(l_0);
 
-#line 111
+#line 113
         uint32_t l_1 = l_0 + 1U;
 
-#line 111
+#line 113
         off_0 = _S7;
 
-#line 111
+#line 113
         acc_0 = _S6;
 
-#line 111
+#line 113
         l_0 = l_1;
 
-#line 111
+#line 113
     }
 
-#line 118
+#line 120
     *(&((&kernelContext_0)->globalParams_0->z_output_0)[i_0]) = acc_0;
     return;
 }

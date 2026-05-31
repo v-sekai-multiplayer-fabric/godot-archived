@@ -26,7 +26,7 @@ struct MasParams_0
 };
 
 
-#line 93
+#line 94
 struct GlobalParams_0
 {
     MasParams_0* params_0;
@@ -51,7 +51,7 @@ struct GlobalParams_0
 };
 
 
-#line 93
+#line 94
 struct KernelContext_0
 {
     GlobalParams_0* globalParams_0;
@@ -114,50 +114,54 @@ void _mas_per_domain_solve(void* _S1, void* entryPointParams_0, void* globalPara
             break;
         }
 
-#line 89
-        uint32_t addr_0;
-        if(j_0 <= lane_0)
+#line 90
+        uint32_t other_vert_0 = _S3 + j_0;
+        if(other_vert_0 < ((slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->ni_0))
         {
 
-#line 90
-            addr_0 = _S4 + j_0;
+#line 91
+            uint32_t addr_0;
+            if(j_0 <= lane_0)
+            {
 
-#line 90
+#line 92
+                addr_0 = _S4 + j_0;
+
+#line 92
+            }
+            else
+            {
+
+#line 92
+                addr_0 = domain_base_0 + ((j_0 * (j_0 + 1U)) >> 1U) + lane_0;
+
+#line 92
+            }
+            float * _S5 = (&((&kernelContext_0)->globalParams_0->m_inv_packed_0)[addr_0]);
+            Vector<float, 3>  ri_0 = (&kernelContext_0)->globalParams_0->r_input_0.Load(other_vert_0);
+
+            float _S6 = (F32_fma((*_S5), (ri_0.y), (acc_y_0)));
+            float _S7 = (F32_fma((*_S5), (ri_0.z), (acc_z_0)));
+
+#line 97
+            acc_x_0 = (F32_fma((*_S5), (ri_0.x), (acc_x_0)));
+
+#line 97
+            acc_y_0 = _S6;
+
+#line 97
+            acc_z_0 = _S7;
+
+#line 91
         }
-        else
-        {
-
-#line 90
-            addr_0 = domain_base_0 + ((j_0 * (j_0 + 1U)) >> 1U) + lane_0;
-
-#line 90
-        }
-        float * _S5 = (&((&kernelContext_0)->globalParams_0->m_inv_packed_0)[addr_0]);
-
-        Vector<float, 3>  ri_0 = (&kernelContext_0)->globalParams_0->r_input_0.Load(_S3 + j_0);
-        float _S6 = (F32_fma((*_S5), (ri_0.x), (acc_x_0)));
-        float _S7 = (F32_fma((*_S5), (ri_0.y), (acc_y_0)));
-        float _S8 = (F32_fma((*_S5), (ri_0.z), (acc_z_0)));
 
 #line 89
-        uint32_t j_1 = j_0 + 1U;
-
-#line 89
-        acc_x_0 = _S6;
-
-#line 89
-        acc_y_0 = _S7;
-
-#line 89
-        acc_z_0 = _S8;
-
-#line 89
-        j_0 = j_1;
+        j_0 = j_0 + 1U;
 
 #line 89
     }
 
-#line 98
+#line 100
     *(&((&kernelContext_0)->globalParams_0->z_output_0)[vert_0]) = Vector<float, 3> (acc_x_0, acc_y_0, acc_z_0);
     return;
 }

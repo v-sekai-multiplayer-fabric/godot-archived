@@ -122,26 +122,32 @@ private def perDomainSolveEntry : SlangFunctionDecl :=
       , .declInit floatTy "acc_y" (.litFloat 0.0)
       , .declInit floatTy "acc_z" (.litFloat 0.0)
       , .forCount "j" (.litUint 0) (.var "sigma")
-          [ .declInit uintTy "addr"
-              (.ternary (.bin "<=" (.var "j") (.var "lane"))
-                (.bin "+" (.var "row_base") (.var "j"))
-                (.bin "+"
-                  (.bin "+" (.var "domain_base")
-                    (.bin ">>"
-                      (.bin "*" (.var "j")
-                        (.bin "+" (.var "j") (.litUint 1)))
-                      (.litUint 1)))
-                  (.var "lane")))
-          , .declInit floatTy "m" (.index (.var "m_inv_packed") (.var "addr"))
-          , .declInit uintTy "other_vert"
+          -- Guard the per-column read: in the last incomplete domain the
+          -- columns past Ni address verts that don't exist. Their M⁻¹
+          -- entries are the identity block's zeros (gj_invert inverts the
+          -- identity rows mas_assemble_submatrix now writes), so skipping
+          -- them is exact — and it avoids reading r_input out of bounds.
+          [ .declInit uintTy "other_vert"
               (.bin "+" (.bin "*" (.var "domain") (.var "sigma")) (.var "j"))
-          , .declInit float3Ty "ri" (.index (.var "r_input") (.var "other_vert"))
-          , .assign (.var "acc_x")
-              (.call "fma" [.var "m", .member (.var "ri") "x", .var "acc_x"])
-          , .assign (.var "acc_y")
-              (.call "fma" [.var "m", .member (.var "ri") "y", .var "acc_y"])
-          , .assign (.var "acc_z")
-              (.call "fma" [.var "m", .member (.var "ri") "z", .var "acc_z"]) ]
+          , .ifNoElse (.bin "<" (.var "other_vert") (.member (.var "params") "ni"))
+              [ .declInit uintTy "addr"
+                  (.ternary (.bin "<=" (.var "j") (.var "lane"))
+                    (.bin "+" (.var "row_base") (.var "j"))
+                    (.bin "+"
+                      (.bin "+" (.var "domain_base")
+                        (.bin ">>"
+                          (.bin "*" (.var "j")
+                            (.bin "+" (.var "j") (.litUint 1)))
+                          (.litUint 1)))
+                      (.var "lane")))
+              , .declInit floatTy "m" (.index (.var "m_inv_packed") (.var "addr"))
+              , .declInit float3Ty "ri" (.index (.var "r_input") (.var "other_vert"))
+              , .assign (.var "acc_x")
+                  (.call "fma" [.var "m", .member (.var "ri") "x", .var "acc_x"])
+              , .assign (.var "acc_y")
+                  (.call "fma" [.var "m", .member (.var "ri") "y", .var "acc_y"])
+              , .assign (.var "acc_z")
+                  (.call "fma" [.var "m", .member (.var "ri") "z", .var "acc_z"]) ] ]
       , .assign (.index (.var "z_output") (.var "vert"))
           (.call "float3" [.var "acc_x", .var "acc_y", .var "acc_z"])
       , .ret none ] }
