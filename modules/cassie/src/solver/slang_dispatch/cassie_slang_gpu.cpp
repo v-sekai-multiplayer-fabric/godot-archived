@@ -954,9 +954,16 @@ bool CassieSlangGpu::solve_sparse_gpu_jacobi3(const CgPcg3Handle &p_handle,
 	const int rows = p_handle.rows;
 	_upload_packed_float3(rd, p_handle.b_x, p_x_initial, rows);
 
-	const float zero_pair[2] = { 0.0f, 0.0f };
+	// Reset rz_old [0..1] and the end-of-solve residual [8..9]. Without
+	// the [0..1] zero, beta_update's seed dispatch after INIT computes a
+	// garbage beta from stale data — harmless because we overwrite beta
+	// at the end of iter 0 before p_update reads it, but cleaner to
+	// start from a known state.
+	const float zero_pair[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	rd->buffer_update(p_handle.b_scalars, 0,
+			2 * sizeof(float), zero_pair);
 	rd->buffer_update(p_handle.b_scalars, uint32_t(8 * sizeof(float)),
-			sizeof(zero_pair), zero_pair);
+			2 * sizeof(float), zero_pair);
 
 	const uint32_t per_row_groups = uint32_t((rows + 255) / 256);
 	const uint32_t dot_groups = 1;
@@ -970,6 +977,18 @@ bool CassieSlangGpu::solve_sparse_gpu_jacobi3(const CgPcg3Handle &p_handle,
 	};
 
 	cg3_dispatch(KERNEL_CG3_INIT, per_row_groups);
+	rd->compute_list_add_barrier(cl);
+	// Seed scalars[0..1] = rz_init so iter 0's alpha_update can divide
+	// by a non-zero pAp into a non-zero rz. Without this, iter 0 ran
+	// with alpha=0 and x didn't move from the warm start — the bug
+	// that hid when x_init was zero (subsequent iters drove the solve
+	// regardless) but surfaced as a frozen output when x_init was the
+	// rest fixed point. dot_r_z writes [6..7]; beta_update rolls it
+	// into [0..1] (and writes a garbage beta to [6] that gets
+	// overwritten before iter 0's p_update reads it).
+	cg3_dispatch(KERNEL_CG3_DOT_R_Z, dot_groups);
+	rd->compute_list_add_barrier(cl);
+	cg3_dispatch(KERNEL_CG3_BETA_UPDATE, 1);
 	rd->compute_list_add_barrier(cl);
 
 	for (int iter = 0; iter < p_max_iter; ++iter) {

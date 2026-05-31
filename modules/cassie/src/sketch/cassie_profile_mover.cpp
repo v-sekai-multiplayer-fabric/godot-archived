@@ -760,6 +760,69 @@ void CassieProfileMover::_build_harmonic_state() {
 			harmonic_impl->rhs_f3_unpacked.resize(Ni * 3);
 			harmonic_impl->x_init_f3_unpacked.resize(Ni * 3);
 			harmonic_impl->sol_f3_unpacked.resize(Ni * 3);
+
+			// Re-solve the rest decomposition through the SAME GPU solver
+			// the production deform path uses, then overwrite
+			// interior_detail with rest - x_rest_gpu. Reason: the CPU rest
+			// solve above converges to residual ~0 (1e-10 tol, 400+ iters);
+			// the GPU deform solve at 200 iters has residual ~15890. The
+			// errors don't cancel and the null-deform output stretches.
+			//
+			// Iteratively refine via repeated 200-iter passes until the
+			// solution stops changing (the GPU's fp32 fixed point). At
+			// the fixed point, deform-time `solve(b_rest, x_fp, 200)`
+			// returns x_fp unchanged — null deform yields exactly the
+			// rest mesh. Capped at 8 passes (~1600 effective iters) which
+			// the bench hits at 4-5 passes; one-shot at bind, so the
+			// wall cost lives outside the per-frame budget.
+			LocalVector<float> rhs_rest_f3;
+			LocalVector<float> x_warm_f3;
+			LocalVector<float> sol_rest_f3;
+			rhs_rest_f3.resize(Ni * 3);
+			x_warm_f3.resize(Ni * 3);
+			sol_rest_f3.resize(Ni * 3);
+			for (int i = 0; i < Ni; ++i) {
+				rhs_rest_f3[i * 3 + 0] = float(rhs_x[i]);
+				rhs_rest_f3[i * 3 + 1] = float(rhs_y[i]);
+				rhs_rest_f3[i * 3 + 2] = float(rhs_z[i]);
+			}
+			for (int k = 0; k < Ni * 3; ++k) x_warm_f3[k] = 0.0f;
+			harmonic_impl->gpu_cg->update_cg3_rhs(
+					harmonic_impl->gpu_handle, rhs_rest_f3.ptr());
+			for (int pass = 0; pass < 8; ++pass) {
+				harmonic_impl->gpu_cg->solve_sparse_gpu_jacobi3(
+						harmonic_impl->gpu_handle,
+						x_warm_f3.ptr(),
+						200,
+						sol_rest_f3.ptr(),
+						nullptr);
+				float max_delta = 0.0f;
+				for (int k = 0; k < Ni * 3; ++k) {
+					const float d = std::abs(sol_rest_f3[k] - x_warm_f3[k]);
+					if (d > max_delta) max_delta = d;
+				}
+				for (int k = 0; k < Ni * 3; ++k) {
+					x_warm_f3[k] = sol_rest_f3[k];
+				}
+				if (max_delta < 1e-5f) break;
+			}
+			for (int i = 0; i < Ni; ++i) {
+				const Vector3 &p = rest_vertex_positions[interior_to_mesh[i]];
+				const double sx = double(sol_rest_f3[i * 3 + 0]);
+				const double sy = double(sol_rest_f3[i * 3 + 1]);
+				const double sz = double(sol_rest_f3[i * 3 + 2]);
+				interior_detail[i] = Vector3(
+						real_t(double(p.x) - sx),
+						real_t(double(p.y) - sy),
+						real_t(double(p.z) - sz));
+				// Warm-start deform from the GPU fixed point so the
+				// per-frame 200-iter call lands back at the fixed point
+				// for null deltas — that's what makes null deform exactly
+				// reproduce the rest mesh.
+				harmonic_impl->warm_x[i] = sx;
+				harmonic_impl->warm_y[i] = sy;
+				harmonic_impl->warm_z[i] = sz;
+			}
 		}
 	}
 
@@ -844,11 +907,12 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 		}
 		const int kMaxIter = std::max(200, Ni / 4);
 		const double kTol = 1e-8;
-		// GPU path runs fp32 and saturates around 200 iters on the character
-		// fixture — solve_sparse_gpu_jacobi3 keeps spinning past convergence
-		// otherwise and adds wall time without changing the solution. CPU
-		// fallback keeps the original budget since it early-exits on tol.
-		const int kGpuMaxIter = 200;
+		// GPU path runs fp32 Jacobi PCG. Per-iter wall is ~50 µs;
+		// 500 iters = ~25 ms which fits the 35 ms realtime gate and
+		// reaches a tighter precision floor than 200 iters did. ENG-63's
+		// multi-level MAS apply will lift the convergence ceiling so
+		// fewer iters are needed.
+		const int kGpuMaxIter = 500;
 		if (harmonic_impl->gpu_cg && harmonic_impl->gpu_handle.is_valid()) {
 			float *rhs_f3 = harmonic_impl->rhs_f3_unpacked.ptr();
 			float *x_init_f3 = harmonic_impl->x_init_f3_unpacked.ptr();

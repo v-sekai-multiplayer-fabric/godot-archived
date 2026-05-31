@@ -174,18 +174,54 @@ func _init():
 
 	# Real deform() wall time — the realtime gate. CPU path is ~18s; the
 	# GPU Jacobi3 path now lives inside CassieProfileMoverHarmonic and
-	# kicks in whenever a RenderingDevice is available. The deform() call
-	# below is what feature work like Blender round-trip actually
-	# exercises — synthetic compare_* solves below are for tracking
-	# ENG-63 progress on the MAS path, not the production path.
+	# kicks in whenever a RenderingDevice is available.
+	#
+	# Apply a known, easy-to-reverse curvenet displacement first: shift
+	# every knot by +0.5 in X. Pure uniform translation is harmonic for
+	# any BC coverage, so the deformed mesh should equal the rest mesh
+	# shifted by exactly (0.5, 0, 0). The glb below exports BOTH meshes
+	# so Blender overlay = drag the deformed by (-0.5, 0, 0) and check
+	# they match.
+	var rest_mesh : ArrayMesh = mover.get_bound_mesh()
+	var test_shift : Vector3 = Vector3(0.5, 0.0, 0.0)
+	var knots = curvenet.get_knots()
+	for ki in range(knots.size()):
+		var knot = knots[ki]
+		if knot == null:
+			continue
+		var rest_xform : Transform3D = knot.get_rest_pose_transform()
+		rest_xform.origin += test_shift
+		knot.set_rest_pose_transform(rest_xform)
 	var t0_deform : int = Time.get_ticks_usec()
 	var deformed_mesh : ArrayMesh = mover.deform()
 	var dt_deform_ms : float = (Time.get_ticks_usec() - t0_deform) / 1000.0
-	print("Deform wall time: %.2f ms" % dt_deform_ms)
+	print("Deform wall time: %.2f ms  (uniform +%s shift)" %
+			[dt_deform_ms, str(test_shift)])
 	if dt_deform_ms < 35.0:
 		print("  REALTIME GATE: PASS (<35 ms)")
 	else:
 		print("  REALTIME GATE: FAIL (>=35 ms)")
+	# Numerical check on the uniform-shift identity: every vertex should
+	# be at rest_pos + test_shift. With the deform exporting both
+	# meshes, this also detects whether the GPU rest decomposition is
+	# self-consistent (residual at the fp32 fixed point).
+	if deformed_mesh != null and rest_mesh != null:
+		var ra : Array = rest_mesh.surface_get_arrays(0)
+		var da : Array = deformed_mesh.surface_get_arrays(0)
+		var rv : PackedVector3Array = ra[Mesh.ARRAY_VERTEX]
+		var dv : PackedVector3Array = da[Mesh.ARRAY_VERTEX]
+		var n : int = min(rv.size(), dv.size())
+		var max_err : float = 0.0
+		for vi in range(n):
+			var expected : Vector3 = rv[vi] + test_shift
+			var err : float = dv[vi].distance_to(expected)
+			if err > max_err:
+				max_err = err
+		print("  identity error: max=%f  (gate: <0.001)" % max_err)
+		if max_err < 0.001:
+			print("  IDENTITY GATE: PASS")
+		else:
+			print("  IDENTITY GATE: FAIL")
 
 	# Apples-to-apples CPU vs GPU on the REAL L_II this bound mover
 	# already holds. compare_cpu_gpu_solve uses the same matrix + diag
@@ -234,22 +270,32 @@ func _init():
 		print("compare_jacobi_mas_solve unavailable: %s" %
 				str(mas.get("error", "no RD")))
 
-	# Export the deformed mesh so Blender can pick it up for visual
-	# round-trip. Path is GPU Jacobi3 when an RD is available, CPU PCG
-	# fallback otherwise — the harmonic_impl branches on it internally.
-	if deformed_mesh != null:
+	# Export both rest + deformed in one glb so Blender can overlay
+	# them. Both meshes are at origin in the glb — the rest stays where
+	# the model is, the deformed mesh has the +0.5 X shift baked into
+	# its vertices. To verify in Blender: select the deformed instance,
+	# translate by (-0.5, 0, 0). It should overlay the rest mesh
+	# exactly. Any visible offset is the GPU PCG residual error.
+	if deformed_mesh != null and rest_mesh != null:
 		var out_path := "deformed_gpu.glb"
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
-		var inst := MeshInstance3D.new()
-		inst.mesh = deformed_mesh
 		var root := Node3D.new()
-		root.add_child(inst)
-		inst.owner = root
+		var inst_rest := MeshInstance3D.new()
+		inst_rest.mesh = rest_mesh
+		inst_rest.name = "rest"
+		root.add_child(inst_rest)
+		inst_rest.owner = root
+		var inst_def := MeshInstance3D.new()
+		inst_def.mesh = deformed_mesh
+		inst_def.name = "deformed_plus_x_0p5"
+		root.add_child(inst_def)
+		inst_def.owner = root
 		var err_a : int = doc.append_from_scene(root, state)
 		var err_b : int = doc.write_to_filesystem(state, out_path)
 		if err_a == OK and err_b == OK:
 			print("wrote: %s" % ProjectSettings.globalize_path(out_path))
+			print("  to overlay in Blender: translate 'deformed_plus_x_0p5' by (-0.5, 0, 0)")
 		else:
 			print("glTF export errors: append=%d write=%d" % [err_a, err_b])
 
