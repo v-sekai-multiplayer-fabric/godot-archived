@@ -8,6 +8,14 @@
 #include "core/variant/typed_array.h"
 #include "scene/resources/mesh.h"
 
+#include <memory>
+
+// Eigen sparse types are deliberately PIMPL'd into the .cpp via
+// CassieProfileMoverHarmonic — test_main.cpp's compile env doesn't pick up
+// modules/cassie's thirdparty/eigen include, and forwarding the Eigen
+// types here would break test discovery.
+struct CassieProfileMoverHarmonic;
+
 // Curvenet-driven mesh deformer (Step 1.4 / ENG-46).
 //
 // Phase 1.4a (this file) ships the inverse-distance skinning fallback that
@@ -64,11 +72,34 @@ class CassieProfileMover : public RefCounted {
 	static constexpr int K = 6;
 	static constexpr int kSamplesPerCurve = 16;
 
+	// Phase 1.4b — cut-aware harmonic state. Built alongside the IDW state
+	// in bind() and used in deform() when harmonic_ready == true. The
+	// explicit cut-cell crack indexing from de Goes 2022 §4 is deferred —
+	// this implementation runs the harmonic solve over the original mesh
+	// topology, which gives smooth surface-detail-preserving deformation
+	// without enforcing per-curve discontinuities. Crack support is a
+	// follow-up tracked under ENG-46 phase 1.4b-extension.
+	bool harmonic_ready = false;
+	LocalVector<int> mesh_to_partition; // mesh vertex → I-index or B-index
+	LocalVector<bool> is_boundary; // mesh vertex → boundary flag
+	LocalVector<int> interior_to_mesh; // I-index → mesh vertex idx
+	LocalVector<int> boundary_to_mesh; // B-index → mesh vertex idx
+	LocalVector<int> boundary_driver_sample; // B-index → driving sample idx
+	LocalVector<Vector3> boundary_rest_offset; // B-index → rest offset from sample
+	LocalVector<Vector3> interior_detail; // I-index → rest residual
+
+	// PIMPL: the SimplicialLDLT factor + L_IB block live in the .cpp via
+	// Eigen-aware types. Header stays Eigen-free for test discovery.
+	std::unique_ptr<CassieProfileMoverHarmonic> harmonic_impl;
+
+	void _build_harmonic_state();
+
 protected:
 	static void _bind_methods();
 
 public:
-	CassieProfileMover() = default;
+	CassieProfileMover();
+	~CassieProfileMover();
 
 	// Bind to a (patch, curvenet) pair. Snapshots mesh + curvenet positions,
 	// samples curves, computes per-vertex IDW weights.
@@ -90,4 +121,10 @@ public:
 	bool is_bound() const { return !rest_vertex_positions.is_empty(); }
 	int get_vertex_count() const { return int(rest_vertex_positions.size()); }
 	int get_sample_count() const { return int(bind_sample_positions.size()); }
+
+	// True when the harmonic state was built successfully and deform()
+	// will use the sparse Cholesky path. False = falls back to IDW.
+	bool is_harmonic_ready() const { return harmonic_ready; }
+	int get_interior_count() const { return int(interior_to_mesh.size()); }
+	int get_boundary_count() const { return int(boundary_to_mesh.size()); }
 };

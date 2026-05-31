@@ -139,4 +139,105 @@ TEST_CASE("[Cassie][ProfileMover] uniform knot translation translates the mesh b
 	}
 }
 
+// ── Phase 1.4b (cut-aware harmonic) ─────────────────────────────────────
+
+// Square grid in the XZ plane with p_quads_per_side quads on a side.
+// Edge length 1.0 → fits the default boundary_thresh = avg_edge * 1.25.
+static Ref<ArrayMesh> _make_grid_mesh(int p_quads_per_side) {
+	const int n = p_quads_per_side + 1;
+	Vector<Vector3> verts;
+	verts.resize(n * n);
+	for (int z = 0; z < n; ++z) {
+		for (int x = 0; x < n; ++x) {
+			verts.write[z * n + x] = Vector3(real_t(x), 0, real_t(z));
+		}
+	}
+	Vector<int> idx;
+	idx.resize(p_quads_per_side * p_quads_per_side * 6);
+	int k = 0;
+	for (int z = 0; z < p_quads_per_side; ++z) {
+		for (int x = 0; x < p_quads_per_side; ++x) {
+			const int a = z * n + x;
+			const int b = z * n + (x + 1);
+			const int c = (z + 1) * n + x;
+			const int d = (z + 1) * n + (x + 1);
+			idx.write[k++] = a;
+			idx.write[k++] = b;
+			idx.write[k++] = c;
+			idx.write[k++] = c;
+			idx.write[k++] = b;
+			idx.write[k++] = d;
+		}
+	}
+	return _build_mesh(verts, idx);
+}
+
+TEST_CASE("[Cassie][ProfileMover] harmonic bind splits a grid into interior + boundary partitions") {
+	Ref<CassieSurfacePatch> patch;
+	patch.instantiate();
+	patch->set_mesh(_make_grid_mesh(10));
+	Ref<CassieCurvenet> cn = CassieCurvenetExtractor::extract(patch, 200);
+	REQUIRE(cn.is_valid());
+
+	Ref<CassieProfileMover> mover;
+	mover.instantiate();
+	mover->bind(patch, cn);
+	REQUIRE(mover->is_bound());
+	REQUIRE(mover->is_harmonic_ready());
+	CHECK_MESSAGE(mover->get_interior_count() > 0,
+			vformat("expected interior partition to be non-empty, got %d",
+					mover->get_interior_count()));
+	CHECK_MESSAGE(mover->get_boundary_count() > 0,
+			vformat("expected boundary partition to be non-empty, got %d",
+					mover->get_boundary_count()));
+}
+
+TEST_CASE("[Cassie][ProfileMover] harmonic null-deform preserves vertex positions to 1e-9") {
+	Ref<CassieSurfacePatch> patch;
+	patch.instantiate();
+	patch->set_mesh(_make_grid_mesh(10));
+	Ref<CassieCurvenet> cn = CassieCurvenetExtractor::extract(patch, 200);
+	REQUIRE(cn.is_valid());
+
+	Ref<CassieProfileMover> mover;
+	mover.instantiate();
+	mover->bind(patch, cn);
+	REQUIRE(mover->is_harmonic_ready());
+
+	// Null deform — no knot moved.
+	Ref<ArrayMesh> deformed = mover->deform();
+	REQUIRE(deformed.is_valid());
+	const Array arrays = deformed->surface_get_arrays(0);
+	const PackedVector3Array out_verts = arrays[Mesh::ARRAY_VERTEX];
+	REQUIRE(out_verts.size() == patch->get_vertex_count());
+	for (int i = 0; i < out_verts.size(); ++i) {
+		const Vector3 rest = patch->get_vertex_position(i);
+		CHECK_MESSAGE(out_verts[i].distance_to(rest) < 1e-9,
+				vformat("vertex %d drifted: rest=%s, deformed=%s",
+						i, String(rest), String(out_verts[i])));
+	}
+}
+
+TEST_CASE("[Cassie][ProfileMover] harmonic bind on ~2.5k-vertex mesh under 2 s") {
+	// 50x50 quad grid = 2601 vertices, 5000 triangles. Conservative bound
+	// since the IDW boundary pass is O(vc * N_samples) brute force; the
+	// future BVH-accelerated assignment will lift this to ~100k under 2 s.
+	Ref<CassieSurfacePatch> patch;
+	patch.instantiate();
+	patch->set_mesh(_make_grid_mesh(50));
+	REQUIRE(patch->get_vertex_count() >= 2500);
+	Ref<CassieCurvenet> cn = CassieCurvenetExtractor::extract(patch, 200);
+	REQUIRE(cn.is_valid());
+
+	Ref<CassieProfileMover> mover;
+	mover.instantiate();
+	const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
+	mover->bind(patch, cn);
+	const uint64_t dt = Time::get_singleton()->get_ticks_usec() - t0;
+	CHECK_MESSAGE(dt < 2ULL * 1000 * 1000,
+			vformat("harmonic bind took %llu us, exceeds 2 s budget",
+					(unsigned long long)dt));
+	CHECK(mover->is_harmonic_ready());
+}
+
 } // namespace TestCassieProfileMover

@@ -7,6 +7,19 @@
 #include "core/object/class_db.h"
 #include "scene/resources/curve.h"
 
+#include <Eigen/Sparse>
+#include <Eigen/SparseCholesky>
+
+// PIMPL state for the harmonic solve — Eigen types live here so the
+// public header stays free of Eigen includes.
+struct CassieProfileMoverHarmonic {
+	Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldlt_factor;
+	Eigen::SparseMatrix<double> L_IB;
+};
+
+CassieProfileMover::CassieProfileMover() = default;
+CassieProfileMover::~CassieProfileMover() = default;
+
 namespace {
 
 inline void insert_into_topk(int p_K, int *p_idx, real_t *p_dsq, int p_new_idx, real_t p_new_dsq) {
@@ -145,6 +158,193 @@ void CassieProfileMover::bind(const Ref<CassieSurfacePatch> &p_patch,
 			vertex_sample_weights[v * K + k] = w[k] * inv_total;
 		}
 	}
+
+	// Phase 1.4b — build the harmonic-solve state on top of the IDW state.
+	// On failure (degenerate geometry, no boundary identified, sparse-LDLT
+	// rejected, etc.), harmonic_ready stays false and deform() falls back
+	// to IDW.
+	_build_harmonic_state();
+}
+
+void CassieProfileMover::_build_harmonic_state() {
+	harmonic_ready = false;
+	mesh_to_partition.clear();
+	is_boundary.clear();
+	interior_to_mesh.clear();
+	boundary_to_mesh.clear();
+	boundary_driver_sample.clear();
+	boundary_rest_offset.clear();
+	interior_detail.clear();
+	harmonic_impl.reset();
+
+	const int vc = int(rest_vertex_positions.size());
+	const int tc = int(triangles.size());
+	const int N_samples = int(bind_sample_positions.size());
+	if (vc < 3 || tc == 0 || N_samples == 0) {
+		return;
+	}
+
+	// Average mesh edge length — sets the boundary "near a curve" threshold.
+	double total_edge = 0.0;
+	int edge_count = 0;
+	for (int t = 0; t < tc; ++t) {
+		const Vector3i tri = triangles[t];
+		const Vector3 &a = rest_vertex_positions[tri.x];
+		const Vector3 &b = rest_vertex_positions[tri.y];
+		const Vector3 &c = rest_vertex_positions[tri.z];
+		total_edge += double(a.distance_to(b)) + double(b.distance_to(c)) + double(c.distance_to(a));
+		edge_count += 3;
+	}
+	const double avg_edge = edge_count > 0 ? total_edge / double(edge_count) : 1.0;
+	const double boundary_thresh = avg_edge * 1.25; // < ~one edge from a curve sample
+	const double boundary_thresh_sq = boundary_thresh * boundary_thresh;
+
+	// Classify each vertex by distance to its nearest sample (already
+	// available in vertex_sample_indices[v * K + 0] from the IDW pass).
+	mesh_to_partition.resize(vc);
+	is_boundary.resize(vc);
+	for (int v = 0; v < vc; ++v) {
+		const int nearest_s = vertex_sample_indices[v * K + 0];
+		if (nearest_s < 0) {
+			is_boundary[v] = false;
+			continue;
+		}
+		const double dsq = double(rest_vertex_positions[v].distance_squared_to(
+				bind_sample_positions[nearest_s]));
+		is_boundary[v] = dsq <= boundary_thresh_sq;
+	}
+	// Build I-list and B-list.
+	for (int v = 0; v < vc; ++v) {
+		if (is_boundary[v]) {
+			mesh_to_partition[v] = int(boundary_to_mesh.size());
+			boundary_to_mesh.push_back(v);
+		} else {
+			mesh_to_partition[v] = int(interior_to_mesh.size());
+			interior_to_mesh.push_back(v);
+		}
+	}
+	const int Ni = int(interior_to_mesh.size());
+	const int Nb = int(boundary_to_mesh.size());
+	if (Ni == 0 || Nb == 0) {
+		return; // need both partitions
+	}
+
+	// Boundary driver assignments — each boundary vertex tracks its nearest
+	// sample and the rest-pose offset from sample to vertex.
+	boundary_driver_sample.resize(Nb);
+	boundary_rest_offset.resize(Nb);
+	for (int b = 0; b < Nb; ++b) {
+		const int v = boundary_to_mesh[b];
+		const int s = vertex_sample_indices[v * K + 0];
+		boundary_driver_sample[b] = s;
+		boundary_rest_offset[b] = rest_vertex_positions[v] - bind_sample_positions[s];
+	}
+
+	// Assemble the cotangent Laplacian L over the full mesh.
+	std::vector<Eigen::Triplet<double>> triplets;
+	triplets.reserve(size_t(tc) * 12);
+	auto cot_at = [](const Vector3 &p, const Vector3 &q, const Vector3 &r) -> double {
+		const Vector3 u = q - p;
+		const Vector3 v = r - p;
+		const double dot = double(u.dot(v));
+		const double cross = double(u.cross(v).length());
+		return cross > 1e-12 ? dot / cross : 0.0;
+	};
+	for (int t = 0; t < tc; ++t) {
+		const Vector3i tri = triangles[t];
+		const Vector3 &a = rest_vertex_positions[tri.x];
+		const Vector3 &b = rest_vertex_positions[tri.y];
+		const Vector3 &c = rest_vertex_positions[tri.z];
+		// Cot at vertex k of the angle opposite to the edge (i, j).
+		const double half_cot_a = 0.5 * cot_at(a, b, c);
+		const double half_cot_b = 0.5 * cot_at(b, c, a);
+		const double half_cot_c = 0.5 * cot_at(c, a, b);
+		auto add_edge = [&](int i, int j, double w) {
+			triplets.emplace_back(i, j, -w);
+			triplets.emplace_back(j, i, -w);
+			triplets.emplace_back(i, i, w);
+			triplets.emplace_back(j, j, w);
+		};
+		add_edge(tri.y, tri.z, half_cot_a); // edge (b, c) ← cot at a
+		add_edge(tri.z, tri.x, half_cot_b); // edge (c, a) ← cot at b
+		add_edge(tri.x, tri.y, half_cot_c); // edge (a, b) ← cot at c
+	}
+	Eigen::SparseMatrix<double> L(vc, vc);
+	L.setFromTriplets(triplets.begin(), triplets.end());
+
+	// Partition into L_II + L_IB. Iterate the assembled L's non-zeros and
+	// route each entry into the appropriate block.
+	std::vector<Eigen::Triplet<double>> tri_II;
+	std::vector<Eigen::Triplet<double>> tri_IB;
+	tri_II.reserve(L.nonZeros());
+	tri_IB.reserve(L.nonZeros());
+	for (int k = 0; k < L.outerSize(); ++k) {
+		for (Eigen::SparseMatrix<double>::InnerIterator it(L, k); it; ++it) {
+			const int i = int(it.row());
+			const int j = int(it.col());
+			if (is_boundary[i]) {
+				continue; // boundary rows aren't part of the harmonic solve
+			}
+			const int li = mesh_to_partition[i];
+			if (is_boundary[j]) {
+				tri_IB.emplace_back(li, mesh_to_partition[j], it.value());
+			} else {
+				tri_II.emplace_back(li, mesh_to_partition[j], it.value());
+			}
+		}
+	}
+	harmonic_impl.reset(new CassieProfileMoverHarmonic());
+	Eigen::SparseMatrix<double> L_II(Ni, Ni);
+	L_II.setFromTriplets(tri_II.begin(), tri_II.end());
+	harmonic_impl->L_IB.resize(Ni, Nb);
+	harmonic_impl->L_IB.setFromTriplets(tri_IB.begin(), tri_IB.end());
+	L_II.makeCompressed();
+	harmonic_impl->L_IB.makeCompressed();
+
+	// Regularize the diagonal slightly so SimplicialLDLT doesn't trip on
+	// numerical-zero rows produced by degenerate triangles or isolated
+	// interior vertices.
+	for (int i = 0; i < Ni; ++i) {
+		L_II.coeffRef(i, i) += 1e-9;
+	}
+
+	harmonic_impl->ldlt_factor.compute(L_II);
+	if (harmonic_impl->ldlt_factor.info() != Eigen::Success) {
+		// SimplicialLDLT rejected the matrix (not PSD, etc.) — fall back.
+		harmonic_impl.reset();
+		return;
+	}
+
+	// Detail offsets: d = x_I_rest - L_II^{-1} (-L_IB x_B_rest).
+	Eigen::VectorXd xb_rest(Nb);
+	Eigen::VectorXd yb_rest(Nb);
+	Eigen::VectorXd zb_rest(Nb);
+	for (int b = 0; b < Nb; ++b) {
+		const Vector3 &p = rest_vertex_positions[boundary_to_mesh[b]];
+		xb_rest[b] = double(p.x);
+		yb_rest[b] = double(p.y);
+		zb_rest[b] = double(p.z);
+	}
+	const Eigen::VectorXd rhs_x_rest = -harmonic_impl->L_IB * xb_rest;
+	const Eigen::VectorXd rhs_y_rest = -harmonic_impl->L_IB * yb_rest;
+	const Eigen::VectorXd rhs_z_rest = -harmonic_impl->L_IB * zb_rest;
+	const Eigen::VectorXd xi_harm = harmonic_impl->ldlt_factor.solve(rhs_x_rest);
+	const Eigen::VectorXd yi_harm = harmonic_impl->ldlt_factor.solve(rhs_y_rest);
+	const Eigen::VectorXd zi_harm = harmonic_impl->ldlt_factor.solve(rhs_z_rest);
+	if (harmonic_impl->ldlt_factor.info() != Eigen::Success) {
+		harmonic_impl.reset();
+		return;
+	}
+
+	interior_detail.resize(Ni);
+	for (int i = 0; i < Ni; ++i) {
+		const Vector3 &p = rest_vertex_positions[interior_to_mesh[i]];
+		interior_detail[i] = Vector3(
+				real_t(double(p.x) - xi_harm[i]),
+				real_t(double(p.y) - yi_harm[i]),
+				real_t(double(p.z) - zi_harm[i]));
+	}
+	harmonic_ready = true;
 }
 
 Ref<ArrayMesh> CassieProfileMover::deform() const {
@@ -182,19 +382,55 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 		sample_delta[s] = da.lerp(db, t);
 	}
 
-	// 3. Per-vertex weighted sum of sample displacements.
+	// 3. Per-vertex deformed positions.
 	PackedVector3Array out_verts;
 	out_verts.resize(vc);
-	for (int v = 0; v < vc; ++v) {
-		Vector3 disp;
-		for (int k = 0; k < K; ++k) {
-			const int s = vertex_sample_indices[v * K + k];
-			if (s < 0) {
-				continue;
-			}
-			disp += vertex_sample_weights[v * K + k] * sample_delta[s];
+	if (harmonic_ready) {
+		// Harmonic path: boundary positions track their driving sample;
+		// interior positions = sparse-Cholesky solve + cached detail offset.
+		const int Nb = int(boundary_to_mesh.size());
+		const int Ni = int(interior_to_mesh.size());
+		Eigen::VectorXd xb(Nb), yb(Nb), zb(Nb);
+		for (int b = 0; b < Nb; ++b) {
+			const int s = boundary_driver_sample[b];
+			const Vector3 boundary_pos = (s >= 0 && s < N_samples)
+					? bind_sample_positions[s] + sample_delta[s] + boundary_rest_offset[b]
+					: rest_vertex_positions[boundary_to_mesh[b]];
+			xb[b] = double(boundary_pos.x);
+			yb[b] = double(boundary_pos.y);
+			zb[b] = double(boundary_pos.z);
+			out_verts.write[boundary_to_mesh[b]] = boundary_pos;
 		}
-		out_verts.write[v] = rest_vertex_positions[v] + disp;
+		const Eigen::VectorXd xi = harmonic_impl->ldlt_factor.solve(
+				-harmonic_impl->L_IB * xb);
+		const Eigen::VectorXd yi = harmonic_impl->ldlt_factor.solve(
+				-harmonic_impl->L_IB * yb);
+		const Eigen::VectorXd zi = harmonic_impl->ldlt_factor.solve(
+				-harmonic_impl->L_IB * zb);
+		if (harmonic_impl->ldlt_factor.info() == Eigen::Success) {
+			for (int i = 0; i < Ni; ++i) {
+				const Vector3 harm(real_t(xi[i]), real_t(yi[i]), real_t(zi[i]));
+				out_verts.write[interior_to_mesh[i]] = harm + interior_detail[i];
+			}
+		} else {
+			// Solve failed — emit rest interior so the user sees something.
+			for (int i = 0; i < Ni; ++i) {
+				out_verts.write[interior_to_mesh[i]] = rest_vertex_positions[interior_to_mesh[i]];
+			}
+		}
+	} else {
+		// IDW fallback path.
+		for (int v = 0; v < vc; ++v) {
+			Vector3 disp;
+			for (int k = 0; k < K; ++k) {
+				const int s = vertex_sample_indices[v * K + k];
+				if (s < 0) {
+					continue;
+				}
+				disp += vertex_sample_weights[v * K + k] * sample_delta[s];
+			}
+			out_verts.write[v] = rest_vertex_positions[v] + disp;
+		}
 	}
 
 	// 4. Reassemble as ArrayMesh with face-averaged normals.
@@ -276,4 +512,10 @@ void CassieProfileMover::_bind_methods() {
 			&CassieProfileMover::get_vertex_count);
 	ClassDB::bind_method(D_METHOD("get_sample_count"),
 			&CassieProfileMover::get_sample_count);
+	ClassDB::bind_method(D_METHOD("is_harmonic_ready"),
+			&CassieProfileMover::is_harmonic_ready);
+	ClassDB::bind_method(D_METHOD("get_interior_count"),
+			&CassieProfileMover::get_interior_count);
+	ClassDB::bind_method(D_METHOD("get_boundary_count"),
+			&CassieProfileMover::get_boundary_count);
 }
