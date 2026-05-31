@@ -182,6 +182,58 @@ private def rAxpyNegApEntry : SlangFunctionDecl :=
             , .call "fma" [.var "na", .member (.var "Api") "z", .member (.var "ri") "z"] ])
       , .ret none ] }
 
+/-- Single-thread entry. Reads df32 rz pair from scalars[0..1] and
+    df32 pAp pair from scalars[2..3]; writes alpha = rz / pAp to
+    scalars[4] and -alpha to scalars[5]. Identical to CgUbershader's
+    scalar version — the dot products feeding into rz/pAp are scalar
+    (float3·float3 → scalar), so alpha is scalar arithmetic. The
+    ternary guards against rz/0 once CG converges past pAp=0 under
+    the constant-work design. -/
+private def alphaUpdateEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 1 1 1]
+  , name   := "alpha_update"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit floatTy "rz"
+          (.bin "+" (.index (.var "scalars") (.litUint 0))
+                    (.index (.var "scalars") (.litUint 1)))
+      , .declInit floatTy "pAp"
+          (.bin "+" (.index (.var "scalars") (.litUint 2))
+                    (.index (.var "scalars") (.litUint 3)))
+      , .declInit floatTy "alpha"
+          (.ternary (.bin ">" (.var "pAp") (.litFloat 0.0))
+                    (.bin "/" (.var "rz") (.var "pAp"))
+                    (.litFloat 0.0))
+      , .assign (.index (.var "scalars") (.litUint 4)) (.var "alpha")
+      , .assign (.index (.var "scalars") (.litUint 5))
+          (.un "-" (.var "alpha"))
+      , .ret none ] }
+
+/-- Single-thread entry. Reads df32 rz_old from scalars[0..1] and df32
+    rz_new from scalars[6..7]; writes beta = rz_new / rz_old to
+    scalars[6] and rolls the rz_new pair into scalars[0..1] for the
+    next iter. Identical to CgUbershader's scalar version. -/
+private def betaUpdateEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 1 1 1]
+  , name   := "beta_update"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit floatTy "rz_old"
+          (.bin "+" (.index (.var "scalars") (.litUint 0))
+                    (.index (.var "scalars") (.litUint 1)))
+      , .declInit floatTy "rz_new_hi" (.index (.var "scalars") (.litUint 6))
+      , .declInit floatTy "rz_new_lo" (.index (.var "scalars") (.litUint 7))
+      , .declInit floatTy "rz_new"
+          (.bin "+" (.var "rz_new_hi") (.var "rz_new_lo"))
+      , .declInit floatTy "beta"
+          (.ternary (.bin ">" (.var "rz_old") (.litFloat 0.0))
+                    (.bin "/" (.var "rz_new") (.var "rz_old"))
+                    (.litFloat 0.0))
+      , .assign (.index (.var "scalars") (.litUint 6)) (.var "beta")
+      , .assign (.index (.var "scalars") (.litUint 0)) (.var "rz_new_hi")
+      , .assign (.index (.var "scalars") (.litUint 1)) (.var "rz_new_lo")
+      , .ret none ] }
+
 /-- z[i] = diag_inv[i] * r[i]. Jacobi preconditioner step, float3 form.
     diag_inv is scalar per row (cotangent Laplacian's diagonal is
     scalar; for AVBD future this becomes float3x3 per row). -/
@@ -228,14 +280,16 @@ def shader : SlangShaderModule :=
   , functions :=
       [ initEntry
       , spmvPToApEntry
+      , alphaUpdateEntry
       , xAxpyPEntry
       , rAxpyNegApEntry
       , jacobiZEntry
+      , betaUpdateEntry
       , pUpdateEntry ] }
 
 example : shader.entryPointNames =
-    [ "init", "spmv_p_to_ap", "x_axpy_p", "r_axpy_neg_ap"
-    , "jacobi_z", "p_update" ] := by native_decide
-example : shader.entryPoints.length = 6 := by native_decide
+    [ "init", "spmv_p_to_ap", "alpha_update", "x_axpy_p", "r_axpy_neg_ap"
+    , "jacobi_z", "beta_update", "p_update" ] := by native_decide
+example : shader.entryPoints.length = 8 := by native_decide
 
 end CassieAvbd.CgUbershader3
