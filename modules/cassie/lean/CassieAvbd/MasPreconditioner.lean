@@ -101,7 +101,19 @@ private def globals : List SlangBinding :=
   , ⟨"r_per_level",    .rwBuf float3Ty,            Semantic.none, some 9,  some 0, .qIn⟩
   , ⟨"z_per_level",    .rwBuf float3Ty,            Semantic.none, some 10, some 0, .qIn⟩
   , ⟨"r_input",        .roBuf float3Ty,            Semantic.none, some 11, some 0, .qIn⟩
-  , ⟨"z_output",       .rwBuf float3Ty,            Semantic.none, some 12, some 0, .qIn⟩ ]
+  , ⟨"z_output",       .rwBuf float3Ty,            Semantic.none, some 12, some 0, .qIn⟩
+  -- Bind-time-populated inverted coarse map for the deferred-reduction
+  -- coarsen pass. Per the plan's locked decision: no atomic float adds.
+  -- coarse_offsets[s..s+1] = range of fine-vert indices belonging to
+  -- supernode s in coarse_indices. Flat across ALL non-zero levels.
+  -- coarse_indices is sorted by (level, supernode); the bind-time
+  -- chain (Row 8 of execution order) populates both.
+  , ⟨"coarse_offsets", .roBuf uintTy,              Semantic.none, some 13, some 0, .qIn⟩
+  , ⟨"coarse_indices", .roBuf (.scalar .int),      Semantic.none, some 14, some 0, .qIn⟩
+  -- level_sizes[l] = N_l (supernode count at level l); level 0 = Ni.
+  -- Used by mas_sum_levels to advance the r_per_level / z_per_level
+  -- offset between levels. Bind-time chain populates.
+  , ⟨"level_sizes",    .roBuf uintTy,              Semantic.none, some 15, some 0, .qIn⟩ ]
 
 /-- Per-domain SymMV apply — naive dense step.
 
@@ -172,11 +184,114 @@ private def perDomainSolveEntry : SlangFunctionDecl :=
           (.call "float3" [.var "acc_x", .var "acc_y", .var "acc_z"])
       , .ret none ] }
 
+/-- Coarsen r_input down all levels into r_per_level via the
+    bind-time-inverted coarse map. Deferred-reduction layout per the
+    plan's locked decision: no atomic float adds.
+
+    One thread per supernode in the FLATTENED coarse layout (level 1's
+    supernodes followed by level 2's, etc.). Each thread reads its
+    member-vertex range from coarse_offsets, sums r_input[member] for
+    each fine vertex in that supernode, writes the float3 sum to
+    r_per_level[level_0_size + flat_supernode_idx].
+
+    Level 0's r_per_level slice is just r_input — written by a separate
+    identity-copy pass to keep the per-iter dispatch shape uniform.
+
+    Workgroup width 256 covers 256 supernodes per dispatch; the
+    orchestrator dispatches ceil(total_coarse_count / 256) workgroups. -/
+private def coarsenResidualEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "mas_coarsen_residual"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit uintTy "s" (.member (.var "tid") "x")
+      -- params.num_levels here means "total non-zero-level coarse
+      -- supernodes". The orchestrator collapses N_1 + N_2 + ... + N_L
+      -- into this single bound. Out-of-range threads return.
+      , .ifNoElse (.bin ">=" (.var "s") (.member (.var "params") "num_levels"))
+          [ .ret none ]
+      , .declInit uintTy "start" (.index (.var "coarse_offsets") (.var "s"))
+      , .declInit uintTy "end"
+          (.index (.var "coarse_offsets") (.bin "+" (.var "s") (.litUint 1)))
+      , .declInit floatTy "acc_x" (.litFloat 0.0)
+      , .declInit floatTy "acc_y" (.litFloat 0.0)
+      , .declInit floatTy "acc_z" (.litFloat 0.0)
+      , .forCount "k" (.var "start") (.var "end")
+          [ .declInit uintTy "fine_vert"
+              (.call "uint" [.index (.var "coarse_indices") (.var "k")])
+          , .declInit float3Ty "ri" (.index (.var "r_input") (.var "fine_vert"))
+          , .assign (.var "acc_x")
+              (.bin "+" (.var "acc_x") (.member (.var "ri") "x"))
+          , .assign (.var "acc_y")
+              (.bin "+" (.var "acc_y") (.member (.var "ri") "y"))
+          , .assign (.var "acc_z")
+              (.bin "+" (.var "acc_z") (.member (.var "ri") "z")) ]
+      -- r_per_level[0..Ni) holds level 0 = r_input identity (handled
+      -- by a separate copy dispatch). This entry writes into the
+      -- slice starting at offset Ni for supernode s.
+      , .assign (.index (.var "r_per_level")
+                  (.bin "+" (.member (.var "params") "ni") (.var "s")))
+          (.call "float3" [.var "acc_x", .var "acc_y", .var "acc_z"])
+      , .ret none ] }
+
+/-- Per-vertex sum of z slices across all levels into z_output.
+    Paper §7 final pass: z[i] = z^(0)[i] + Σ_{l=1..L-1} z^(l)[map_l[i]].
+
+    One thread per interior vertex. The thread walks the level list
+    sequentially (num_levels ≤ 4 in practice) accumulating its
+    contribution from each level via the forward map_per_level.
+
+    level_sizes drives the per-level offset in the flat
+    z_per_level buffer: level 0 occupies [0, ni), level 1 occupies
+    [ni, ni + N_1), and so on. -/
+private def sumLevelsEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "mas_sum_levels"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit uintTy "i" (.member (.var "tid") "x")
+      , .ifNoElse (.bin ">=" (.var "i") (.member (.var "params") "ni"))
+          [ .ret none ]
+      -- Start from level 0: z^(0)[i].
+      , .declInit float3Ty "acc"
+          (.index (.var "z_per_level") (.var "i"))
+      -- Running offset into z_per_level for the current level being
+      -- accumulated. Initialized to ni (start of level 1's slice).
+      , .declInit uintTy "off" (.member (.var "params") "ni")
+      , .declInit uintTy "L"   (.member (.var "params") "num_levels")
+      , .forCount "l" (.litUint 1) (.var "L")
+          [ -- map_per_level layout: level l's mapping starts at offset
+            -- (l - 1) * ni (level 0 is identity, skipped).
+            .declInit uintTy "map_base"
+              (.bin "*" (.bin "-" (.var "l") (.litUint 1))
+                        (.member (.var "params") "ni"))
+          , .declInit uintTy "parent"
+              (.call "uint"
+                [.index (.var "map_per_level")
+                  (.bin "+" (.var "map_base") (.var "i"))])
+          , .declInit float3Ty "zl"
+              (.index (.var "z_per_level")
+                (.bin "+" (.var "off") (.var "parent")))
+          , .assign (.var "acc")
+              (.call "float3"
+                [ .bin "+" (.member (.var "acc") "x") (.member (.var "zl") "x")
+                , .bin "+" (.member (.var "acc") "y") (.member (.var "zl") "y")
+                , .bin "+" (.member (.var "acc") "z") (.member (.var "zl") "z") ])
+          -- Advance offset by this level's supernode count.
+          , .assign (.var "off")
+              (.bin "+" (.var "off")
+                (.index (.var "level_sizes") (.var "l"))) ]
+      , .assign (.index (.var "z_output") (.var "i")) (.var "acc")
+      , .ret none ] }
+
 def shader : SlangShaderModule :=
   { structs   := [paramsStruct]
   , groupShared := []  -- packed SymMV will add 96-float x/y workspace
   , globals   := globals
-  , functions := [ perDomainSolveEntry ] }
+  , functions :=
+      [ coarsenResidualEntry
+      , perDomainSolveEntry
+      , sumLevelsEntry ] }
 
 /-- CPU shader variant — identity probe has no groupshared, so the
     same module compiles to both targets. When the §7.1 SymMV body
@@ -185,7 +300,9 @@ def shader : SlangShaderModule :=
     complements `DotReduce`. -/
 def cpuShader : SlangShaderModule := shader
 
-example : shader.entryPointNames = [ "mas_per_domain_solve" ] := by native_decide
-example : shader.entryPoints.length = 1 := by native_decide
+example : shader.entryPointNames =
+    [ "mas_coarsen_residual", "mas_per_domain_solve", "mas_sum_levels" ] := by
+  native_decide
+example : shader.entryPoints.length = 3 := by native_decide
 
 end CassieAvbd.MasPreconditioner
