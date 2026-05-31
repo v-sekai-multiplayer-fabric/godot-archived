@@ -1277,6 +1277,25 @@ static bool _mas_apply_on_list_thunk(void *p_user_data,
 			p_external_r, p_external_z, p_cl);
 }
 
+// Cached-uniform-set variant. Reuses a pre-built external set so we
+// don't pay uniform_set_create per CG iter (~50 µs × 200 iters = 10 ms
+// overhead). user_data carries the cached set RID.
+struct MasApplyCachedCtx {
+	cassie_mas_gpu::CassieMasGpu *mas;
+	cassie_mas_gpu::MasGpuHandle *handle;
+	RID cached_set;
+};
+
+static bool _mas_apply_cached_thunk(void *p_user_data,
+		RID p_external_r, RID p_external_z,
+		RenderingDevice::ComputeListID p_cl) {
+	(void)p_external_r;
+	(void)p_external_z;
+	MasApplyCachedCtx *ctx = static_cast<MasApplyCachedCtx *>(p_user_data);
+	return ctx->mas->apply_mas_to_compute_list_cached(*ctx->handle,
+			ctx->cached_set, p_cl);
+}
+
 Dictionary CassieProfileMover::compare_jacobi_mas_solve(int p_max_iter) {
 	Dictionary result;
 	if (harmonic_impl == nullptr || !harmonic_ready) {
@@ -1383,19 +1402,31 @@ Dictionary CassieProfileMover::compare_jacobi_mas_solve(int p_max_iter) {
 	const uint64_t j_t1 = time->get_ticks_usec();
 	const double jacobi_ms = double(j_t1 - j_t0) / 1000.0;
 
-	// --- Solve B — MAS3 (shared-RD, in-compute-list apply) ---
+	// --- Solve B — MAS3 (shared-RD, in-compute-list apply, cached set) ---
 	LocalVector<float> x_mas;
 	x_mas.resize(Ni * 3);
-	MasApplyCtx ctx{ &mas, &mas_h };
+	// Pre-build a uniform set binding cg's b_r / b_z to MAS's 11 / 12.
+	// All MAS apply dispatches in this solve reuse it — no
+	// uniform_set_create per CG iter.
+	RID cached_set = mas.build_external_uniform_set(mas_h, cg_h.b_r, cg_h.b_z);
+	if (cached_set.is_null()) {
+		cg.free_cg3_state(cg_h);
+		mas.destroy_mas_state(mas_h);
+		result["available"] = false;
+		result["error"] = "build_external_uniform_set failed";
+		return result;
+	}
+	MasApplyCachedCtx ctx_cached{ &mas, &mas_h, cached_set };
 	cg.solve_sparse_gpu_mas3_shared(cg_h, x_init.ptr(), 1,
-			_mas_apply_on_list_thunk, &ctx, x_mas.ptr()); // warm-up
+			_mas_apply_cached_thunk, &ctx_cached, x_mas.ptr()); // warm-up
 	float mas_residual = 0.0f;
 	const uint64_t m_t0 = time->get_ticks_usec();
 	const bool ok_m = cg.solve_sparse_gpu_mas3_shared(cg_h, x_init.ptr(),
-			p_max_iter, _mas_apply_on_list_thunk, &ctx, x_mas.ptr(),
+			p_max_iter, _mas_apply_cached_thunk, &ctx_cached, x_mas.ptr(),
 			&mas_residual);
 	const uint64_t m_t1 = time->get_ticks_usec();
 	const double mas_ms = double(m_t1 - m_t0) / 1000.0;
+	cg.get_rd()->free_rid(cached_set);
 
 	cg.free_cg3_state(cg_h);
 	mas.destroy_mas_state(mas_h);

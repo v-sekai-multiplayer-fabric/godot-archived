@@ -686,6 +686,63 @@ bool CassieMasGpu::apply_mas_to_compute_list(const MasGpuHandle &p_handle,
 	return true;
 }
 
+RID CassieMasGpu::build_external_uniform_set(const MasGpuHandle &p_handle,
+		RID p_external_r, RID p_external_z) {
+	if (rd == nullptr || !p_handle.is_valid()) {
+		return RID();
+	}
+	struct Slot { uint32_t binding; RID rid; bool is_uniform; };
+	const Slot slots[] = {
+		{ 0,  p_handle.b_params,         true  },
+		{ 1,  p_handle.b_row_ptr,        false },
+		{ 2,  p_handle.b_col_idx,        false },
+		{ 3,  p_handle.b_values,         false },
+		{ 4,  p_handle.b_morton,         false },
+		{ 5,  p_handle.b_sorted_idx,     false },
+		{ 6,  p_handle.b_map_per_level,  false },
+		{ 7,  p_handle.b_domain_offsets, false },
+		{ 8,  p_handle.b_m_inv_packed,   false },
+		{ 9,  p_handle.b_r_per_level,    false },
+		{ 10, p_handle.b_z_per_level,    false },
+		{ 11, p_external_r,              false },
+		{ 12, p_external_z,              false },
+		{ 13, p_handle.b_coarse_offsets, false },
+		{ 14, p_handle.b_coarse_indices, false },
+		{ 15, p_handle.b_level_sizes,    false },
+		{ 16, p_handle.b_positions,      false },
+		{ 17, p_handle.b_connect_mask,   false },
+		{ 18, p_handle.b_dense_workspace,false },
+	};
+	Vector<RenderingDevice::Uniform> uniforms;
+	for (const Slot &s : slots) {
+		RenderingDevice::Uniform u;
+		u.uniform_type = s.is_uniform
+				? RenderingDevice::UNIFORM_TYPE_UNIFORM_BUFFER
+				: RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER;
+		u.binding = s.binding;
+		u.append_id(s.rid);
+		uniforms.push_back(u);
+	}
+	return rd->uniform_set_create(uniforms,
+			shader[KERNEL_MAS_PER_DOMAIN_SOLVE], 0);
+}
+
+bool CassieMasGpu::apply_mas_to_compute_list_cached(
+		const MasGpuHandle &p_handle, RID p_external_uniform_set,
+		RenderingDevice::ComputeListID p_cl) {
+	if (rd == nullptr || !p_handle.is_valid() || p_external_uniform_set.is_null()) {
+		return false;
+	}
+	const int total_domains_l0 =
+			(p_handle.ni + p_handle.domain_size - 1) / p_handle.domain_size;
+	rd->compute_list_bind_compute_pipeline(p_cl,
+			pipeline[KERNEL_MAS_PER_DOMAIN_SOLVE]);
+	rd->compute_list_bind_uniform_set(p_cl, p_external_uniform_set, 0);
+	rd->compute_list_dispatch(p_cl, uint32_t(total_domains_l0), 1, 1);
+	rd->compute_list_add_barrier(p_cl);
+	return true;
+}
+
 void CassieMasGpu::destroy_mas_state(MasGpuHandle &r_handle) {
 	if (rd == nullptr || !r_handle.is_valid()) {
 		return;

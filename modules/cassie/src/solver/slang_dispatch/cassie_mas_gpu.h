@@ -183,6 +183,18 @@ public:
 			RID p_external_r, RID p_external_z,
 			RenderingDevice::ComputeListID p_cl);
 
+	// Build a uniform set once for all per_domain_solve dispatches that
+	// will use the same external_r / external_z. The caller owns the
+	// returned RID; free via rd->free_rid when done. Amortizes the
+	// ~50 µs/call uniform_set_create cost across many CG iters.
+	RID build_external_uniform_set(const MasGpuHandle &p_handle,
+			RID p_external_r, RID p_external_z);
+
+	// apply_mas_to_compute_list variant using a pre-built uniform set.
+	bool apply_mas_to_compute_list_cached(const MasGpuHandle &p_handle,
+			RID p_external_uniform_set,
+			RenderingDevice::ComputeListID p_cl);
+
 	// Release every GPU buffer + uniform set in the handle.
 	// Idempotent on invalid handles.
 	void destroy_mas_state(MasGpuHandle &r_handle);
