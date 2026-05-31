@@ -1,6 +1,6 @@
 #include "cassie_curvenet.h"
 
-#include "cassie_qcp.h"
+#include "cassie_polar.h"
 
 #include "core/math/math_funcs.h"
 #include "core/math/quaternion.h"
@@ -57,11 +57,14 @@ CurveEndpointSample sample_curve_endpoint(const Ref<Curve3D> &p_curve, const Vec
 
 Basis CassieCurvenet::wahba_align(const PackedVector3Array &p_projection_tangents,
 		const PackedVector3Array &p_rest_tangents) {
-	// Track 5 Phase D — delegate to the QCP solver. The original
-	// Eigen::JacobiSVD path is gone; QCP produces a Basis directly
-	// (no quaternion variable held in memory — addresses the SO(3)
-	// double-cover concern per the design discussion).
-	return cassie_qcp::wahba_align(p_projection_tangents, p_rest_tangents);
+	// Track 5 — closed-form polar decomposition. R = H * (H^T H)^{-1/2}
+	// with the 3x3 symmetric eigendecomposition of (H^T H) via
+	// Smith 1961's trig cubic substitution. No 4-element intermediate;
+	// the algorithm stays in 3x3 matrix-land throughout.
+	//
+	// Lean spec + native_decide fixtures: see
+	// modules/cassie/lean/CassieAvbd/PolarDecomp.lean.
+	return cassie_polar::wahba_align(p_projection_tangents, p_rest_tangents);
 }
 
 Basis CassieCurvenet::parallel_transport_along(const Ref<Curve3D> &p_curve,
