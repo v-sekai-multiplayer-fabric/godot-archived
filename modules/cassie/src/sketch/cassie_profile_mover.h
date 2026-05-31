@@ -151,8 +151,13 @@ public:
 	int get_sample_count() const { return int(bind_sample_positions.size()); }
 
 	// True when the harmonic state was built successfully and deform()
-	// will use the sparse Cholesky path. False = falls back to IDW.
+	// will use the sparse PCG path. False = falls back to IDW.
 	bool is_harmonic_ready() const { return harmonic_ready; }
+
+	// Total PCG iterations spent in the last deform() call summed
+	// across x/y/z axes. 0 if no deform has run since bind(). Used by
+	// the iter-count regression tests added for Phase A.
+	int get_last_solve_iters() const;
 	int get_interior_count() const { return int(interior_to_mesh.size()); }
 	int get_boundary_count() const { return int(boundary_to_mesh.size()); }
 

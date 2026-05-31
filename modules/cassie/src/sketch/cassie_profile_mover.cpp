@@ -3,18 +3,30 @@
 #include "cassie_curvenet_knot.h"
 #include "cassie_final_stroke.h"
 
+#include "../solver/cassie_pcg.h"
+
 #include "core/math/math_funcs.h"
 #include "core/object/class_db.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/pair.h"
 #include "scene/resources/curve.h"
 
-#include <Eigen/Sparse>
-#include <Eigen/SparseCholesky>
+#include <algorithm>
 
-// PIMPL state for the harmonic solve — Eigen types live here so the
-// public header stays free of Eigen includes.
+// PIMPL state for the Phase A Jacobi-PCG harmonic solve (Track 5 —
+// Eigen-removal). CSR sparse layout for L_II + L_IB, Jacobi
+// preconditioner cached as 1/diag(L_II), and the previous frame's
+// solution per axis for warm-starting the next deform call.
 struct CassieProfileMoverHarmonic {
-	Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldlt_factor;
-	Eigen::SparseMatrix<double> L_IB;
+	cassie_pcg::CSRMatrix L_II;
+	cassie_pcg::CSRMatrix L_IB;
+	LocalVector<double> diag_inv; // size Ni; 1 / max(diag(L_II), eps)
+	// Warm-start cache — one buffer per axis (x / y / z). bind() must
+	// invalidate these on rebind to avoid topology mismatch.
+	LocalVector<double> warm_x;
+	LocalVector<double> warm_y;
+	LocalVector<double> warm_z;
+	int last_solve_iters = 0;
 };
 
 CassieProfileMover::CassieProfileMover() = default;
@@ -225,6 +237,10 @@ void CassieProfileMover::bind(const Ref<CassieSurfacePatch> &p_patch,
 	// rejected, etc.), harmonic_ready stays false and deform() falls back
 	// to IDW.
 	_build_harmonic_state();
+}
+
+int CassieProfileMover::get_last_solve_iters() const {
+	return harmonic_impl ? harmonic_impl->last_solve_iters : 0;
 }
 
 int CassieProfileMover::get_forward_level_size(int p_level) const {
@@ -475,171 +491,199 @@ void CassieProfileMover::_build_harmonic_state() {
 		boundary_rest_offset[b] = rest_vertex_positions[v] - bind_sample_positions[s];
 	}
 
-	// Assemble the cotangent Laplacian L over the full mesh.
-	std::vector<Eigen::Triplet<double>> triplets;
-	triplets.reserve(size_t(tc) * 12);
-	auto cot_at = [](const Vector3 &p, const Vector3 &q, const Vector3 &r) -> double {
+	// Track 5 Phase A — assemble the cotangent Laplacian directly into
+	// CSR L_II + L_IB. We bypass the dense `L` intermediate that the
+	// Eigen-era path used: triplets land in per-row HashMaps that we
+	// then lower to CSR in a single sort-by-row pass. Sliver triangles
+	// produce huge cot values; clamp at assembly so Jacobi-PCG's
+	// diagonal dominance holds.
+	const double kCotClamp = 1e6;
+	auto cot_at = [&](const Vector3 &p, const Vector3 &q, const Vector3 &r) -> double {
 		const Vector3 u = q - p;
 		const Vector3 v = r - p;
 		const double dot = double(u.dot(v));
 		const double cross = double(u.cross(v).length());
-		return cross > 1e-12 ? dot / cross : 0.0;
+		if (cross <= 1e-12) {
+			return 0.0;
+		}
+		double c = dot / cross;
+		if (c > kCotClamp) {
+			c = kCotClamp;
+		} else if (c < -kCotClamp) {
+			c = -kCotClamp;
+		}
+		return c;
 	};
+
+	// Per-row coefficient accumulators keyed by column. L_II rows are
+	// keyed by interior index (li); L_IB rows are also keyed by li (col
+	// is the boundary index). Duplicate triplets merge by summation —
+	// the cotangent assembly emits many per (i,j) pair.
+	LocalVector<HashMap<int, double>> rows_II;
+	LocalVector<HashMap<int, double>> rows_IB;
+	rows_II.resize(Ni);
+	rows_IB.resize(Ni);
+
+	auto deposit = [&](int p_i, int p_j, double p_w) {
+		if (is_boundary[p_i]) {
+			return; // boundary rows don't participate in the harmonic solve
+		}
+		const int li = mesh_to_partition[p_i];
+		if (is_boundary[p_j]) {
+			const int bj = mesh_to_partition[p_j];
+			HashMap<int, double>::Iterator it = rows_IB[li].find(bj);
+			if (it == rows_IB[li].end()) {
+				rows_IB[li].insert(bj, p_w);
+			} else {
+				it->value += p_w;
+			}
+		} else {
+			const int lj = mesh_to_partition[p_j];
+			HashMap<int, double>::Iterator it = rows_II[li].find(lj);
+			if (it == rows_II[li].end()) {
+				rows_II[li].insert(lj, p_w);
+			} else {
+				it->value += p_w;
+			}
+		}
+	};
+
 	for (int t = 0; t < tc; ++t) {
 		const Vector3i tri = triangles[t];
 		const Vector3 &a = rest_vertex_positions[tri.x];
 		const Vector3 &b = rest_vertex_positions[tri.y];
 		const Vector3 &c = rest_vertex_positions[tri.z];
-		// Cot at vertex k of the angle opposite to the edge (i, j).
 		const double half_cot_a = 0.5 * cot_at(a, b, c);
 		const double half_cot_b = 0.5 * cot_at(b, c, a);
 		const double half_cot_c = 0.5 * cot_at(c, a, b);
 		auto add_edge = [&](int i, int j, double w) {
-			triplets.emplace_back(i, j, -w);
-			triplets.emplace_back(j, i, -w);
-			triplets.emplace_back(i, i, w);
-			triplets.emplace_back(j, j, w);
+			deposit(i, j, -w);
+			deposit(j, i, -w);
+			deposit(i, i, w);
+			deposit(j, j, w);
 		};
-		add_edge(tri.y, tri.z, half_cot_a); // edge (b, c) ← cot at a
-		add_edge(tri.z, tri.x, half_cot_b); // edge (c, a) ← cot at b
-		add_edge(tri.x, tri.y, half_cot_c); // edge (a, b) ← cot at c
+		add_edge(tri.y, tri.z, half_cot_a);
+		add_edge(tri.z, tri.x, half_cot_b);
+		add_edge(tri.x, tri.y, half_cot_c);
 	}
-	Eigen::SparseMatrix<double> L(vc, vc);
-	L.setFromTriplets(triplets.begin(), triplets.end());
 
-	// Partition into L_II + L_IB. Iterate the assembled L's non-zeros and
-	// route each entry into the appropriate block.
-	std::vector<Eigen::Triplet<double>> tri_II;
-	std::vector<Eigen::Triplet<double>> tri_IB;
-	tri_II.reserve(L.nonZeros());
-	tri_IB.reserve(L.nonZeros());
-	for (int k = 0; k < L.outerSize(); ++k) {
-		for (Eigen::SparseMatrix<double>::InnerIterator it(L, k); it; ++it) {
-			const int i = int(it.row());
-			const int j = int(it.col());
-			if (is_boundary[i]) {
-				continue; // boundary rows aren't part of the harmonic solve
-			}
-			const int li = mesh_to_partition[i];
-			if (is_boundary[j]) {
-				tri_IB.emplace_back(li, mesh_to_partition[j], it.value());
-			} else {
-				tri_II.emplace_back(li, mesh_to_partition[j], it.value());
-			}
+	// Regularize the diagonal so Jacobi-PCG's preconditioner is
+	// well-defined on numerically-zero rows (degenerate triangles,
+	// isolated interior vertices). Same eps as the prior LDLT path.
+	const double kDiagReg = 1e-9;
+	for (int li = 0; li < Ni; ++li) {
+		HashMap<int, double>::Iterator it = rows_II[li].find(li);
+		if (it == rows_II[li].end()) {
+			rows_II[li].insert(li, kDiagReg);
+		} else {
+			it->value += kDiagReg;
 		}
 	}
+
 	harmonic_impl.reset(new CassieProfileMoverHarmonic());
-	Eigen::SparseMatrix<double> L_II(Ni, Ni);
-	L_II.setFromTriplets(tri_II.begin(), tri_II.end());
-	harmonic_impl->L_IB.resize(Ni, Nb);
-	harmonic_impl->L_IB.setFromTriplets(tri_IB.begin(), tri_IB.end());
-	L_II.makeCompressed();
-	harmonic_impl->L_IB.makeCompressed();
 
-	// Regularize the diagonal slightly so SimplicialLDLT doesn't trip on
-	// numerical-zero rows produced by degenerate triangles or isolated
-	// interior vertices.
+	auto lower_to_csr = [](const LocalVector<HashMap<int, double>> &p_rows,
+								  int p_cols, cassie_pcg::CSRMatrix &r_csr) {
+		const int n_rows = int(p_rows.size());
+		r_csr.rows = n_rows;
+		r_csr.cols = p_cols;
+		r_csr.row_ptr.resize(n_rows + 1);
+		r_csr.row_ptr[0] = 0;
+		int nnz = 0;
+		for (int i = 0; i < n_rows; ++i) {
+			nnz += int(p_rows[i].size());
+			r_csr.row_ptr[i + 1] = nnz;
+		}
+		r_csr.col_idx.resize(nnz);
+		r_csr.val.resize(nnz);
+		for (int i = 0; i < n_rows; ++i) {
+			int cursor = r_csr.row_ptr[i];
+			// Snapshot keys for in-row ordering by column.
+			LocalVector<Pair<int, double>> entries;
+			entries.reserve(p_rows[i].size());
+			for (const KeyValue<int, double> &kv : p_rows[i]) {
+				entries.push_back({ kv.key, kv.value });
+			}
+			struct ByCol {
+				bool operator()(const Pair<int, double> &a, const Pair<int, double> &b) const {
+					return a.first < b.first;
+				}
+			};
+			entries.sort_custom<ByCol>();
+			for (uint32_t e = 0; e < entries.size(); ++e) {
+				r_csr.col_idx[cursor] = entries[e].first;
+				r_csr.val[cursor] = entries[e].second;
+				++cursor;
+			}
+		}
+	};
+
+	lower_to_csr(rows_II, Ni, harmonic_impl->L_II);
+	lower_to_csr(rows_IB, Nb, harmonic_impl->L_IB);
+
+	// Jacobi preconditioner = 1 / max(diag(L_II), eps_reg).
+	harmonic_impl->diag_inv.resize(Ni);
+	LocalVector<double> diag_raw;
+	diag_raw.resize(Ni);
+	cassie_pcg::extract_diagonal(harmonic_impl->L_II, diag_raw.ptr());
 	for (int i = 0; i < Ni; ++i) {
-		L_II.coeffRef(i, i) += 1e-9;
+		const double d = diag_raw[i] > kDiagReg ? diag_raw[i] : kDiagReg;
+		harmonic_impl->diag_inv[i] = 1.0 / d;
+	}
+	harmonic_impl->warm_x.resize(Ni);
+	harmonic_impl->warm_y.resize(Ni);
+	harmonic_impl->warm_z.resize(Ni);
+	for (int i = 0; i < Ni; ++i) {
+		harmonic_impl->warm_x[i] = 0.0;
+		harmonic_impl->warm_y[i] = 0.0;
+		harmonic_impl->warm_z[i] = 0.0;
 	}
 
-	harmonic_impl->ldlt_factor.compute(L_II);
-	if (harmonic_impl->ldlt_factor.info() != Eigen::Success) {
-		// SimplicialLDLT rejected the matrix (not PSD, etc.) — fall back.
-		harmonic_impl.reset();
-		return;
-	}
-
-	// ENG-52 — build the level-set schedule for L's forward/backward
-	// substitution. For row i, level[i] = 1 + max(level[j]) for all j with
-	// L(i, j) != 0 and j < i. Rows with no off-diagonal nonzeros land at
-	// level 0. Within a level, rows can solve in parallel; serialize
-	// between levels. The same schedule reversed drives backward sub.
-	{
-		const Eigen::SparseMatrix<double> L_view = harmonic_impl->ldlt_factor.matrixL();
-		LocalVector<int> level;
-		level.resize(Ni);
-		int max_level = 0;
-		for (int i = 0; i < Ni; ++i) {
-			level[i] = 0;
-		}
-		for (int k = 0; k < L_view.outerSize(); ++k) {
-			for (Eigen::SparseMatrix<double>::InnerIterator it(L_view, k); it; ++it) {
-				const int row = int(it.row());
-				const int col = int(it.col());
-				if (col >= row) {
-					continue;
-				}
-				const int candidate = level[col] + 1;
-				if (candidate > level[row]) {
-					level[row] = candidate;
-				}
-			}
-		}
-		for (int i = 0; i < Ni; ++i) {
-			if (level[i] > max_level) {
-				max_level = level[i];
-			}
-		}
-		const int num_levels = max_level + 1;
-		forward_level_offset.resize(num_levels + 1);
-		for (int k = 0; k <= num_levels; ++k) {
-			forward_level_offset[k] = 0;
-		}
-		for (int i = 0; i < Ni; ++i) {
-			++forward_level_offset[level[i] + 1];
-		}
-		for (int k = 1; k <= num_levels; ++k) {
-			forward_level_offset[k] += forward_level_offset[k - 1];
-		}
-		forward_level_rows.resize(Ni);
-		LocalVector<int> cursor;
-		cursor.resize(num_levels);
-		for (int k = 0; k < num_levels; ++k) {
-			cursor[k] = forward_level_offset[k];
-		}
-		for (int i = 0; i < Ni; ++i) {
-			const int lv = level[i];
-			forward_level_rows[cursor[lv]++] = i;
-		}
-		// Backward sub mirrors the schedule — same rows, traversed in
-		// reverse level order.
-		backward_level_offset.resize(num_levels + 1);
-		backward_level_rows.resize(Ni);
-		for (int k = 0; k <= num_levels; ++k) {
-			backward_level_offset[k] = forward_level_offset[num_levels] -
-					forward_level_offset[num_levels - k];
-		}
-		int b_cursor = 0;
-		for (int k = num_levels - 1; k >= 0; --k) {
-			const int lo = forward_level_offset[k];
-			const int hi = forward_level_offset[k + 1];
-			for (int j = lo; j < hi; ++j) {
-				backward_level_rows[b_cursor++] = forward_level_rows[j];
-			}
-		}
-	}
-
-	// Detail offsets: d = x_I_rest - L_II^{-1} (-L_IB x_B_rest).
-	Eigen::VectorXd xb_rest(Nb);
-	Eigen::VectorXd yb_rest(Nb);
-	Eigen::VectorXd zb_rest(Nb);
+	// Detail offsets: solve L_II xi_harm = -L_IB x_B_rest via PCG, then
+	// d_i = x_I_rest_i - xi_harm_i. Tolerance is generous on the rest
+	// solve — these vectors get added back in deform() so any residual
+	// shows up at the same level there.
+	LocalVector<double> xb_rest;
+	LocalVector<double> yb_rest;
+	LocalVector<double> zb_rest;
+	xb_rest.resize(Nb);
+	yb_rest.resize(Nb);
+	zb_rest.resize(Nb);
 	for (int b = 0; b < Nb; ++b) {
 		const Vector3 &p = rest_vertex_positions[boundary_to_mesh[b]];
 		xb_rest[b] = double(p.x);
 		yb_rest[b] = double(p.y);
 		zb_rest[b] = double(p.z);
 	}
-	const Eigen::VectorXd rhs_x_rest = -harmonic_impl->L_IB * xb_rest;
-	const Eigen::VectorXd rhs_y_rest = -harmonic_impl->L_IB * yb_rest;
-	const Eigen::VectorXd rhs_z_rest = -harmonic_impl->L_IB * zb_rest;
-	const Eigen::VectorXd xi_harm = harmonic_impl->ldlt_factor.solve(rhs_x_rest);
-	const Eigen::VectorXd yi_harm = harmonic_impl->ldlt_factor.solve(rhs_y_rest);
-	const Eigen::VectorXd zi_harm = harmonic_impl->ldlt_factor.solve(rhs_z_rest);
-	if (harmonic_impl->ldlt_factor.info() != Eigen::Success) {
-		harmonic_impl.reset();
-		return;
+	LocalVector<double> rhs_x;
+	LocalVector<double> rhs_y;
+	LocalVector<double> rhs_z;
+	rhs_x.resize(Ni);
+	rhs_y.resize(Ni);
+	rhs_z.resize(Ni);
+	cassie_pcg::spmv(harmonic_impl->L_IB, xb_rest.ptr(), rhs_x.ptr());
+	cassie_pcg::spmv(harmonic_impl->L_IB, yb_rest.ptr(), rhs_y.ptr());
+	cassie_pcg::spmv(harmonic_impl->L_IB, zb_rest.ptr(), rhs_z.ptr());
+	for (int i = 0; i < Ni; ++i) {
+		rhs_x[i] = -rhs_x[i];
+		rhs_y[i] = -rhs_y[i];
+		rhs_z[i] = -rhs_z[i];
 	}
+	LocalVector<double> xi_harm;
+	LocalVector<double> yi_harm;
+	LocalVector<double> zi_harm;
+	xi_harm.resize(Ni);
+	yi_harm.resize(Ni);
+	zi_harm.resize(Ni);
+	const int kRestMaxIter = std::max(400, Ni);
+	const double kRestTol = 1e-10;
+	double res_unused = 0.0;
+	cassie_pcg::solve_sparse(harmonic_impl->L_II, rhs_x.ptr(), xi_harm.ptr(),
+			harmonic_impl->diag_inv.ptr(), kRestMaxIter, kRestTol, &res_unused);
+	cassie_pcg::solve_sparse(harmonic_impl->L_II, rhs_y.ptr(), yi_harm.ptr(),
+			harmonic_impl->diag_inv.ptr(), kRestMaxIter, kRestTol, &res_unused);
+	cassie_pcg::solve_sparse(harmonic_impl->L_II, rhs_z.ptr(), zi_harm.ptr(),
+			harmonic_impl->diag_inv.ptr(), kRestMaxIter, kRestTol, &res_unused);
 
 	interior_detail.resize(Ni);
 	for (int i = 0; i < Ni; ++i) {
@@ -649,6 +693,16 @@ void CassieProfileMover::_build_harmonic_state() {
 				real_t(double(p.y) - yi_harm[i]),
 				real_t(double(p.z) - zi_harm[i]));
 	}
+
+	// Phase A — the level-set scheduler that ENG-52 phase 4.1a built
+	// for the Eigen-LDLT back-sub is no longer wired (PCG doesn't need
+	// it). Keep the schedule arrays empty so the existing accessors
+	// don't lie.
+	forward_level_offset.clear();
+	forward_level_rows.clear();
+	backward_level_offset.clear();
+	backward_level_rows.clear();
+
 	harmonic_ready = true;
 }
 
@@ -695,7 +749,12 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 		// interior positions = sparse-Cholesky solve + cached detail offset.
 		const int Nb = int(boundary_to_mesh.size());
 		const int Ni = int(interior_to_mesh.size());
-		Eigen::VectorXd xb(Nb), yb(Nb), zb(Nb);
+		LocalVector<double> xb;
+		LocalVector<double> yb;
+		LocalVector<double> zb;
+		xb.resize(Nb);
+		yb.resize(Nb);
+		zb.resize(Nb);
 		for (int b = 0; b < Nb; ++b) {
 			const int s = boundary_driver_sample[b];
 			const Vector3 boundary_pos = (s >= 0 && s < N_samples)
@@ -706,22 +765,41 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 			zb[b] = double(boundary_pos.z);
 			out_verts.write[boundary_to_mesh[b]] = boundary_pos;
 		}
-		const Eigen::VectorXd xi = harmonic_impl->ldlt_factor.solve(
-				-harmonic_impl->L_IB * xb);
-		const Eigen::VectorXd yi = harmonic_impl->ldlt_factor.solve(
-				-harmonic_impl->L_IB * yb);
-		const Eigen::VectorXd zi = harmonic_impl->ldlt_factor.solve(
-				-harmonic_impl->L_IB * zb);
-		if (harmonic_impl->ldlt_factor.info() == Eigen::Success) {
-			for (int i = 0; i < Ni; ++i) {
-				const Vector3 harm(real_t(xi[i]), real_t(yi[i]), real_t(zi[i]));
-				out_verts.write[interior_to_mesh[i]] = harm + interior_detail[i];
-			}
-		} else {
-			// Solve failed — emit rest interior so the user sees something.
-			for (int i = 0; i < Ni; ++i) {
-				out_verts.write[interior_to_mesh[i]] = rest_vertex_positions[interior_to_mesh[i]];
-			}
+		// Phase A — Jacobi-PCG. Three solves (x/y/z) per frame, each
+		// warm-started from the previous frame's solution to slash
+		// iterations on smooth knot edits.
+		LocalVector<double> rhs_x;
+		LocalVector<double> rhs_y;
+		LocalVector<double> rhs_z;
+		rhs_x.resize(Ni);
+		rhs_y.resize(Ni);
+		rhs_z.resize(Ni);
+		cassie_pcg::spmv(harmonic_impl->L_IB, xb.ptr(), rhs_x.ptr());
+		cassie_pcg::spmv(harmonic_impl->L_IB, yb.ptr(), rhs_y.ptr());
+		cassie_pcg::spmv(harmonic_impl->L_IB, zb.ptr(), rhs_z.ptr());
+		for (int i = 0; i < Ni; ++i) {
+			rhs_x[i] = -rhs_x[i];
+			rhs_y[i] = -rhs_y[i];
+			rhs_z[i] = -rhs_z[i];
+		}
+		const int kMaxIter = std::max(200, Ni / 4);
+		const double kTol = 1e-8;
+		double res_x = 0.0, res_y = 0.0, res_z = 0.0;
+		const int it_x = cassie_pcg::solve_sparse(harmonic_impl->L_II, rhs_x.ptr(),
+				harmonic_impl->warm_x.ptr(), harmonic_impl->diag_inv.ptr(),
+				kMaxIter, kTol, &res_x);
+		const int it_y = cassie_pcg::solve_sparse(harmonic_impl->L_II, rhs_y.ptr(),
+				harmonic_impl->warm_y.ptr(), harmonic_impl->diag_inv.ptr(),
+				kMaxIter, kTol, &res_y);
+		const int it_z = cassie_pcg::solve_sparse(harmonic_impl->L_II, rhs_z.ptr(),
+				harmonic_impl->warm_z.ptr(), harmonic_impl->diag_inv.ptr(),
+				kMaxIter, kTol, &res_z);
+		harmonic_impl->last_solve_iters = it_x + it_y + it_z;
+		for (int i = 0; i < Ni; ++i) {
+			const Vector3 harm(real_t(harmonic_impl->warm_x[i]),
+					real_t(harmonic_impl->warm_y[i]),
+					real_t(harmonic_impl->warm_z[i]));
+			out_verts.write[interior_to_mesh[i]] = harm + interior_detail[i];
 		}
 	} else {
 		// IDW fallback path.
@@ -819,6 +897,8 @@ void CassieProfileMover::_bind_methods() {
 			&CassieProfileMover::get_sample_count);
 	ClassDB::bind_method(D_METHOD("is_harmonic_ready"),
 			&CassieProfileMover::is_harmonic_ready);
+	ClassDB::bind_method(D_METHOD("get_last_solve_iters"),
+			&CassieProfileMover::get_last_solve_iters);
 	ClassDB::bind_method(D_METHOD("get_interior_count"),
 			&CassieProfileMover::get_interior_count);
 	ClassDB::bind_method(D_METHOD("get_boundary_count"),

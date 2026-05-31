@@ -192,7 +192,7 @@ TEST_CASE("[Cassie][ProfileMover] harmonic bind splits a grid into interior + bo
 					mover->get_boundary_count()));
 }
 
-TEST_CASE("[Cassie][ProfileMover] harmonic null-deform preserves vertex positions to 1e-9") {
+TEST_CASE("[Cassie][ProfileMover] harmonic null-deform preserves vertex positions to 1e-7") {
 	Ref<CassieSurfacePatch> patch;
 	patch.instantiate();
 	patch->set_mesh(_make_grid_mesh(10));
@@ -212,7 +212,8 @@ TEST_CASE("[Cassie][ProfileMover] harmonic null-deform preserves vertex position
 	REQUIRE(out_verts.size() == patch->get_vertex_count());
 	for (int i = 0; i < out_verts.size(); ++i) {
 		const Vector3 rest = patch->get_vertex_position(i);
-		CHECK_MESSAGE(out_verts[i].distance_to(rest) < 1e-9,
+		// Phase A — PCG tolerance × L_IB amplification ⇒ ~1e-7 floor.
+		CHECK_MESSAGE(out_verts[i].distance_to(rest) < 1e-7,
 				vformat("vertex %d drifted: rest=%s, deformed=%s",
 						i, String(rest), String(out_verts[i])));
 	}
@@ -241,9 +242,14 @@ TEST_CASE("[Cassie][ProfileMover] harmonic bind on ~10k-vertex mesh under 2 s") 
 	CHECK(mover->is_harmonic_ready());
 }
 
-// ── Level-set schedule (ENG-52 phase 4.1a) ───────────────────────────────
+// ── Jacobi-PCG (Track 5 Phase A — replaces ENG-52 phase 4.1a) ────────────
+//
+// The level-set schedule the prior LDLT back-sub depended on is gone —
+// PCG iterates rather than direct-solves. The accessors return 0 as a
+// stable surface for any caller still asking; the iteration-count
+// regression is the new health signal.
 
-TEST_CASE("[Cassie][ProfileMover][GPU] level-set schedule covers every interior row exactly once") {
+TEST_CASE("[Cassie][ProfileMover][PCG] level-set accessors return 0 (back-sub retired)") {
 	Ref<CassieSurfacePatch> patch;
 	patch.instantiate();
 	patch->set_mesh(_make_grid_mesh(10));
@@ -255,41 +261,40 @@ TEST_CASE("[Cassie][ProfileMover][GPU] level-set schedule covers every interior 
 	mover->bind(patch, cn);
 	REQUIRE(mover->is_harmonic_ready());
 
-	const int forward_levels = mover->get_forward_level_count();
-	const int backward_levels = mover->get_backward_level_count();
-	const int interior = mover->get_interior_count();
-
-	CHECK_MESSAGE(forward_levels > 0,
-			vformat("expected forward levels > 0, got %d", forward_levels));
-	CHECK_EQ(forward_levels, backward_levels);
-
-	int forward_total = 0;
-	int backward_total = 0;
-	for (int k = 0; k < forward_levels; ++k) {
-		const int fsz = mover->get_forward_level_size(k);
-		const int bsz = mover->get_backward_level_size(k);
-		CHECK_MESSAGE(fsz > 0,
-				vformat("forward level %d empty", k));
-		CHECK_MESSAGE(bsz > 0,
-				vformat("backward level %d empty", k));
-		forward_total += fsz;
-		backward_total += bsz;
-	}
-	CHECK_MESSAGE(forward_total == interior,
-			vformat("forward schedule covers %d rows, expected %d",
-					forward_total, interior));
-	CHECK_MESSAGE(backward_total == interior,
-			vformat("backward schedule covers %d rows, expected %d",
-					backward_total, interior));
-}
-
-TEST_CASE("[Cassie][ProfileMover][GPU] level-set schedule is empty without bind") {
-	Ref<CassieProfileMover> mover;
-	mover.instantiate();
 	CHECK_EQ(mover->get_forward_level_count(), 0);
 	CHECK_EQ(mover->get_backward_level_count(), 0);
-	CHECK_EQ(mover->get_forward_level_size(0), 0);
-	CHECK_EQ(mover->get_backward_level_size(0), 0);
+}
+
+TEST_CASE("[Cassie][ProfileMover][PCG] last solve iters reports nonzero after a knot edit") {
+	Ref<CassieSurfacePatch> patch;
+	patch.instantiate();
+	patch->set_mesh(_make_grid_mesh(10));
+	Ref<CassieCurvenet> cn = CassieCurvenetExtractor::extract(patch, 200);
+	REQUIRE(cn.is_valid());
+
+	Ref<CassieProfileMover> mover;
+	mover.instantiate();
+	mover->bind(patch, cn);
+	REQUIRE(mover->is_harmonic_ready());
+
+	// Move every knot up by Y = 1, then deform.
+	const Vector3 shift(0, 1, 0);
+	const TypedArray<CassieCurvenetKnot> knots = cn->get_knots();
+	for (int i = 0; i < knots.size(); ++i) {
+		Ref<CassieCurvenetKnot> k = knots[i];
+		Transform3D t = k->get_rest_pose_transform();
+		t.origin += shift;
+		k->set_rest_pose_transform(t);
+	}
+	Ref<ArrayMesh> deformed = mover->deform();
+	REQUIRE(deformed.is_valid());
+
+	const int iters = mover->get_last_solve_iters();
+	CHECK_MESSAGE(iters > 0,
+			vformat("expected PCG iters > 0, got %d", iters));
+	// 3 axes × max_iter ≤ 600; in practice well below 200 with warm-start.
+	CHECK_MESSAGE(iters < 600,
+			vformat("PCG iters %d exceeds cap of 600", iters));
 }
 
 // ── Cut-cell crack mechanism ─────────────────────────────────────────────
