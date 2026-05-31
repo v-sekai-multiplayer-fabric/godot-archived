@@ -19,7 +19,7 @@ struct MasParams_0
 };
 
 
-#line 51
+#line 80
 struct GlobalParams_0
 {
     MasParams_0* params_0;
@@ -35,54 +35,57 @@ struct GlobalParams_0
     RWStructuredBuffer<Vector<float, 3> > z_per_level_0;
     StructuredBuffer<Vector<float, 3> > r_input_0;
     RWStructuredBuffer<Vector<float, 3> > z_output_0;
+    StructuredBuffer<uint32_t> coarse_offsets_0;
+    StructuredBuffer<int32_t> coarse_indices_0;
+    StructuredBuffer<uint32_t> level_sizes_0;
 };
 
 
-#line 51
+#line 80
 struct KernelContext_0
 {
     GlobalParams_0* globalParams_0;
 };
 
 
-#line 35
+#line 63
 void _mas_per_domain_solve(void* _S1, void* entryPointParams_0, void* globalParams_1)
 {
 
-#line 35
+#line 63
     ComputeThreadVaryingInput * _S2 = (slang_bit_cast<ComputeThreadVaryingInput *>(_S1));
 
-#line 35
+#line 63
     KernelContext_0 kernelContext_0;
 
-#line 35
+#line 63
     (&kernelContext_0)->globalParams_0 = (slang_bit_cast<GlobalParams_0*>(globalParams_1));
     uint32_t domain_0 = _S2->groupID.x;
     uint32_t lane_0 = _S2->groupThreadID.x;
     uint32_t sigma_0 = (slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->domain_size_0;
     uint32_t _S3 = domain_0 * (slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->domain_size_0;
 
-#line 39
+#line 67
     uint32_t vert_0 = _S3 + lane_0;
     if(vert_0 >= ((slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->ni_0))
     {
 
-#line 41
+#line 69
         return;
     }
+    uint32_t domain_base_0 = (&kernelContext_0)->globalParams_0->domain_offsets_0.Load(domain_0);
+    uint32_t _S4 = domain_base_0 + ((lane_0 * (lane_0 + 1U)) >> 1U);
 
-    uint32_t _S4 = domain_0 * (sigma_0 * sigma_0) + lane_0 * sigma_0;
-
-#line 44
+#line 72
     float acc_x_0 = 0.0f;
 
-#line 44
+#line 72
     float acc_y_0 = 0.0f;
 
-#line 44
+#line 72
     float acc_z_0 = 0.0f;
 
-#line 44
+#line 72
     uint32_t j_0 = 0U;
 
 
@@ -90,44 +93,61 @@ void _mas_per_domain_solve(void* _S1, void* entryPointParams_0, void* globalPara
     for(;;)
     {
 
-#line 48
+#line 76
         if(j_0 < sigma_0)
         {
         }
         else
         {
 
-#line 48
+#line 76
             break;
         }
 
-#line 49
-        float * _S5 = (&((&kernelContext_0)->globalParams_0->m_inv_packed_0)[_S4 + j_0]);
+#line 76
+        uint32_t addr_0;
+        if(j_0 <= lane_0)
+        {
+
+#line 77
+            addr_0 = _S4 + j_0;
+
+#line 77
+        }
+        else
+        {
+
+#line 77
+            addr_0 = domain_base_0 + ((j_0 * (j_0 + 1U)) >> 1U) + lane_0;
+
+#line 77
+        }
+        float * _S5 = (&((&kernelContext_0)->globalParams_0->m_inv_packed_0)[addr_0]);
 
         Vector<float, 3>  ri_0 = (&kernelContext_0)->globalParams_0->r_input_0.Load(_S3 + j_0);
         float _S6 = (F32_fma((*_S5), (ri_0.x), (acc_x_0)));
         float _S7 = (F32_fma((*_S5), (ri_0.y), (acc_y_0)));
         float _S8 = (F32_fma((*_S5), (ri_0.z), (acc_z_0)));
 
-#line 48
+#line 76
         uint32_t j_1 = j_0 + 1U;
 
-#line 48
+#line 76
         acc_x_0 = _S6;
 
-#line 48
+#line 76
         acc_y_0 = _S7;
 
-#line 48
+#line 76
         acc_z_0 = _S8;
 
-#line 48
+#line 76
         j_0 = j_1;
 
-#line 48
+#line 76
     }
 
-#line 56
+#line 85
     *(&((&kernelContext_0)->globalParams_0->z_output_0)[vert_0]) = Vector<float, 3> (acc_x_0, acc_y_0, acc_z_0);
     return;
 }

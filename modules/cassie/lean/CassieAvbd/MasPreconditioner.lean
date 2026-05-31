@@ -115,31 +115,22 @@ private def globals : List SlangBinding :=
   -- offset between levels. Bind-time chain populates.
   , ⟨"level_sizes",    .roBuf uintTy,              Semantic.none, some 15, some 0, .qIn⟩ ]
 
-/-- Per-domain SymMV apply — naive dense step.
+/-- Per-domain SymMV apply — packed lower-triangular layout.
 
-    Paper §7.1 dispatches one warp (σ = 32 threads) per domain. Each
-    workgroup processes σ verts; the domain index comes from
-    `svGroupId.x`, the per-vert thread index from `svGroupThreadId.x`.
+    Paper §7.1 storage (fig. 11): the σ×σ symmetric M⁻¹ is stored as
+    its lower triangle in row-major order, σ(σ+1)/2 = 528 scalars per
+    domain at σ = 32. Per-row offset is row(row+1)/2 — natural
+    triangular addressing. Row r holds cols [0..r].
 
-    This step replaces the previous identity probe with a NAIVE DENSE
-    matrix-vector product (no symmetry exploitation, no packed
-    layout). Each thread reads its row of the σ×σ scalar sub-matrix
-    from m_inv_packed, does σ multiply-adds against r_input, writes
-    one output element. Validates that:
-      - groupshared-less matrix arithmetic works
-      - per-row reads from the same flat buffer don't race
-      - float3 = scalar × float3 accumulation lowers cleanly
+    Per-thread r (lane index) computes z[r] = Σ_j M[r,j] · r_input[j].
+    For j ≤ r, M[r,j] is at packed[row_base(r) + j] (own row). For
+    j > r, M[r,j] = M[j,r] by symmetry, at packed[row_base(j) + r].
 
-    Storage layout (this step, matches paper's scalar-block special
-    case): m_inv_packed[domain * σ * σ + row * σ + col]. Each
-    thread's row is σ consecutive scalars. Pretends the 3×3 vertex-
-    Hessian block is λ·I — true for our cotangent Laplacian's
-    cross-axis decoupling. The full 3×3 block + §7.1 packed
-    triangular layout lands in subsequent commits.
-
-    Per-domain cost (this step): σ × σ = 1024 fmads + 1 fma3 per
-    thread × σ threads = 1024 mads per workgroup. ~187 workgroups for
-    n = 5,989 → ~190K mads per apply, comfortably bandwidth-bound. -/
+    Bit-equal to the dense layout from `b3bd93ec69` on an SPD input.
+    Storage halved (1024 → 528 floats per domain at σ=32). No
+    groupshared yet — each lane does the symmetry lookup directly.
+    The §7.1 three-pass white/gray pattern + groupshared workspace
+    lands in Row 7. -/
 private def perDomainSolveEntry : SlangFunctionDecl :=
   { attrs  := [.shaderCompute, .numthreads 32 1 1]
   , name   := "mas_per_domain_solve"
@@ -154,23 +145,37 @@ private def perDomainSolveEntry : SlangFunctionDecl :=
           (.bin "+" (.bin "*" (.var "domain") (.var "sigma")) (.var "lane"))
       , .ifNoElse (.bin ">=" (.var "vert") (.member (.var "params") "ni"))
           [ .ret none ]
-      -- Base offset of this domain's σ×σ scalar sub-matrix in
-      -- m_inv_packed. row_base advances by σ per thread row.
+      -- Domain's packed lower-triangle base in m_inv_packed.
+      -- domain_offsets[domain] gives the start (bind-time computes
+      -- the prefix sum to account for variable-sized last domains).
       , .declInit uintTy "domain_base"
-          (.bin "*" (.var "domain") (.bin "*" (.var "sigma") (.var "sigma")))
+          (.index (.var "domain_offsets") (.var "domain"))
+      -- This lane's row starts at packed[domain_base + lane*(lane+1)/2].
+      -- Triangular row offset = r * (r + 1) / 2.
       , .declInit uintTy "row_base"
-          (.bin "+" (.var "domain_base") (.bin "*" (.var "lane") (.var "sigma")))
-      -- Accumulator: this thread's float3 output.
+          (.bin "+" (.var "domain_base")
+            (.bin ">>"
+              (.bin "*" (.var "lane")
+                (.bin "+" (.var "lane") (.litUint 1)))
+              (.litUint 1)))
       , .declInit floatTy "acc_x" (.litFloat 0.0)
       , .declInit floatTy "acc_y" (.litFloat 0.0)
       , .declInit floatTy "acc_z" (.litFloat 0.0)
-      -- Inner loop over σ columns. Each iter: m × r where m is scalar,
-      -- r is float3. acc_{x,y,z} += m * ri.{x,y,z}. Component-wise per
-      -- the DSL convention (AttachmentForceAl pattern).
       , .forCount "j" (.litUint 0) (.var "sigma")
-          [ .declInit floatTy "m"
-              (.index (.var "m_inv_packed")
-                (.bin "+" (.var "row_base") (.var "j")))
+          [ -- M[lane, j]: if j <= lane, packed[row_base + j]
+            -- (own row's column j). If j > lane, M[lane, j] = M[j, lane]
+            -- by symmetry, stored at packed[domain_base + j(j+1)/2 + lane].
+            .declInit uintTy "addr"
+              (.ternary (.bin "<=" (.var "j") (.var "lane"))
+                (.bin "+" (.var "row_base") (.var "j"))
+                (.bin "+"
+                  (.bin "+" (.var "domain_base")
+                    (.bin ">>"
+                      (.bin "*" (.var "j")
+                        (.bin "+" (.var "j") (.litUint 1)))
+                      (.litUint 1)))
+                  (.var "lane")))
+          , .declInit floatTy "m" (.index (.var "m_inv_packed") (.var "addr"))
           , .declInit uintTy "other_vert"
               (.bin "+" (.bin "*" (.var "domain") (.var "sigma")) (.var "j"))
           , .declInit float3Ty "ri" (.index (.var "r_input") (.var "other_vert"))
