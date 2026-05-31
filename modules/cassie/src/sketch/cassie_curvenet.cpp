@@ -1,12 +1,12 @@
 #include "cassie_curvenet.h"
 
+#include "cassie_qcp.h"
+
 #include "core/math/math_funcs.h"
 #include "core/math/quaternion.h"
 #include "core/object/class_db.h"
 #include "core/variant/dictionary.h"
 #include "scene/resources/curve.h"
-
-#include <Eigen/Dense>
 
 #include <cfloat>
 
@@ -57,34 +57,11 @@ CurveEndpointSample sample_curve_endpoint(const Ref<Curve3D> &p_curve, const Vec
 
 Basis CassieCurvenet::wahba_align(const PackedVector3Array &p_projection_tangents,
 		const PackedVector3Array &p_rest_tangents) {
-	const int n = MIN(p_projection_tangents.size(), p_rest_tangents.size());
-	if (n < 3) {
-		return Basis(); // identity — caller falls through to parallel transport
-	}
-
-	// Cross-covariance H = sum p_i q_i^T over the matched tangent pairs.
-	// Reference: Wahba's problem, Markley's SVD solution (Markley 1988).
-	Eigen::Matrix3d H = Eigen::Matrix3d::Zero();
-	for (int i = 0; i < n; ++i) {
-		const Vector3 p = p_projection_tangents[i];
-		const Vector3 q = p_rest_tangents[i];
-		const Eigen::Vector3d pe(double(p.x), double(p.y), double(p.z));
-		const Eigen::Vector3d qe(double(q.x), double(q.y), double(q.z));
-		H += pe * qe.transpose();
-	}
-
-	Eigen::JacobiSVD<Eigen::Matrix3d> svd(H, Eigen::ComputeFullU | Eigen::ComputeFullV);
-	const Eigen::Matrix3d U = svd.matrixU();
-	const Eigen::Matrix3d V = svd.matrixV();
-	Eigen::Matrix3d M = Eigen::Matrix3d::Identity();
-	const double det_vut = (V * U.transpose()).determinant();
-	M(2, 2) = det_vut < 0.0 ? -1.0 : 1.0;
-	const Eigen::Matrix3d R = V * M * U.transpose();
-
-	return Basis(
-			Vector3(real_t(R(0, 0)), real_t(R(1, 0)), real_t(R(2, 0))),
-			Vector3(real_t(R(0, 1)), real_t(R(1, 1)), real_t(R(2, 1))),
-			Vector3(real_t(R(0, 2)), real_t(R(1, 2)), real_t(R(2, 2))));
+	// Track 5 Phase D — delegate to the QCP solver. The original
+	// Eigen::JacobiSVD path is gone; QCP produces a Basis directly
+	// (no quaternion variable held in memory — addresses the SO(3)
+	// double-cover concern per the design discussion).
+	return cassie_qcp::wahba_align(p_projection_tangents, p_rest_tangents);
 }
 
 Basis CassieCurvenet::parallel_transport_along(const Ref<Curve3D> &p_curve,

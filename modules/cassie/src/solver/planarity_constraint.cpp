@@ -1,12 +1,8 @@
 #include "planarity_constraint.h"
 
-#include "core/math/math_funcs.h"
+#include "cassie_eigen.h"
 
-// cassie_fit_plane still uses Eigen's 3x3 symmetric eigendecomposition —
-// scheduled for replacement in Phase D alongside the Wahba QCP solver
-// (both are small symmetric-eigenvalue problems). The constraint block
-// itself is Eigen-free per Phase B.
-#include <Eigen/Dense>
+#include "core/math/math_funcs.h"
 
 namespace cassie_solver {
 
@@ -106,25 +102,23 @@ Plane cassie_fit_plane(const Vector<Vector3> &p_points, double &r_avg_distance) 
 	}
 	centroid /= real_t(n);
 
-	// 3 × 3 covariance.
-	Eigen::Matrix3d cov = Eigen::Matrix3d::Zero();
+	// 3x3 symmetric covariance (row-major). Track 5 Phase D — Eigen-free
+	// via cassie_eigen::smallest_eigenvector_3x3.
+	double cov[9] = { 0 };
 	for (int i = 0; i < n; ++i) {
 		const Vector3 d = p_points[i] - centroid;
 		const double dx = double(d.x), dy = double(d.y), dz = double(d.z);
-		cov(0, 0) += dx * dx; cov(0, 1) += dx * dy; cov(0, 2) += dx * dz;
-		cov(1, 1) += dy * dy; cov(1, 2) += dy * dz;
-		cov(2, 2) += dz * dz;
+		cov[0] += dx * dx; cov[1] += dx * dy; cov[2] += dx * dz;
+		cov[4] += dy * dy; cov[5] += dy * dz;
+		cov[8] += dz * dz;
 	}
-	cov(1, 0) = cov(0, 1);
-	cov(2, 0) = cov(0, 2);
-	cov(2, 1) = cov(1, 2);
+	cov[3] = cov[1];
+	cov[6] = cov[2];
+	cov[7] = cov[5];
 
-	Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es(cov);
-	if (es.info() != Eigen::Success) {
-		return Plane(Vector3(0, 1, 0), 0.0);
-	}
-	const Eigen::Vector3d normal_e = es.eigenvectors().col(0); // Smallest eigenvalue.
-	const Vector3 normal(real_t(normal_e.x()), real_t(normal_e.y()), real_t(normal_e.z()));
+	double n_xyz[3];
+	cassie_eigen::smallest_eigenvector_3x3(cov, n_xyz);
+	const Vector3 normal(real_t(n_xyz[0]), real_t(n_xyz[1]), real_t(n_xyz[2]));
 
 	const Plane plane(normal.normalized(), centroid);
 

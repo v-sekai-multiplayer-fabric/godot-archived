@@ -13,16 +13,19 @@ Import("env")
 env_cassie = env.Clone()
 
 # --- Include paths ---
+# Track 5 — Eigen is no longer a dependency. The Jacobi-PCG path in
+# solver/cassie_pcg, the DenseMatrix scaffolding in solver/dense_matrix,
+# the QCP solver in sketch/cassie_qcp, and the symmetric Jacobi
+# eigensolver in solver/cassie_eigen all replace the prior
+# Eigen::SimplicialLDLT / FullPivLU / LDLT / JacobiSVD usages.
 env_cassie.Append(CPPPATH=[
     "#modules/cassie/src",
     "#thirdparty/multipolygon_triangulator",
-    "#thirdparty/eigen",
 ])
 
 # --- Defines ---
 env_cassie.Append(CPPDEFINES=[
     "_USE_MATH_DEFINES",
-    "EIGEN_MPL2_ONLY",
 ])
 
 # --- Source files ---
