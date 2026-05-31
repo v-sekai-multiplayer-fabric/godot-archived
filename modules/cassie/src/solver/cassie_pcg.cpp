@@ -49,10 +49,13 @@ inline void mvm_dense(const double *p_A, int p_n, const double *p_x, double *p_y
 
 void spmv(const CSRMatrix &p_A, const double *p_x, double *p_y) {
 	// Delegate to the Slang-emitted kernel (slangc -target cpp output of
-	// `Cloth.SlangCodegen.Spmv`). Float32 round-trip — narrowing happens
-	// at the boundary so the kernel matches the GPU SPIR-V dispatch
-	// bit-for-bit. CG callers in `solve_sparse` absorb the precision
-	// floor; tolerance is bounded by float32 mantissa (~1e-6 relative).
+	// `Cloth.SlangCodegen.SpmvDf32`). The kernel accumulates each row
+	// as a (hi, lo) df32 pair via Knuth/Dekker error-free transforms
+	// and collapses to fp32 at write-out. Per-row error is ~7·ε² rather
+	// than ~7·ε, so CG iterations don't plateau at ~1e-4 the way the
+	// naive single-float spmv would. Boundary is still float32 in/out
+	// (matching the GPU SPIR-V dispatch bit-for-bit); the precision
+	// recovery is internal to each row sum.
 	const int rows = p_A.rows;
 	const int cols = p_A.cols;
 	const int nnz = int(p_A.val.size());

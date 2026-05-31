@@ -33,7 +33,7 @@ import Cloth.SlangCodegen.CGBeta
 import Cloth.SlangCodegen.DotReduce
 import Cloth.SlangCodegen.DotReduceSerial
 import Cloth.SlangCodegen.Saxpby
-import Cloth.SlangCodegen.Spmv
+import Cloth.SlangCodegen.SpmvDf32
 import Cloth.SlangCodegen.SpringForce
 
 open Cloth.SlangCodegen
@@ -57,7 +57,14 @@ structure KernelPair where
 /-- The CASSIE-relevant subset. -/
 def kernels : List KernelPair :=
   -- ENG-52 phase 4.1b — sparse triangular back-sub building blocks.
-  [ ⟨"spmv",                   Spmv.shader,                 Spmv.shader⟩
+  -- spmv uses the SpmvDf32 variant on both targets: row sums accumulate
+  -- as a (hi, lo) df32 pair via Knuth/Dekker EFTs (two_prod, df_add),
+  -- collapsed to fp32 at write-out. Same binding ABI as the plain Spmv
+  -- — drop-in replacement — but drops per-row error from ~7·ε to ~7·ε².
+  -- Without this, fp32 spmv builds up ~7·ε per row × CG iters and hits a
+  -- residual floor around tol ≈ 1e-4 that the harmonic-deform PCG needs
+  -- to push through.
+  [ ⟨"spmv",                   SpmvDf32.shader,             SpmvDf32.shader⟩
   , ⟨"saxpby",                 Saxpby.shader,               Saxpby.shader⟩
     -- ENG-49 / ENG-50 — AVBD inner-step blocks.
   , ⟨"dot_reduce",             DotReduce.shader,            DotReduceSerial.shader⟩

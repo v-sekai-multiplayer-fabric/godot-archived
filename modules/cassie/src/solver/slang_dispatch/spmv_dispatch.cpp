@@ -4,8 +4,8 @@
 // modules/cassie/thirdparty/avbd/) directly here. The .cpu.cpp file
 // wraps its contents in `namespace cassie_slang_spmv { ... }` (post-
 // processed by `lake exe avbd-codegen`), so pulling it in here makes
-// `_main_0`, `GlobalParams_0`, `SpmvParams_0` etc. visible in this TU
-// only — no duplicate-symbol risk if no other TU includes the same
+// `_main_0`, `GlobalParams_0`, `SpmvDf32Params_0` etc. visible in this
+// TU only — no duplicate-symbol risk if no other TU includes the same
 // file.
 //
 // The dispatch wrapper at the bottom simulates the SIMT workgroup loop
@@ -14,7 +14,14 @@
 // ComputeThreadVaryingInput. The kernel itself early-exits any thread
 // whose global ID >= rows, so the trailing thread tail is harmless.
 //
-// CPU float32 round-trip matches the GPU SPIR-V dispatch — both go
+// The Slang kernel is `Cloth.SlangCodegen.SpmvDf32` — accumulates each
+// row's sum as a (hi, lo) df32 pair via Knuth/Dekker EFTs and collapses
+// to fp32 at write-out. Drops per-row error from ~7·ε to ~7·ε² so CG
+// iterations don't hit a residual floor around 1e-4. Same binding ABI
+// as the plain `Spmv` kernel, just the struct name changed to
+// `SpmvDf32Params_0`.
+//
+// CPU dispatch matches the GPU SPIR-V dispatch bit-for-bit — both go
 // through the same Slang source via slangc, just to different targets.
 // This is the "Slang is single source of truth" property the Track 5
 // follow-up is delivering.
@@ -33,7 +40,7 @@ void spmv(int p_rows,
 		float *r_y) {
 	using namespace cassie_slang_spmv;
 
-	SpmvParams_0 params;
+	SpmvDf32Params_0 params;
 	params.rows_0 = uint32_t(p_rows);
 
 	GlobalParams_0 g;
