@@ -6,6 +6,7 @@
 #include "../solver/cassie_pcg.h"
 #include "../solver/slang_dispatch/cassie_slang_gpu.h"
 
+#include "core/math/disjoint_set.h"
 #include "core/math/math_funcs.h"
 #include "core/os/time.h"
 #include "core/object/class_db.h"
@@ -1251,6 +1252,56 @@ Dictionary CassieProfileMover::compare_cpu_gpu_solve(int p_max_iter) {
 	return result;
 }
 
+Dictionary CassieProfileMover::count_interior_components() const {
+	Dictionary result;
+	if (harmonic_impl == nullptr || !harmonic_ready) {
+		result["available"] = false;
+		result["error"] = "mover not bound or harmonic state not built";
+		return result;
+	}
+	const cassie_pcg::CSRMatrix &A = harmonic_impl->L_II;
+	const int n = A.rows;
+
+	DisjointSet<int> ds;
+	for (int i = 0; i < n; ++i) {
+		ds.insert(i);
+	}
+	for (int r = 0; r < n; ++r) {
+		const int row_start = A.row_ptr[r];
+		const int row_end = A.row_ptr[r + 1];
+		for (int k = row_start; k < row_end; ++k) {
+			ds.create_union(r, A.col_idx[k]);
+		}
+	}
+
+	Vector<int> roots;
+	ds.get_representatives(roots);
+
+	PackedInt32Array sizes;
+	int largest = 0;
+	int smallest = (n > 0) ? n : 0;
+	for (int i = 0; i < roots.size(); ++i) {
+		Vector<int> members;
+		ds.get_members(members, roots[i]);
+		const int sz = members.size();
+		sizes.push_back(sz);
+		if (sz > largest) {
+			largest = sz;
+		}
+		if (sz < smallest) {
+			smallest = sz;
+		}
+	}
+
+	result["available"] = true;
+	result["interior_count"] = n;
+	result["component_count"] = int(roots.size());
+	result["largest_component"] = largest;
+	result["smallest_component"] = smallest;
+	result["sizes"] = sizes;
+	return result;
+}
+
 void CassieProfileMover::_bind_methods() {
 	ClassDB::bind_static_method("CassieProfileMover",
 			D_METHOD("benchmark_gpu_spmv", "n", "iterations"),
@@ -1263,6 +1314,8 @@ void CassieProfileMover::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("compare_cpu_gpu_solve", "max_iter"),
 			&CassieProfileMover::compare_cpu_gpu_solve,
 			DEFVAL(100));
+	ClassDB::bind_method(D_METHOD("count_interior_components"),
+			&CassieProfileMover::count_interior_components);
 	ClassDB::bind_method(D_METHOD("bind", "patch", "curvenet"),
 			&CassieProfileMover::bind);
 	ClassDB::bind_method(D_METHOD("deform"), &CassieProfileMover::deform);

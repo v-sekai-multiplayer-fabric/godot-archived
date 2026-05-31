@@ -153,6 +153,25 @@ func _init():
 				mover.get_boundary_count(),
 		])
 
+	# Phase 1 of the block-solve plan — connected-components diagnostic
+	# on L_II. If the curvenet's feature curves form closed loops on the
+	# surface, L_II partitions into disjoint blocks → smaller per-block
+	# condition numbers → far fewer PCG iters per block. If
+	# component_count == 1 the decomposition gives nothing.
+	var comp := mover.count_interior_components()
+	if comp.has("available") and bool(comp["available"]):
+		print("L_II graph: %d interior verts, %d connected components" %
+				[comp["interior_count"], comp["component_count"]])
+		print("  largest=%d  smallest=%d" % [
+				comp["largest_component"], comp["smallest_component"]])
+		var sizes : PackedInt32Array = comp["sizes"]
+		if sizes.size() > 0:
+			sizes.sort()
+			var p50 : int = sizes[sizes.size() / 2]
+			var p90 : int = sizes[int(sizes.size() * 0.9)]
+			print("  size p50=%d  p90=%d  max=%d" % [
+					p50, p90, sizes[sizes.size() - 1]])
+
 	var t_deform_us := Time.get_ticks_usec()
 	var deformed_mesh : ArrayMesh = mover.deform()
 	var cpu_deform_ms : float = (Time.get_ticks_usec() - t_deform_us) / 1000.0

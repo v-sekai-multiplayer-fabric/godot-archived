@@ -186,6 +186,25 @@ public:
 	//   "mean_drift"    : float  — avg(|x_cpu[i] - x_gpu[i]|) over i
 	Dictionary compare_cpu_gpu_solve(int p_max_iter = 100);
 
+	// Connected-components diagnostic on the bound mover's L_II graph.
+	// Walks the post-cut L_II sparsity pattern with a union-find
+	// (core/math/disjoint_set.h) and reports the partition. If the
+	// curvenet forms closed loops on the surface, the interior splits
+	// into multiple disjoint regions and a block-aware solver could
+	// run each region independently (smaller per-block condition
+	// number → far fewer PCG iters per block, embarrassingly
+	// parallel across blocks). If component_count == 1 the
+	// decomposition gives nothing and that path is dead.
+	//
+	// Returns a Dictionary with keys:
+	//   "available"         : bool — false if harmonic state not built
+	//   "interior_count"    : int  — L_II row count (=Ni)
+	//   "component_count"   : int  — number of disjoint blocks
+	//   "largest_component" : int  — biggest block size
+	//   "smallest_component": int  — smallest block size
+	//   "sizes"             : PackedInt32Array — every block's size
+	Dictionary count_interior_components() const;
+
 	// Bind to a (patch, curvenet) pair. Snapshots mesh + curvenet positions,
 	// samples curves, computes per-vertex IDW weights.
 	void bind(const Ref<CassieSurfacePatch> &p_patch,
