@@ -19,6 +19,15 @@ extends Node3D
 @export var target_curve_count: int = 200
 @export var deformed_mesh_child: NodePath
 @export var gizmo_parent: NodePath
+# When set, _ready loads the resource at this res:// or absolute path and
+# adopts the first Mesh it finds. Wins over base_mesh when both set.
+# Supports .glb (via Godot's runtime glTF loader), .tres / .res / .mesh
+# (native Godot resources). OBJ requires the editor importer; runtime
+# .obj loading is deferred (DiffCloth-style parser).
+@export var startup_mesh_path: String = ""
+# Quest builds restrict ResourceLoader to res:// paths. Set this false in
+# desktop builds to allow absolute paths.
+@export var restrict_to_res_paths: bool = true
 
 var _patch: CassieSurfacePatch
 var _curvenet: CassieCurvenet
@@ -40,8 +49,64 @@ func _ready() -> void:
 		_gizmo_parent_node = Node3D.new()
 		_gizmo_parent_node.name = "KnotGizmos"
 		add_child(_gizmo_parent_node)
-	if base_mesh != null:
+	if startup_mesh_path != "":
+		if not load_from_path(startup_mesh_path):
+			push_warning("[CurvenetManipulators] failed to load %s; falling back to base_mesh" %
+				startup_mesh_path)
+			if base_mesh != null:
+				adopt_mesh(base_mesh)
+	elif base_mesh != null:
 		adopt_mesh(base_mesh)
+
+
+# Runtime mesh import. Returns true on success. Accepts a res:// path or
+# an absolute path (gated by restrict_to_res_paths so Quest builds don't
+# probe the filesystem outside the project).
+func load_from_path(path: String) -> bool:
+	if path.is_empty():
+		return false
+	if restrict_to_res_paths and not path.begins_with("res://"):
+		push_warning("[CurvenetManipulators] absolute paths blocked; set restrict_to_res_paths = false to allow")
+		return false
+	if not ResourceLoader.exists(path):
+		push_warning("[CurvenetManipulators] no resource at %s" % path)
+		return false
+	var resource: Resource = ResourceLoader.load(path)
+	if resource == null:
+		return false
+	var mesh: Mesh = _extract_first_mesh(resource)
+	if mesh == null:
+		push_warning("[CurvenetManipulators] no Mesh inside %s" % path)
+		return false
+	adopt_mesh(mesh)
+	return true
+
+
+# Pull a Mesh out of either a direct Mesh resource or a PackedScene
+# (glTF loads as a PackedScene whose root has MeshInstance3D children).
+func _extract_first_mesh(resource: Resource) -> Mesh:
+	if resource is Mesh:
+		return resource as Mesh
+	if resource is PackedScene:
+		var scene: Node = (resource as PackedScene).instantiate()
+		if scene == null:
+			return null
+		var mesh := _find_mesh_in_subtree(scene)
+		scene.queue_free()
+		return mesh
+	return null
+
+
+func _find_mesh_in_subtree(node: Node) -> Mesh:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			return mi.mesh
+	for child in node.get_children():
+		var found := _find_mesh_in_subtree(child)
+		if found != null:
+			return found
+	return null
 
 
 func adopt_mesh(mesh: Mesh) -> void:
