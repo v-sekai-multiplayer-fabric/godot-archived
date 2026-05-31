@@ -50,6 +50,22 @@ enum Kernel {
 	KERNEL_CG_BETA_UPDATE,
 	KERNEL_CG_P_UPDATE,
 	KERNEL_CG_CHECK_RESIDUAL,
+	// CgUbershader3 entries — float3 variant of cg_pcg for multi-RHS
+	// (xyz axes as one vector solve). Same 11-entry sequence as cg_pcg
+	// but b/x/r/z/p/Ap are RWStructuredBuffer<float3> not <float>.
+	// Drives MAS preconditioning via the swap of KERNEL_CG3_JACOBI_Z
+	// for an external CassieMasGpu::apply_mas_gpu call.
+	KERNEL_CG3_INIT,
+	KERNEL_CG3_SPMV_P_TO_AP,
+	KERNEL_CG3_DOT_P_AP,
+	KERNEL_CG3_ALPHA_UPDATE,
+	KERNEL_CG3_X_AXPY_P,
+	KERNEL_CG3_R_AXPY_NEG_AP,
+	KERNEL_CG3_JACOBI_Z,
+	KERNEL_CG3_DOT_R_Z,
+	KERNEL_CG3_BETA_UPDATE,
+	KERNEL_CG3_P_UPDATE,
+	KERNEL_CG3_CHECK_RESIDUAL,
 	KERNEL_COUNT,
 };
 
@@ -205,6 +221,69 @@ public:
 	// dispatch. Caller compares to whatever tolerance matters to them.
 	bool solve_sparse_gpu(const CgPcgHandle &p_handle,
 			const float *p_x_initial, int p_max_iter,
+			float *r_x_out,
+			float *r_residual = nullptr);
+
+	// --- CgUbershader3 (float3 Jacobi-PCG, multi-RHS via xyz axes) -----
+
+	// Float3 variant of CgPcgHandle. Same 11-entry uniform-set pattern,
+	// just buffer sizes are 4× larger (float[4] alignment) for the
+	// b/x/r/z/p/Ap vector buffers. values, diag_inv, scalars stay
+	// scalar (cotangent Laplacian off-diag is scalar; alpha/beta
+	// arithmetic stays scalar from float3 dot reductions).
+	struct CgPcg3Handle {
+		RID b_params;
+		RID b_row_ptr;
+		RID b_col_idx;
+		RID b_values;
+		RID b_diag_inv;
+		RID b_rhs;     // RWStructuredBuffer<float3>, length rows
+		RID b_x;       // RWStructuredBuffer<float3>, length rows
+		RID b_r;
+		RID b_z;
+		RID b_p;
+		RID b_ap;
+		RID b_scalars; // length 10 floats — same layout as cg_pcg
+		RID uniform_sets[11];
+		int rows = 0;
+		int nnz = 0;
+
+		bool is_valid() const { return b_params.is_valid(); }
+	};
+
+	// Upload a CSR matrix + Jacobi diag preconditioner + float3 RHS to
+	// the GPU, allocate per-iter scratch (r/z/p/Ap each float3 per row,
+	// scalars[10] of float). Builds 11 per-pipeline uniform sets.
+	// Returns an invalid handle on failure.
+	CgPcg3Handle upload_cg3_state(int p_rows,
+			const int32_t *p_row_ptr,
+			const int32_t *p_col_idx, int p_nnz,
+			const float *p_values,
+			const float *p_diag_inv,
+			const float *p_b_float3);  // length 3 * rows, packed xyz
+
+	// Release every buffer + uniform set in a CgPcg3Handle. Idempotent.
+	void free_cg3_state(CgPcg3Handle &r_handle);
+
+	// Float3 Jacobi-PCG solve. p_x_initial is float[3 * rows] xyz;
+	// r_x_out (same layout) holds the solution on return. *r_residual
+	// holds the final ||r||² from a single end-of-solve check_residual.
+	bool solve_sparse_gpu_jacobi3(const CgPcg3Handle &p_handle,
+			const float *p_x_initial, int p_max_iter,
+			float *r_x_out,
+			float *r_residual = nullptr);
+
+	// MAS-preconditioned float3 PCG. Same outer loop as
+	// solve_sparse_gpu_jacobi3 except the per-iter jacobi_z dispatch
+	// is replaced by a callback into the MAS preconditioner apply
+	// path. p_mas_apply receives (r → z) for each CG iter; the float
+	// buffers are size 3 * rows. Returns false if p_mas_apply ever
+	// returns false (caller's MAS dispatch failed).
+	using MasApplyFn = bool (*)(void *user_data, const float *p_r,
+			float *r_z, int p_count_xyz);
+	bool solve_sparse_gpu_mas3(const CgPcg3Handle &p_handle,
+			const float *p_x_initial, int p_max_iter,
+			MasApplyFn p_mas_apply, void *p_user_data,
 			float *r_x_out,
 			float *r_residual = nullptr);
 

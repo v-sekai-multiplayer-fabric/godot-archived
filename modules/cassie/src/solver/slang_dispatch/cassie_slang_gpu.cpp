@@ -16,6 +16,17 @@
 #include "../../../thirdparty/avbd/cg_pcg.r_axpy_neg_ap.spv.gen.h"
 #include "../../../thirdparty/avbd/cg_pcg.spmv_p_to_ap.spv.gen.h"
 #include "../../../thirdparty/avbd/cg_pcg.x_axpy_p.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg3.alpha_update.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg3.beta_update.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg3.check_residual.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg3.dot_p_ap.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg3.dot_r_z.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg3.init.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg3.jacobi_z.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg3.p_update.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg3.r_axpy_neg_ap.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg3.spmv_p_to_ap.spv.gen.h"
+#include "../../../thirdparty/avbd/cg_pcg3.x_axpy_p.spv.gen.h"
 #include "../../../thirdparty/avbd/saxpby.spv.gen.h"
 #include "../../../thirdparty/avbd/spmv.spv.gen.h"
 
@@ -92,6 +103,20 @@ CassieSlangGpu::CassieSlangGpu() {
 		{ cg_pcg_beta_update_spv,     cg_pcg_beta_update_spv_size,     "cassie_slang_gpu_cg_beta_update" },
 		{ cg_pcg_p_update_spv,        cg_pcg_p_update_spv_size,        "cassie_slang_gpu_cg_p_update" },
 		{ cg_pcg_check_residual_spv,  cg_pcg_check_residual_spv_size,  "cassie_slang_gpu_cg_check_residual" },
+		// cg_pcg3 — float3 variant of the CG outer loop, same 11-entry
+		// sequence. The bind masks are identical to cg_pcg's; only the
+		// buffer sizes change.
+		{ cg_pcg3_init_spv,           cg_pcg3_init_spv_size,           "cassie_slang_gpu_cg3_init" },
+		{ cg_pcg3_spmv_p_to_ap_spv,   cg_pcg3_spmv_p_to_ap_spv_size,   "cassie_slang_gpu_cg3_spmv_p_to_ap" },
+		{ cg_pcg3_dot_p_ap_spv,       cg_pcg3_dot_p_ap_spv_size,       "cassie_slang_gpu_cg3_dot_p_ap" },
+		{ cg_pcg3_alpha_update_spv,   cg_pcg3_alpha_update_spv_size,   "cassie_slang_gpu_cg3_alpha_update" },
+		{ cg_pcg3_x_axpy_p_spv,       cg_pcg3_x_axpy_p_spv_size,       "cassie_slang_gpu_cg3_x_axpy_p" },
+		{ cg_pcg3_r_axpy_neg_ap_spv,  cg_pcg3_r_axpy_neg_ap_spv_size,  "cassie_slang_gpu_cg3_r_axpy_neg_ap" },
+		{ cg_pcg3_jacobi_z_spv,       cg_pcg3_jacobi_z_spv_size,       "cassie_slang_gpu_cg3_jacobi_z" },
+		{ cg_pcg3_dot_r_z_spv,        cg_pcg3_dot_r_z_spv_size,        "cassie_slang_gpu_cg3_dot_r_z" },
+		{ cg_pcg3_beta_update_spv,    cg_pcg3_beta_update_spv_size,    "cassie_slang_gpu_cg3_beta_update" },
+		{ cg_pcg3_p_update_spv,       cg_pcg3_p_update_spv_size,       "cassie_slang_gpu_cg3_p_update" },
+		{ cg_pcg3_check_residual_spv, cg_pcg3_check_residual_spv_size, "cassie_slang_gpu_cg3_check_residual" },
 	};
 
 	for (int i = 0; i < KERNEL_COUNT; ++i) {
@@ -739,6 +764,351 @@ bool CassieSlangGpu::solve_sparse_gpu(const CgPcgHandle &p_handle,
 		Vector<uint8_t> scalars_back = rd->buffer_get_data(p_handle.b_scalars);
 		const float *sc = reinterpret_cast<const float *>(scalars_back.ptr());
 		*r_residual = sc[9];
+	}
+	return true;
+}
+
+// --- CgUbershader3 (float3) -------------------------------------------
+
+CassieSlangGpu::CgPcg3Handle CassieSlangGpu::upload_cg3_state(int p_rows,
+		const int32_t *p_row_ptr,
+		const int32_t *p_col_idx, int p_nnz,
+		const float *p_values,
+		const float *p_diag_inv,
+		const float *p_b_float3) {
+	CgPcg3Handle h;
+	if (rd == nullptr || pipeline[KERNEL_CG3_INIT].is_null() || p_rows == 0) {
+		return h;
+	}
+
+	// Same layout as CgPcgParams — just one uint rows field, 16-byte pad.
+	struct alignas(16) CgPcg3Params {
+		uint32_t rows;
+		uint32_t pad0 = 0, pad1 = 0, pad2 = 0;
+	} params;
+	params.rows = uint32_t(p_rows);
+
+	Vector<uint8_t> param_bytes;
+	param_bytes.resize(sizeof(CgPcg3Params));
+	memcpy(param_bytes.ptrw(), &params, sizeof(CgPcg3Params));
+	h.b_params = rd->uniform_buffer_create(param_bytes.size(), param_bytes);
+
+	h.b_row_ptr = rd->storage_buffer_create(MAX(int((p_rows + 1) * sizeof(int32_t)), 4),
+			_ints_to_bytes(p_row_ptr, p_rows + 1));
+	h.b_col_idx = rd->storage_buffer_create(MAX(int(p_nnz * sizeof(int32_t)), 4),
+			_ints_to_bytes(p_col_idx, p_nnz));
+	h.b_values = rd->storage_buffer_create(MAX(int(p_nnz * sizeof(float)), 4),
+			_floats_to_bytes(p_values, p_nnz));
+	h.b_diag_inv = rd->storage_buffer_create(int(p_rows * sizeof(float)),
+			_floats_to_bytes(p_diag_inv, p_rows));
+
+	// float3 buffers: 4 floats per vert (16-byte align).
+	Vector<uint8_t> rhs_packed;
+	rhs_packed.resize(int(p_rows * 4 * sizeof(float)));
+	float *rhs_ptr = reinterpret_cast<float *>(rhs_packed.ptrw());
+	for (int i = 0; i < p_rows; ++i) {
+		rhs_ptr[i * 4 + 0] = p_b_float3[i * 3 + 0];
+		rhs_ptr[i * 4 + 1] = p_b_float3[i * 3 + 1];
+		rhs_ptr[i * 4 + 2] = p_b_float3[i * 3 + 2];
+		rhs_ptr[i * 4 + 3] = 0.0f;
+	}
+	h.b_rhs = rd->storage_buffer_create(rhs_packed.size(), rhs_packed);
+
+	Vector<uint8_t> zero_float3_rows;
+	zero_float3_rows.resize(int(p_rows * 4 * sizeof(float)));
+	memset(zero_float3_rows.ptrw(), 0, zero_float3_rows.size());
+	h.b_x  = rd->storage_buffer_create(zero_float3_rows.size(), zero_float3_rows);
+	h.b_r  = rd->storage_buffer_create(zero_float3_rows.size(), zero_float3_rows);
+	h.b_z  = rd->storage_buffer_create(zero_float3_rows.size(), zero_float3_rows);
+	h.b_p  = rd->storage_buffer_create(zero_float3_rows.size(), zero_float3_rows);
+	h.b_ap = rd->storage_buffer_create(zero_float3_rows.size(), zero_float3_rows);
+
+	Vector<uint8_t> zero_scalars;
+	zero_scalars.resize(10 * sizeof(float));
+	memset(zero_scalars.ptrw(), 0, zero_scalars.size());
+	h.b_scalars = rd->storage_buffer_create(zero_scalars.size(), zero_scalars);
+
+	if (h.b_params.is_null() || h.b_row_ptr.is_null() || h.b_col_idx.is_null() ||
+			h.b_values.is_null() || h.b_diag_inv.is_null() || h.b_rhs.is_null() ||
+			h.b_x.is_null() || h.b_r.is_null() || h.b_z.is_null() ||
+			h.b_p.is_null() || h.b_ap.is_null() || h.b_scalars.is_null()) {
+		free_cg3_state(h);
+		return CgPcg3Handle();
+	}
+
+	// cg_pcg3 bind masks match cg_pcg's exactly — the entry-name → binding
+	// reference mapping is identical between the scalar and float3
+	// variants. Only the underlying buffer SIZES differ.
+	static constexpr uint32_t bind_mask_init           = 0b0000'0011'1111'1111u;
+	static constexpr uint32_t bind_mask_spmv_p_to_ap   = 0b0000'0110'0000'1111u;
+	static constexpr uint32_t bind_mask_dot_p_ap       = 0b0000'1110'0000'0001u;
+	static constexpr uint32_t bind_mask_alpha_update   = 0b0000'1000'0000'0000u;
+	static constexpr uint32_t bind_mask_x_axpy_p       = 0b0000'1010'0100'0001u;
+	static constexpr uint32_t bind_mask_r_axpy_neg_ap  = 0b0000'1100'1000'0001u;
+	static constexpr uint32_t bind_mask_jacobi_z       = 0b0000'0001'1001'0001u;
+	static constexpr uint32_t bind_mask_dot_r_z        = 0b0000'1001'1000'0001u;
+	static constexpr uint32_t bind_mask_beta_update    = 0b0000'1000'0000'0000u;
+	static constexpr uint32_t bind_mask_p_update       = 0b0000'1011'0000'0001u;
+	static constexpr uint32_t bind_mask_check_residual = 0b0000'1000'1000'0001u;
+	const uint32_t bind_masks[11] = {
+		bind_mask_init, bind_mask_spmv_p_to_ap, bind_mask_dot_p_ap,
+		bind_mask_alpha_update, bind_mask_x_axpy_p,
+		bind_mask_r_axpy_neg_ap, bind_mask_jacobi_z, bind_mask_dot_r_z,
+		bind_mask_beta_update, bind_mask_p_update, bind_mask_check_residual,
+	};
+	const RID bind_rids[12] = {
+		h.b_params, h.b_row_ptr, h.b_col_idx, h.b_values, h.b_diag_inv,
+		h.b_rhs, h.b_x, h.b_r, h.b_z, h.b_p, h.b_ap, h.b_scalars,
+	};
+	for (int k = 0; k < 11; ++k) {
+		Vector<RenderingDevice::Uniform> uniforms;
+		const uint32_t mask = bind_masks[k];
+		for (int b = 0; b < 12; ++b) {
+			if (!(mask & (1u << b))) continue;
+			RenderingDevice::Uniform u;
+			u.uniform_type = (b == 0)
+					? RenderingDevice::UNIFORM_TYPE_UNIFORM_BUFFER
+					: RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER;
+			u.binding = uint32_t(b);
+			u.append_id(bind_rids[b]);
+			uniforms.push_back(u);
+		}
+		const int kernel_id = KERNEL_CG3_INIT + k;
+		h.uniform_sets[k] = rd->uniform_set_create(uniforms, shader[kernel_id], 0);
+		if (h.uniform_sets[k].is_null()) {
+			ERR_PRINT("cassie_slang_gpu: uniform_set_create failed for cg3 kernel " + itos(k));
+			free_cg3_state(h);
+			return CgPcg3Handle();
+		}
+	}
+
+	h.rows = p_rows;
+	h.nnz = p_nnz;
+	return h;
+}
+
+void CassieSlangGpu::free_cg3_state(CgPcg3Handle &r_handle) {
+	if (rd == nullptr) return;
+	for (int i = 0; i < 11; ++i) {
+		if (r_handle.uniform_sets[i].is_valid()) {
+			rd->free_rid(r_handle.uniform_sets[i]);
+		}
+	}
+	const RID rids[] = {
+		r_handle.b_scalars, r_handle.b_ap, r_handle.b_p,
+		r_handle.b_z, r_handle.b_r, r_handle.b_x, r_handle.b_rhs,
+		r_handle.b_diag_inv, r_handle.b_values, r_handle.b_col_idx,
+		r_handle.b_row_ptr, r_handle.b_params,
+	};
+	for (RID rid : rids) {
+		if (rid.is_valid()) rd->free_rid(rid);
+	}
+	r_handle = CgPcg3Handle();
+}
+
+// Helper used by both jacobi3 and mas3 solve paths.
+// Uploads initial x (float3 packed to float[4]), zeroes the residual
+// scalar, then dispatches the CG3 init entry. The caller drives the
+// per-iter loop afterwards.
+namespace {
+
+void _upload_packed_float3(RenderingDevice *rd, RID buffer,
+		const float *p_xyz, int rows) {
+	Vector<uint8_t> packed;
+	packed.resize(int(rows * 4 * sizeof(float)));
+	float *dst = reinterpret_cast<float *>(packed.ptrw());
+	for (int i = 0; i < rows; ++i) {
+		dst[i * 4 + 0] = p_xyz[i * 3 + 0];
+		dst[i * 4 + 1] = p_xyz[i * 3 + 1];
+		dst[i * 4 + 2] = p_xyz[i * 3 + 2];
+		dst[i * 4 + 3] = 0.0f;
+	}
+	rd->buffer_update(buffer, 0, packed.size(), packed.ptr());
+}
+
+void _download_packed_float3(RenderingDevice *rd, RID buffer,
+		float *r_xyz, int rows) {
+	Vector<uint8_t> back = rd->buffer_get_data(buffer);
+	const float *src = reinterpret_cast<const float *>(back.ptr());
+	for (int i = 0; i < rows; ++i) {
+		r_xyz[i * 3 + 0] = src[i * 4 + 0];
+		r_xyz[i * 3 + 1] = src[i * 4 + 1];
+		r_xyz[i * 3 + 2] = src[i * 4 + 2];
+	}
+}
+
+} // namespace
+
+bool CassieSlangGpu::solve_sparse_gpu_jacobi3(const CgPcg3Handle &p_handle,
+		const float *p_x_initial, int p_max_iter, float *r_x_out,
+		float *r_residual) {
+	if (rd == nullptr || !p_handle.is_valid() || p_max_iter < 1) {
+		return false;
+	}
+	const int rows = p_handle.rows;
+	_upload_packed_float3(rd, p_handle.b_x, p_x_initial, rows);
+
+	const float zero_pair[2] = { 0.0f, 0.0f };
+	rd->buffer_update(p_handle.b_scalars, uint32_t(8 * sizeof(float)),
+			sizeof(zero_pair), zero_pair);
+
+	const uint32_t per_row_groups = uint32_t((rows + 255) / 256);
+	const uint32_t dot_groups = 1;
+
+	RenderingDevice::ComputeListID cl = rd->compute_list_begin();
+	auto cg3_dispatch = [&](int kernel_id, uint32_t groups) {
+		const int ub_idx = kernel_id - KERNEL_CG3_INIT;
+		rd->compute_list_bind_compute_pipeline(cl, pipeline[kernel_id]);
+		rd->compute_list_bind_uniform_set(cl, p_handle.uniform_sets[ub_idx], 0);
+		rd->compute_list_dispatch(cl, groups, 1, 1);
+	};
+
+	cg3_dispatch(KERNEL_CG3_INIT, per_row_groups);
+	rd->compute_list_add_barrier(cl);
+
+	for (int iter = 0; iter < p_max_iter; ++iter) {
+		cg3_dispatch(KERNEL_CG3_SPMV_P_TO_AP, per_row_groups);
+		rd->compute_list_add_barrier(cl);
+		cg3_dispatch(KERNEL_CG3_DOT_P_AP, dot_groups);
+		rd->compute_list_add_barrier(cl);
+		cg3_dispatch(KERNEL_CG3_ALPHA_UPDATE, 1);
+		rd->compute_list_add_barrier(cl);
+		cg3_dispatch(KERNEL_CG3_X_AXPY_P, per_row_groups);
+		cg3_dispatch(KERNEL_CG3_R_AXPY_NEG_AP, per_row_groups);
+		rd->compute_list_add_barrier(cl);
+		cg3_dispatch(KERNEL_CG3_JACOBI_Z, per_row_groups);
+		rd->compute_list_add_barrier(cl);
+		cg3_dispatch(KERNEL_CG3_DOT_R_Z, dot_groups);
+		rd->compute_list_add_barrier(cl);
+		cg3_dispatch(KERNEL_CG3_BETA_UPDATE, 1);
+		rd->compute_list_add_barrier(cl);
+		cg3_dispatch(KERNEL_CG3_P_UPDATE, per_row_groups);
+		rd->compute_list_add_barrier(cl);
+	}
+	cg3_dispatch(KERNEL_CG3_CHECK_RESIDUAL, dot_groups);
+	rd->compute_list_add_barrier(cl);
+
+	rd->compute_list_end();
+	rd->submit();
+	rd->sync();
+
+	_download_packed_float3(rd, p_handle.b_x, r_x_out, rows);
+	if (r_residual) {
+		Vector<uint8_t> scalars_back = rd->buffer_get_data(p_handle.b_scalars);
+		const float *sc = reinterpret_cast<const float *>(scalars_back.ptr());
+		*r_residual = sc[9];
+	}
+	return true;
+}
+
+bool CassieSlangGpu::solve_sparse_gpu_mas3(const CgPcg3Handle &p_handle,
+		const float *p_x_initial, int p_max_iter,
+		MasApplyFn p_mas_apply, void *p_user_data,
+		float *r_x_out, float *r_residual) {
+	if (rd == nullptr || !p_handle.is_valid() || p_max_iter < 1 ||
+			p_mas_apply == nullptr) {
+		return false;
+	}
+	const int rows = p_handle.rows;
+	_upload_packed_float3(rd, p_handle.b_x, p_x_initial, rows);
+
+	const float zero_pair[2] = { 0.0f, 0.0f };
+	rd->buffer_update(p_handle.b_scalars, uint32_t(8 * sizeof(float)),
+			sizeof(zero_pair), zero_pair);
+
+	const uint32_t per_row_groups = uint32_t((rows + 255) / 256);
+	const uint32_t dot_groups = 1;
+
+	auto cg3_dispatch_one = [&](int kernel_id, uint32_t groups) {
+		const int ub_idx = kernel_id - KERNEL_CG3_INIT;
+		RenderingDevice::ComputeListID cl = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(cl, pipeline[kernel_id]);
+		rd->compute_list_bind_uniform_set(cl, p_handle.uniform_sets[ub_idx], 0);
+		rd->compute_list_dispatch(cl, groups, 1, 1);
+		rd->compute_list_end();
+		rd->submit();
+		rd->sync();
+	};
+	auto cg3_chunk = [&](const std::initializer_list<std::pair<int, uint32_t>> ops) {
+		RenderingDevice::ComputeListID cl = rd->compute_list_begin();
+		bool first = true;
+		for (const auto &op : ops) {
+			if (!first) rd->compute_list_add_barrier(cl);
+			first = false;
+			const int ub_idx = op.first - KERNEL_CG3_INIT;
+			rd->compute_list_bind_compute_pipeline(cl, pipeline[op.first]);
+			rd->compute_list_bind_uniform_set(cl, p_handle.uniform_sets[ub_idx], 0);
+			rd->compute_list_dispatch(cl, op.second, 1, 1);
+		}
+		rd->compute_list_end();
+		rd->submit();
+		rd->sync();
+	};
+
+	// init: r = b - A·x_initial; z = M⁻¹r via jacobi (we'll overwrite z
+	// via the MAS apply); p = z. The init kernel computes z with the
+	// scalar Jacobi diag_inv; we replace z immediately after via MAS.
+	cg3_chunk({ { KERNEL_CG3_INIT, per_row_groups } });
+
+	// Apply MAS to obtain proper z from r at iter 0. Download r → CPU
+	// → apply MAS → upload z. NOT efficient; the bridge across two
+	// separate RenderingDevice instances (cassie_slang_gpu and
+	// cassie_mas_gpu each create their own local RD) requires CPU
+	// roundtrip per MAS apply. The bench measures this honestly —
+	// production deform integration (Row 12) shares one RD instance.
+	LocalVector<float> r_host;
+	r_host.resize(rows * 3);
+	LocalVector<float> z_host;
+	z_host.resize(rows * 3);
+	_download_packed_float3(rd, p_handle.b_r, r_host.ptr(), rows);
+	if (!p_mas_apply(p_user_data, r_host.ptr(), z_host.ptr(), rows * 3)) {
+		return false;
+	}
+	_upload_packed_float3(rd, p_handle.b_z, z_host.ptr(), rows);
+	// p = z (re-run init's z assignment, but for p only — saxpby with
+	// alpha=1, beta=0 would be cleaner; simpler here to re-upload as
+	// the same packed bytes).
+	_upload_packed_float3(rd, p_handle.b_p, z_host.ptr(), rows);
+	// rz_old = r · z. Run dot_r_z to populate scalars[6..7], then
+	// roll into scalars[0..1] via beta_update — but rz_old is needed
+	// as scalars[0..1] BEFORE the first iter. Just dispatch dot_r_z
+	// targeting [0..1] by patching scalars after read.
+	cg3_chunk({ { KERNEL_CG3_DOT_R_Z, dot_groups } });
+	// dot_r_z writes scalars[6..7]; copy to scalars[0..1] via download/upload.
+	Vector<uint8_t> sc = rd->buffer_get_data(p_handle.b_scalars);
+	const float *sc_r = reinterpret_cast<const float *>(sc.ptr());
+	const float rz_init[2] = { sc_r[6], sc_r[7] };
+	rd->buffer_update(p_handle.b_scalars, 0, sizeof(rz_init), rz_init);
+
+	for (int iter = 0; iter < p_max_iter; ++iter) {
+		cg3_chunk({
+			{ KERNEL_CG3_SPMV_P_TO_AP, per_row_groups },
+			{ KERNEL_CG3_DOT_P_AP, dot_groups },
+			{ KERNEL_CG3_ALPHA_UPDATE, 1 },
+			{ KERNEL_CG3_X_AXPY_P, per_row_groups },
+			{ KERNEL_CG3_R_AXPY_NEG_AP, per_row_groups },
+		});
+		// MAS apply: z = M_MAS⁻¹ r. CPU roundtrip per iter — see note
+		// above. The bench captures the real cost.
+		_download_packed_float3(rd, p_handle.b_r, r_host.ptr(), rows);
+		if (!p_mas_apply(p_user_data, r_host.ptr(), z_host.ptr(), rows * 3)) {
+			return false;
+		}
+		_upload_packed_float3(rd, p_handle.b_z, z_host.ptr(), rows);
+
+		cg3_chunk({
+			{ KERNEL_CG3_DOT_R_Z, dot_groups },
+			{ KERNEL_CG3_BETA_UPDATE, 1 },
+			{ KERNEL_CG3_P_UPDATE, per_row_groups },
+		});
+	}
+	cg3_dispatch_one(KERNEL_CG3_CHECK_RESIDUAL, dot_groups);
+
+	_download_packed_float3(rd, p_handle.b_x, r_x_out, rows);
+	if (r_residual) {
+		Vector<uint8_t> scalars_back = rd->buffer_get_data(p_handle.b_scalars);
+		const float *sc2 = reinterpret_cast<const float *>(scalars_back.ptr());
+		*r_residual = sc2[9];
 	}
 	return true;
 }
