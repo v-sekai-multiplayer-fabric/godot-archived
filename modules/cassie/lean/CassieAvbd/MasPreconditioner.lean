@@ -135,7 +135,12 @@ private def globals : List SlangBinding :=
   -- supernode candidate of σ verts; bit b set iff verts {lane=b} and
   -- {b's row-leader} share an L_II edge). Written by mas_build_connect_mask,
   -- read by mas_aggregation.
-  , ⟨"connect_mask",   .rwBuf uintTy,              Semantic.none, some 17, some 0, .qIn⟩ ]
+  , ⟨"connect_mask",   .rwBuf uintTy,              Semantic.none, some 17, some 0, .qIn⟩
+  -- Per-domain dense σ×σ scratch written by mas_assemble_submatrix and
+  -- read by mas_gj_invert. σ² floats per domain, contiguous in row-major
+  -- order. The two-kernel split lets us debug assembly independently of
+  -- inversion; the orchestrator dispatches assembly first, then GJ.
+  , ⟨"dense_workspace", .rwBuf floatTy,             Semantic.none, some 18, some 0, .qIn⟩ ]
 
 /-- Per-domain SymMV apply — packed lower-tri + groupshared input cache.
 
@@ -467,6 +472,161 @@ private def aggregationEntry : SlangFunctionDecl :=
           (.call "int" [.bin "/" (.var "i") (.var "sigma")])
       , .ret none ] }
 
+/-- Assemble per-domain σ×σ vertex-Hessian sub-matrix from L_II.
+    Paper §6.2 Algorithm 1 step 1. One workgroup per domain (σ threads).
+
+    Each lane writes one row of the dense σ×σ block to dense_workspace.
+    The lane's "row vertex" is the interior vert at sorted slot
+    domain*σ + lane (resolved via sorted_idx). For each column c in
+    [0, σ), the lane finds the column vertex (domain*σ + c), then
+    scans its own CSR row to locate the matching colIdx entry. If
+    present, writes values[k]; otherwise writes 0.
+
+    Output layout: dense_workspace[domain * σ² + lane * σ + col].
+    Row-major, σ² floats per domain. mas_gj_invert reads this. -/
+private def assembleSubmatrixEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 32 1 1]
+  , name   := "mas_assemble_submatrix"
+  , params :=
+      [ ⟨"gid", .vec .uint 3, .svGroupId,       none, none, .qIn⟩
+      , ⟨"tid", .vec .uint 3, .svGroupThreadId, none, none, .qIn⟩ ]
+  , body   :=
+      [ .declInit uintTy "domain" (.member (.var "gid") "x")
+      , .declInit uintTy "lane"   (.member (.var "tid") "x")
+      , .declInit uintTy "sigma"  (.member (.var "params") "domain_size")
+      , .declInit uintTy "slot"
+          (.bin "+" (.bin "*" (.var "domain") (.var "sigma")) (.var "lane"))
+      , .ifNoElse (.bin ">=" (.var "slot") (.member (.var "params") "ni"))
+          [ .ret none ]
+      -- Resolve this lane's row vertex (the L_II row to scan).
+      , .declInit uintTy "row_vert"
+          (.call "uint" [.index (.var "sorted_idx") (.var "slot")])
+      , .declInit uintTy "rs"
+          (.call "uint" [.index (.var "rowPtr") (.var "row_vert")])
+      , .declInit uintTy "re"
+          (.call "uint" [.index (.var "rowPtr")
+            (.bin "+" (.var "row_vert") (.litUint 1))])
+      -- Per-domain row base in dense_workspace.
+      , .declInit uintTy "row_base"
+          (.bin "+"
+            (.bin "*" (.var "domain")
+              (.bin "*" (.var "sigma") (.var "sigma")))
+            (.bin "*" (.var "lane") (.var "sigma")))
+      -- For each column c in this domain, scan the lane's CSR row for
+      -- a match against the column vertex. Initialize to 0.
+      , .forCount "c" (.litUint 0) (.var "sigma")
+          [ .declInit uintTy "col_slot"
+              (.bin "+" (.bin "*" (.var "domain") (.var "sigma"))
+                        (.var "c"))
+          , .declInit uintTy "col_vert"
+              (.ternary (.bin "<" (.var "col_slot")
+                          (.member (.var "params") "ni"))
+                (.call "uint" [.index (.var "sorted_idx") (.var "col_slot")])
+                (.litUint 0))
+          , .declInit floatTy "val" (.litFloat 0.0)
+          , .forCount "k" (.var "rs") (.var "re")
+              [ .declInit uintTy "csr_col"
+                  (.call "uint" [.index (.var "colIdx") (.var "k")])
+              , .ifNoElse (.bin "==" (.var "csr_col") (.var "col_vert"))
+                  [ .assign (.var "val") (.index (.var "values") (.var "k")) ] ]
+          , .assign (.index (.var "dense_workspace")
+                      (.bin "+" (.var "row_base") (.var "c")))
+              (.var "val") ]
+      , .ret none ] }
+
+/-- Gauss-Jordan invert the per-domain σ×σ dense sub-matrix and write
+    M⁻¹ in §7.1 packed lower-triangular form. Paper §6.2 Algorithm 1
+    steps 2-3 combined. One workgroup per domain (σ threads).
+
+    Algorithm: load dense_workspace into [A | I] augmented (σ × 2σ) in
+    groupshared. For each pivot k = 0..σ-1:
+      - Lane k normalizes row k (divides by A[k][k] in both halves)
+      - Barrier
+      - All other lanes eliminate column k from their own row
+      - Barrier
+    After elimination, A is identity and the right half holds A⁻¹.
+    Cooperative write: each lane stores its row's lower-triangular
+    columns to m_inv_packed (paper §7.1 fig. 11 layout).
+
+    Groupshared budget: 32 × 64 = 2048 floats = 8 KB. Well within
+    Vulkan's per-workgroup limit. Per-pivot work: 2 barriers × 32
+    pivots = 64 barriers. Heavy but acceptable at bind time. -/
+private def gjInvertEntry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 32 1 1]
+  , name   := "mas_gj_invert"
+  , params :=
+      [ ⟨"gid", .vec .uint 3, .svGroupId,       none, none, .qIn⟩
+      , ⟨"tid", .vec .uint 3, .svGroupThreadId, none, none, .qIn⟩ ]
+  , body   :=
+      [ .declInit uintTy "domain" (.member (.var "gid") "x")
+      , .declInit uintTy "lane"   (.member (.var "tid") "x")
+      , .declInit uintTy "sigma"  (.member (.var "params") "domain_size")
+      , .declInit uintTy "two_sigma"
+          (.bin "*" (.var "sigma") (.litUint 2))
+      -- Per-domain row base in dense_workspace (input).
+      , .declInit uintTy "row_base"
+          (.bin "+"
+            (.bin "*" (.var "domain")
+              (.bin "*" (.var "sigma") (.var "sigma")))
+            (.bin "*" (.var "lane") (.var "sigma")))
+      -- Cooperative load: lane writes its own row into A_aug. Left
+      -- half = A from dense_workspace; right half = identity (1 at
+      -- column == lane, 0 elsewhere).
+      , .forCount "c" (.litUint 0) (.var "sigma")
+          [ .assign (.index (.index (.var "A_aug") (.var "lane")) (.var "c"))
+              (.index (.var "dense_workspace")
+                (.bin "+" (.var "row_base") (.var "c"))) ]
+      , .forCount "c" (.litUint 0) (.var "sigma")
+          [ .assign (.index (.index (.var "A_aug") (.var "lane"))
+                      (.bin "+" (.var "sigma") (.var "c")))
+              (.ternary (.bin "==" (.var "c") (.var "lane"))
+                (.litFloat 1.0) (.litFloat 0.0)) ]
+      , .expr (.call "GroupMemoryBarrierWithGroupSync" [])
+      -- Gauss-Jordan: for each pivot k, normalize row k then eliminate
+      -- column k from every other row. Two barriers per pivot.
+      , .forCount "k" (.litUint 0) (.var "sigma")
+          [ .ifNoElse (.bin "==" (.var "lane") (.var "k"))
+              [ .declInit floatTy "pivot_inv"
+                  (.bin "/" (.litFloat 1.0)
+                    (.index (.index (.var "A_aug") (.var "k"))
+                            (.var "k")))
+              , .forCount "j" (.litUint 0) (.var "two_sigma")
+                  [ .assign (.index (.index (.var "A_aug") (.var "k"))
+                              (.var "j"))
+                      (.bin "*" (.index (.index (.var "A_aug") (.var "k"))
+                                  (.var "j"))
+                                (.var "pivot_inv")) ] ]
+          , .expr (.call "GroupMemoryBarrierWithGroupSync" [])
+          , .ifNoElse (.bin "!=" (.var "lane") (.var "k"))
+              [ .declInit floatTy "factor"
+                  (.index (.index (.var "A_aug") (.var "lane"))
+                          (.var "k"))
+              , .forCount "j" (.litUint 0) (.var "two_sigma")
+                  [ .assign (.index (.index (.var "A_aug") (.var "lane"))
+                              (.var "j"))
+                      (.bin "-" (.index (.index (.var "A_aug") (.var "lane"))
+                                  (.var "j"))
+                                (.bin "*" (.var "factor")
+                                  (.index (.index (.var "A_aug") (.var "k"))
+                                          (.var "j")))) ] ]
+          , .expr (.call "GroupMemoryBarrierWithGroupSync" []) ]
+      -- Packed write: lane stores its row's lower triangle (cols
+      -- 0..lane) to m_inv_packed. Triangular row offset = lane(lane+1)/2.
+      , .declInit uintTy "domain_packed_base"
+          (.index (.var "domain_offsets") (.var "domain"))
+      , .declInit uintTy "tri_row_base"
+          (.bin "+" (.var "domain_packed_base")
+            (.bin ">>"
+              (.bin "*" (.var "lane")
+                (.bin "+" (.var "lane") (.litUint 1)))
+              (.litUint 1)))
+      , .forCount "c" (.litUint 0) (.bin "+" (.var "lane") (.litUint 1))
+          [ .assign (.index (.var "m_inv_packed")
+                      (.bin "+" (.var "tri_row_base") (.var "c")))
+              (.index (.index (.var "A_aug") (.var "lane"))
+                (.bin "+" (.var "sigma") (.var "c"))) ]
+      , .ret none ] }
+
 /-- Coarsen r_input down all levels into r_per_level via the
     bind-time-inverted coarse map. Deferred-reduction layout per the
     plan's locked decision: no atomic float adds.
@@ -575,12 +735,18 @@ def shader : SlangShaderModule :=
       -- to match numthreads(32, 1, 1) of mas_per_domain_solve.
       [ { name := "s_rx", elemType := floatTy, dims := [32] }
       , { name := "s_ry", elemType := floatTy, dims := [32] }
-      , { name := "s_rz", elemType := floatTy, dims := [32] } ]
+      , { name := "s_rz", elemType := floatTy, dims := [32] }
+      -- Augmented [A | I] σ×2σ workspace for mas_gj_invert. 32×64 =
+      -- 2048 floats = 8 KB. Reused across workgroups (each domain
+      -- gets its own workgroup, so no race).
+      , { name := "A_aug", elemType := floatTy, dims := [32, 64] } ]
   , globals   := globals
   , functions :=
       [ mortonComputeEntry
       , buildConnectMaskEntry
       , aggregationEntry
+      , assembleSubmatrixEntry
+      , gjInvertEntry
       , coarsenResidualEntry
       , perDomainSolveEntry
       , sumLevelsEntry ] }
@@ -594,8 +760,9 @@ def shader : SlangShaderModule :=
 
 example : shader.entryPointNames =
     [ "mas_morton_compute", "mas_build_connect_mask", "mas_aggregation"
+    , "mas_assemble_submatrix", "mas_gj_invert"
     , "mas_coarsen_residual", "mas_per_domain_solve", "mas_sum_levels" ] := by
   native_decide
-example : shader.entryPoints.length = 6 := by native_decide
+example : shader.entryPoints.length = 8 := by native_decide
 
 end CassieAvbd.MasPreconditioner

@@ -58,7 +58,8 @@ private def globals : List SlangBinding :=
   , ⟨"coarse_indices", .roBuf (.scalar .int),      Semantic.none, some 14, some 0, .qIn⟩
   , ⟨"level_sizes",    .roBuf uintTy,              Semantic.none, some 15, some 0, .qIn⟩
   , ⟨"positions",      .roBuf float3Ty,            Semantic.none, some 16, some 0, .qIn⟩
-  , ⟨"connect_mask",   .rwBuf uintTy,              Semantic.none, some 17, some 0, .qIn⟩ ]
+  , ⟨"connect_mask",   .rwBuf uintTy,              Semantic.none, some 17, some 0, .qIn⟩
+  , ⟨"dense_workspace", .rwBuf floatTy,             Semantic.none, some 18, some 0, .qIn⟩ ]
 
 /-- Byte-equal to MasPreconditioner.coarsenResidualEntry. -/
 private def coarsenResidualEntry : SlangFunctionDecl :=
