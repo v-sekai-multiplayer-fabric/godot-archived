@@ -58,15 +58,27 @@ structure KernelPair where
 /-- Multi-entry-point shader module. The codegen emits a single
     `<name>.slang` source, then runs `slangc -entry <e> -target spirv`
     for each `e` in `shader.entryPointNames` to produce
-    `<name>.<e>.spv`. Ubershaders skip the CPU codegen pass — the
-    single-entry kernels under `kernels` cover the CPU path. -/
+    `<name>.<e>.spv`.
+
+    When `cpuShader = some m`, the codegen also emits `<name>.cpu.slang`
+    + per-entry `<name>.<entry>.cpu.cpp` from `m` — the CPU-target
+    output is the production reference implementation. Used by
+    ubershaders whose algorithm wants single-source CPU + GPU
+    verifiability (e.g. the Wu/Wang/Wang 2022 MAS preconditioner port).
+
+    `cpuShader` is left `none` for ubershaders whose entries use
+    `groupshared` + `GroupMemoryBarrierWithGroupSync` — slangc's CPU
+    backend can't lower those (E36107). For those modules a sibling
+    CPU module (analogous to `DotReduceSerial` for `DotReduce`) must
+    be provided explicitly. -/
 structure UbershaderModule where
-  name   : String
-  shader : SlangShaderModule
+  name      : String
+  shader    : SlangShaderModule
+  cpuShader : Option SlangShaderModule := none
 
 /-- Ubershader inventory. -/
 def ubershaders : List UbershaderModule :=
-  [ ⟨"cg_pcg", CgUbershader.shader⟩ ]
+  [ ⟨"cg_pcg", CgUbershader.shader, none⟩ ]
 
 /-- The CASSIE-relevant subset. -/
 def kernels : List KernelPair :=
@@ -106,16 +118,18 @@ private def runSlangc (input : System.FilePath) (output : System.FilePath)
     IO.eprintln s!"  [slangc stderr] {result.stderr.trim}"
   return UInt32.ofNat result.exitCode.toNat
 
-/-- Multi-entry variant: `slangc <input> -entry <entry> -target spirv
+/-- Multi-entry variant: `slangc <input> -entry <entry> -target <target>
     -o <output>`. Single .slang source can declare multiple
     `[shader("compute")]` functions; slangc compiles only the named
     entry when `-entry` is supplied. Used by the ubershader pipeline
-    to fan a single Lean module into N per-entry .spv blobs. -/
+    to fan a single Lean module into N per-entry blobs at either the
+    spirv or cpp target. -/
 private def runSlangcEntry (input : System.FilePath) (entry : String)
-    (output : System.FilePath) : IO UInt32 := do
+    (output : System.FilePath) (target : String := "spirv") :
+    IO UInt32 := do
   let result ← IO.Process.output {
     cmd := "slangc"
-    args := #[input.toString, "-entry", entry, "-target", "spirv",
+    args := #[input.toString, "-entry", entry, "-target", target,
               "-o", output.toString]
   }
   if result.stdout.length > 0 then
@@ -251,11 +265,16 @@ def main (args : List String) : IO UInt32 := do
 
   -- Multi-entry-point ubershader pass: emit <name>.slang once, then
   -- run slangc -entry <e> -target spirv for each e in entryPointNames,
-  -- producing <name>.<e>.spv per entry.
+  -- producing <name>.<e>.spv per entry. When cpuShader is provided,
+  -- also emit <name>.cpu.slang and per-entry <name>.<e>.cpu.cpp so the
+  -- module has both GPU and CPU production implementations from one
+  -- Lean source — used by MAS preconditioner verification.
   let mut ubershader_entries := 0
   let mut ubershader_compiled := 0
   let mut ubershader_failed := 0
-  for ⟨name, shader⟩ in CassieAvbd.Codegen.ubershaders do
+  let mut ubershader_cpu_compiled := 0
+  let mut ubershader_cpu_failed := 0
+  for ⟨name, shader, cpuShader?⟩ in CassieAvbd.Codegen.ubershaders do
     let slangPath := outDir / (name ++ ".slang")
     IO.FS.writeFile slangPath (LeanSlang.emit shader ++ "\n")
     IO.println s!"emit  {slangPath}"
@@ -270,10 +289,33 @@ def main (args : List String) : IO UInt32 := do
       else
         IO.eprintln s!"FAIL  {slangPath} -entry {entry} → spv (slangc exit {rc})"
         ubershader_failed := ubershader_failed + 1
+    -- CPU pass (if cpuShader provided): one cpu.slang per ubershader,
+    -- one cpu.cpp per entry. Each emitted .cpu.cpp is postprocessed the
+    -- same way single-kernel CPU outputs are (prelude rewrite + symbol
+    -- namespacing) — see postProcessCpu doc.
+    match cpuShader? with
+    | none => pure ()
+    | some cpu =>
+      let cpuSlangPath := outDir / (name ++ ".cpu.slang")
+      IO.FS.writeFile cpuSlangPath (LeanSlang.emit cpu ++ "\n")
+      IO.println s!"emit  {cpuSlangPath}"
+      emitted := emitted + 1
+      for entry in cpu.entryPointNames do
+        let cppPath := outDir / (name ++ "." ++ entry ++ ".cpu.cpp")
+        let rc ← runSlangcEntry cpuSlangPath entry cppPath "cpp"
+        if rc == 0 then
+          postProcessCpu cppPath (name ++ "_" ++ entry)
+          IO.println s!"cpp   {cppPath}"
+          ubershader_cpu_compiled := ubershader_cpu_compiled + 1
+        else
+          IO.eprintln s!"FAIL  {cpuSlangPath} -entry {entry} → cpp (slangc exit {rc})"
+          ubershader_cpu_failed := ubershader_cpu_failed + 1
 
   IO.println s!""
   IO.println s!"emitted {emitted} Slang sources"
   IO.println s!"  SPIR-V: {spv_compiled} compiled, {spv_failed} failed"
   IO.println s!"  C++   : {cpp_compiled} compiled, {cpp_failed} failed"
-  IO.println s!"  ubershader entries: {ubershader_compiled} compiled, {ubershader_failed} failed"
-  return if spv_failed == 0 && cpp_failed == 0 && ubershader_failed == 0 then 0 else 1
+  IO.println s!"  ubershader entries (GPU): {ubershader_compiled} compiled, {ubershader_failed} failed"
+  IO.println s!"  ubershader entries (CPU): {ubershader_cpu_compiled} compiled, {ubershader_cpu_failed} failed"
+  return if spv_failed == 0 && cpp_failed == 0 && ubershader_failed == 0
+           && ubershader_cpu_failed == 0 then 0 else 1
