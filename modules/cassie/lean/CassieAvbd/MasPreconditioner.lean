@@ -103,20 +103,31 @@ private def globals : List SlangBinding :=
   , ⟨"r_input",        .roBuf float3Ty,            Semantic.none, some 11, some 0, .qIn⟩
   , ⟨"z_output",       .rwBuf float3Ty,            Semantic.none, some 12, some 0, .qIn⟩ ]
 
-/-- Per-domain SymMV apply — workgroup-shape probe.
+/-- Per-domain SymMV apply — naive dense step.
 
     Paper §7.1 dispatches one warp (σ = 32 threads) per domain. Each
     workgroup processes σ verts; the domain index comes from
     `svGroupId.x`, the per-vert thread index from `svGroupThreadId.x`.
 
-    This probe uses IDENTITY transformation (z = r) as the body to
-    validate the dispatch shape end-to-end before tackling the §7.1
-    three-pass packed SymMV. If this compiles + dispatches at the
-    expected ~187-workgroup shape (n ≈ 6k / σ = 32), the
-    architectural foundation is sound.
+    This step replaces the previous identity probe with a NAIVE DENSE
+    matrix-vector product (no symmetry exploitation, no packed
+    layout). Each thread reads its row of the σ×σ scalar sub-matrix
+    from m_inv_packed, does σ multiply-adds against r_input, writes
+    one output element. Validates that:
+      - groupshared-less matrix arithmetic works
+      - per-row reads from the same flat buffer don't race
+      - float3 = scalar × float3 accumulation lowers cleanly
 
-    Subsequent commits replace the identity body with the packed
-    SymMV — the dispatch shape stays the same. -/
+    Storage layout (this step, matches paper's scalar-block special
+    case): m_inv_packed[domain * σ * σ + row * σ + col]. Each
+    thread's row is σ consecutive scalars. Pretends the 3×3 vertex-
+    Hessian block is λ·I — true for our cotangent Laplacian's
+    cross-axis decoupling. The full 3×3 block + §7.1 packed
+    triangular layout lands in subsequent commits.
+
+    Per-domain cost (this step): σ × σ = 1024 fmads + 1 fma3 per
+    thread × σ threads = 1024 mads per workgroup. ~187 workgroups for
+    n = 5,989 → ~190K mads per apply, comfortably bandwidth-bound. -/
 private def perDomainSolveEntry : SlangFunctionDecl :=
   { attrs  := [.shaderCompute, .numthreads 32 1 1]
   , name   := "mas_per_domain_solve"
@@ -124,19 +135,41 @@ private def perDomainSolveEntry : SlangFunctionDecl :=
       [ ⟨"gid", .vec .uint 3, .svGroupId,       none, none, .qIn⟩
       , ⟨"tid", .vec .uint 3, .svGroupThreadId, none, none, .qIn⟩ ]
   , body   :=
-      [ .declInit uintTy "domain"  (.member (.var "gid") "x")
-      , .declInit uintTy "lane"    (.member (.var "tid") "x")
+      [ .declInit uintTy "domain" (.member (.var "gid") "x")
+      , .declInit uintTy "lane"   (.member (.var "tid") "x")
+      , .declInit uintTy "sigma"  (.member (.var "params") "domain_size")
       , .declInit uintTy "vert"
-          (.bin "+"
-            (.bin "*" (.var "domain") (.member (.var "params") "domain_size"))
-            (.var "lane"))
+          (.bin "+" (.bin "*" (.var "domain") (.var "sigma")) (.var "lane"))
       , .ifNoElse (.bin ">=" (.var "vert") (.member (.var "params") "ni"))
           [ .ret none ]
-      -- Identity probe: z = r. Replaces with §7.1 three-pass packed
-      -- SymMV in a follow-up commit once the dispatch shape is
-      -- validated end-to-end.
-      , .declInit float3Ty "ri" (.index (.var "r_input") (.var "vert"))
-      , .assign (.index (.var "z_output") (.var "vert")) (.var "ri")
+      -- Base offset of this domain's σ×σ scalar sub-matrix in
+      -- m_inv_packed. row_base advances by σ per thread row.
+      , .declInit uintTy "domain_base"
+          (.bin "*" (.var "domain") (.bin "*" (.var "sigma") (.var "sigma")))
+      , .declInit uintTy "row_base"
+          (.bin "+" (.var "domain_base") (.bin "*" (.var "lane") (.var "sigma")))
+      -- Accumulator: this thread's float3 output.
+      , .declInit floatTy "acc_x" (.litFloat 0.0)
+      , .declInit floatTy "acc_y" (.litFloat 0.0)
+      , .declInit floatTy "acc_z" (.litFloat 0.0)
+      -- Inner loop over σ columns. Each iter: m × r where m is scalar,
+      -- r is float3. acc_{x,y,z} += m * ri.{x,y,z}. Component-wise per
+      -- the DSL convention (AttachmentForceAl pattern).
+      , .forCount "j" (.litUint 0) (.var "sigma")
+          [ .declInit floatTy "m"
+              (.index (.var "m_inv_packed")
+                (.bin "+" (.var "row_base") (.var "j")))
+          , .declInit uintTy "other_vert"
+              (.bin "+" (.bin "*" (.var "domain") (.var "sigma")) (.var "j"))
+          , .declInit float3Ty "ri" (.index (.var "r_input") (.var "other_vert"))
+          , .assign (.var "acc_x")
+              (.call "fma" [.var "m", .member (.var "ri") "x", .var "acc_x"])
+          , .assign (.var "acc_y")
+              (.call "fma" [.var "m", .member (.var "ri") "y", .var "acc_y"])
+          , .assign (.var "acc_z")
+              (.call "fma" [.var "m", .member (.var "ri") "z", .var "acc_z"]) ]
+      , .assign (.index (.var "z_output") (.var "vert"))
+          (.call "float3" [.var "acc_x", .var "acc_y", .var "acc_z"])
       , .ret none ] }
 
 def shader : SlangShaderModule :=
