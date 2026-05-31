@@ -212,8 +212,13 @@ TEST_CASE("[Cassie][ProfileMover] harmonic null-deform preserves vertex position
 	REQUIRE(out_verts.size() == patch->get_vertex_count());
 	for (int i = 0; i < out_verts.size(); ++i) {
 		const Vector3 rest = patch->get_vertex_position(i);
-		// Phase A — PCG tolerance × L_IB amplification ⇒ ~1e-7 floor.
-		CHECK_MESSAGE(out_verts[i].distance_to(rest) < 1e-7,
+		// Phase A — PCG tolerance × L_IB amplification was ~1e-7 with
+		// the all-double hand-rolled spmv. Track 5 follow-up swapped
+		// spmv to slangc-emitted SpmvDf32 (fp32 boundary, df32 internal
+		// accumulation), so the boundary narrowing raises the floor to
+		// ~1e-6 even though the per-row error is now ~7·ε² instead of
+		// ~7·ε. Tolerance bumped accordingly.
+		CHECK_MESSAGE(out_verts[i].distance_to(rest) < 1e-6,
 				vformat("vertex %d drifted: rest=%s, deformed=%s",
 						i, String(rest), String(out_verts[i])));
 	}
@@ -387,7 +392,11 @@ TEST_CASE("[Cassie][ProfileMover] cut-cell preserves null-deform identity (post-
 	const int source_vc = patch->get_vertex_count();
 	for (int i = 0; i < source_vc; ++i) {
 		const Vector3 rest = patch->get_vertex_position(i);
-		CHECK_MESSAGE(out_verts[i].distance_to(rest) < 1e-8,
+		// Slang-CPU spmv narrows double→float at the boundary so per-vertex
+		// drift is bounded by float32 mantissa amplified through L_IB.
+		// SpmvDf32 recovers in-kernel precision but the boundary narrowing
+		// itself loses ~1e-7 per value before the kernel even sees it.
+		CHECK_MESSAGE(out_verts[i].distance_to(rest) < 1e-6,
 				vformat("null deform original vertex %d drifted: rest=%s, deformed=%s",
 						i, String(rest), String(out_verts[i])));
 	}

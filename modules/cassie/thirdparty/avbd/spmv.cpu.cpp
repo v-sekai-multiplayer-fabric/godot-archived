@@ -4,6 +4,9 @@
 using namespace SLANG_PRELUDE_NAMESPACE;
 #endif
 
+#undef SLANG_PRELUDE_EXPORT
+#define SLANG_PRELUDE_EXPORT
+
 namespace cassie_slang_spmv {
 
 

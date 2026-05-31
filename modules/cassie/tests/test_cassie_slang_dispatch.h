@@ -15,6 +15,7 @@
 #pragma once
 
 #include "../src/solver/cassie_pcg.h"
+#include "../src/solver/slang_dispatch/saxpby_dispatch.h"
 
 #include "tests/test_macros.h"
 
@@ -71,6 +72,37 @@ TEST_CASE("[Cassie][SlangDispatch] spmv matches textbook reference on tridiag SP
 		CHECK_MESSAGE(diff < 1e-3,
 				vformat("spmv mismatch at row %d: ref=%f slang=%f diff=%e",
 						i, y_ref[i], y_slang[i], diff));
+	}
+}
+
+TEST_CASE("[Cassie][SlangDispatch] saxpby matches textbook reference fma") {
+	const int n = 300; // > 256 to exercise multi-workgroup dispatch
+	const float alpha = 0.7f;
+	const float beta = -1.3f;
+
+	LocalVector<float> x;
+	LocalVector<float> y;
+	LocalVector<float> dst_ref;
+	LocalVector<float> dst_slang;
+	x.resize(n);
+	y.resize(n);
+	dst_ref.resize(n);
+	dst_slang.resize(n);
+
+	for (int i = 0; i < n; ++i) {
+		x[i] = Math::sin(double(i) * 0.07) * 5.0;
+		y[i] = Math::cos(double(i) * 0.13) * 3.0;
+		dst_ref[i] = alpha * x[i] + beta * y[i];
+		dst_slang[i] = 0.0f; // overwritten by dispatch
+	}
+
+	cassie_slang_dispatch::saxpby(n, alpha, beta, x.ptr(), y.ptr(), dst_slang.ptr());
+
+	for (int i = 0; i < n; ++i) {
+		const float diff = Math::abs(dst_ref[i] - dst_slang[i]);
+		CHECK_MESSAGE(diff < 1e-5f,
+				vformat("saxpby mismatch at %d: ref=%f slang=%f diff=%e",
+						i, double(dst_ref[i]), double(dst_slang[i]), double(diff)));
 	}
 }
 

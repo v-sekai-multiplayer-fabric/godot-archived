@@ -108,6 +108,18 @@ private def runSlangc (input : System.FilePath) (output : System.FilePath)
          dispatch driver in cassie_pcg.cpp calls
          `cassie_slang_spmv::_main_0(...)` etc.
 
+      3. Suppress `SLANG_PRELUDE_EXPORT` (which expands to
+         `extern "C" __declspec(dllexport)` / GCC visibility export).
+         slangc emits three host-runtime wrapper functions per kernel
+         — `main_0`, `main_0_Group`, `main_0_Thread` — each marked with
+         this macro so they'd be callable as shared-lib entry points.
+         The `extern "C"` strips C++ namespace mangling, so without
+         this override the three symbols collide across the 8 kernels
+         at link time. We don't use these wrappers (the dispatch driver
+         calls `_main_0` directly), so neutering the macro is safe.
+         `#undef` + empty `#define` placed AFTER the `using namespace
+         SLANG_PRELUDE_NAMESPACE;` block and BEFORE our namespace open.
+
     Handles both LF and CRLF line endings. -/
 private def postProcessCpu (path : System.FilePath) (name : String) :
     IO Unit := do
@@ -122,8 +134,10 @@ private def postProcessCpu (path : System.FilePath) (name : String) :
     else
       raw
   -- Step 2: locate the `#endif` that closes the SLANG_PRELUDE_NAMESPACE
-  -- using-decl, then insert namespace open after it.
+  -- using-decl, then insert (a) SLANG_PRELUDE_EXPORT neutering and
+  -- (b) namespace open after it.
   let nsName := "cassie_slang_" ++ name
+  let exportNeuter := "\n#undef SLANG_PRELUDE_EXPORT\n#define SLANG_PRELUDE_EXPORT"
   let nsOpen := "\nnamespace " ++ nsName ++ " {"
   let nsClose := "} // namespace " ++ nsName
   let usingIdx := lines.findIdx? fun raw =>
@@ -137,7 +151,7 @@ private def postProcessCpu (path : System.FilePath) (name : String) :
       rel.map (· + u + 1)
   let lines := match endifIdx with
     | none => lines -- couldn't locate; leave file unwrapped (will fail to link, surfaces the bug)
-    | some i => (lines.take (i + 1)) ++ [nsOpen] ++ (lines.drop (i + 1))
+    | some i => (lines.take (i + 1)) ++ [exportNeuter, nsOpen] ++ (lines.drop (i + 1))
   let body := String.intercalate "\n" lines
   -- Trim trailing newline before appending the close brace, then put one back.
   let body := body.dropRightWhile (fun c => c == '\n' || c == '\r')
