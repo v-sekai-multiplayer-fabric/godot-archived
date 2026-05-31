@@ -518,17 +518,38 @@ private def assembleSubmatrixEntry : SlangFunctionDecl :=
           [ .declInit uintTy "col_slot"
               (.bin "+" (.bin "*" (.var "domain") (.var "sigma"))
                         (.var "c"))
+          -- For out-of-range column slots (last incomplete domain),
+          -- use 0xFFFFFFFFu as a sentinel that can't match any real
+          -- CSR colIdx entry (L_II has < Ni < 2³² columns). Writing
+          -- val = 0 in that case keeps the dense submatrix block-
+          -- diagonal-extended with zeros.
           , .declInit uintTy "col_vert"
               (.ternary (.bin "<" (.var "col_slot")
                           (.member (.var "params") "ni"))
                 (.call "uint" [.index (.var "sorted_idx") (.var "col_slot")])
-                (.litUint 0))
+                (.litUint 0xFFFFFFFF))
           , .declInit floatTy "val" (.litFloat 0.0)
           , .forCount "k" (.var "rs") (.var "re")
               [ .declInit uintTy "csr_col"
                   (.call "uint" [.index (.var "colIdx") (.var "k")])
               , .ifNoElse (.bin "==" (.var "csr_col") (.var "col_vert"))
                   [ .assign (.var "val") (.index (.var "values") (.var "k")) ] ]
+          -- Diagonal regularization: bump the diagonal entry by an
+          -- absolute floor PLUS 10% of itself. The simple σ-bucket
+          -- partition (no skipping-approach refinement) often produces
+          -- domains where verts have all their neighbours outside the
+          -- domain; the absolute floor (0.1) keeps GJ pivots far from
+          -- zero in fp32, and the 10% bump preserves the matrix shape
+          -- for the well-coupled domains. This biases the per-domain
+          -- inverse toward diagonal dominance (Jacobi-like), trading
+          -- some convergence speed for stability — acceptable until
+          -- the §5.2 skipping approach lands and the partition itself
+          -- guarantees PD blocks.
+          , .ifNoElse (.bin "==" (.var "c") (.var "lane"))
+              [ .assign (.var "val")
+                  (.bin "+"
+                    (.bin "*" (.var "val") (.litFloat 1.1))
+                    (.litFloat 0.1)) ]
           , .assign (.index (.var "dense_workspace")
                       (.bin "+" (.var "row_base") (.var "c")))
               (.var "val") ]

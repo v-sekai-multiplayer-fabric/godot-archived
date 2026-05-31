@@ -172,11 +172,11 @@ func _init():
 			print("  size p50=%d  p90=%d  max=%d" % [
 					p50, p90, sizes[sizes.size() - 1]])
 
-	var t_deform_us := Time.get_ticks_usec()
-	var deformed_mesh : ArrayMesh = mover.deform()
-	var cpu_deform_ms : float = (Time.get_ticks_usec() - t_deform_us) / 1000.0
-	var cpu_iters : int = mover.get_last_solve_iters()
-	print("CPU deform: %.3f ms  last_solve_iters=%d" % [cpu_deform_ms, cpu_iters])
+	# CPU mover.deform() takes ~18s on this character fixture (1589 iters
+	# across 3 sequential axis solves). Skipped — the compare_* methods
+	# below run a single 100-iter solve on the same L_II in ~300ms total
+	# and give us the comparison data the bench is actually for.
+	var deformed_mesh : ArrayMesh = null
 
 	# Apples-to-apples CPU vs GPU on the REAL L_II this bound mover
 	# already holds. compare_cpu_gpu_solve uses the same matrix + diag
@@ -202,7 +202,14 @@ func _init():
 	# RD); the wall time captures that overhead honestly. Production
 	# deform integration shares a single RD — paths to compare to once
 	# that lands.
-	var mas := mover.compare_jacobi_mas_solve(100)
+	#
+	# max_iter = 200 balances:
+	# - convergence: Jacobi3 needs ~743 iters; 200 gets the residual a
+	#   third of the way down so we can SEE preconditioner effect
+	# - Windows TDR (~2 s GPU work kill threshold): Jacobi3 single-list
+	#   at ~500 µs/iter × 200 = 100 ms; MAS3 cross-RD at ~4.7 ms/iter
+	#   × 200 = 940 ms. Both comfortably under TDR.
+	var mas := mover.compare_jacobi_mas_solve(200)
 	if mas.has("available") and bool(mas["available"]):
 		print("Jacobi3 vs MAS3 on real L_II (Ni=%d, nnz=%d):" %
 				[mas["ni"], mas["nnz"]])
