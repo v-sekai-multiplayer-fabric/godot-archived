@@ -27,6 +27,7 @@
 
 import LeanSlang
 import CassieAvbd.CgUbershader
+import CassieAvbd.CgUbershader3
 import Cloth.SlangCodegen.AttachmentDualUpdate
 import Cloth.SlangCodegen.AttachmentProject
 import Cloth.SlangCodegen.CGAlpha
@@ -78,7 +79,12 @@ structure UbershaderModule where
 
 /-- Ubershader inventory. -/
 def ubershaders : List UbershaderModule :=
-  [ ⟨"cg_pcg", CgUbershader.shader, none⟩ ]
+  [ ⟨"cg_pcg", CgUbershader.shader, none⟩
+    -- Phase B float3 variant of the CG outer loop. Multi-RHS by
+    -- construction: today's 3 sequential scalar axis solves collapse
+    -- to one float3 solve. Scaffold ships only jacobi_z initially;
+    -- subsequent commits add the other 10 entries.
+  , ⟨"cg_pcg3", CgUbershader3.shader, none⟩ ]
 
 /-- The CASSIE-relevant subset. -/
 def kernels : List KernelPair :=
