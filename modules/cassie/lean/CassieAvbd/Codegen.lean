@@ -30,6 +30,7 @@ import CassieAvbd.CgUbershader
 import CassieAvbd.CgUbershader3
 import CassieAvbd.CgUbershader3Serial
 import CassieAvbd.CurveCasteljau
+import CassieAvbd.CurveNewton
 import CassieAvbd.CurveRdp
 import CassieAvbd.MasPreconditioner
 import CassieAvbd.MasPreconditionerSerial
@@ -124,6 +125,11 @@ def kernels : List KernelPair :=
     -- Replaces the rdp_recursive body in modules/cassie/src/curves/
     -- rdp_simplify.cpp.
   , ⟨"curve_rdp",              CurveRdp.shader,             CurveRdp.shader⟩
+    -- Third editing-pipeline kernel: Newton-Raphson reparameterize for
+    -- Schneider cubic Bezier fits. Single-thread, loops over count
+    -- points. Replaces the reparameterize body in
+    -- modules/cassie/src/curves/cassie_curve_fit.cpp.
+  , ⟨"curve_newton",           CurveNewton.shader,          CurveNewton.shader⟩
   ]
 
 end CassieAvbd.Codegen

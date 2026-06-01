@@ -3,6 +3,7 @@
 #include "rdp_simplify.h"
 
 #include "../solver/slang_dispatch/curve_casteljau_dispatch.h"
+#include "../solver/slang_dispatch/curve_newton_dispatch.h"
 
 #include "core/templates/vector.h"
 
@@ -145,20 +146,39 @@ static void compute_max_error(const Vector<Vector3> &p_points, const CubicBezier
 	}
 }
 
-// Newton-Raphson reparameterisation pass. Mirrors BezierCurve.Reparameterize.
+// Newton-Raphson reparameterisation pass. Forwards to the Slang-emitted
+// kernel (CassieAvbd.CurveNewton Lean module). The kernel operates in
+// fp32; this wrapper packs/unpacks per-precision and keeps the
+// real_t-typed callers untouched.
 static void reparameterize(const CubicBezier &p_b, const Vector<Vector3> &p_points,
 		const Vector<real_t> &p_u, Vector<real_t> &r_u2) {
 	const int n = p_points.size();
 	r_u2.resize(n);
+	if (n == 0) {
+		return;
+	}
+	LocalVector<float> in_pts;
+	in_pts.resize(n * 3);
+	LocalVector<float> in_u;
+	in_u.resize(n);
+	for (int i = 0; i < n; ++i) {
+		in_pts[i * 3 + 0] = float(p_points[i].x);
+		in_pts[i * 3 + 1] = float(p_points[i].y);
+		in_pts[i * 3 + 2] = float(p_points[i].z);
+		in_u[i] = float(p_u[i]);
+	}
+	LocalVector<float> out_u;
+	out_u.resize(n);
+	const float a[3] = { float(p_b.p0.x), float(p_b.p0.y), float(p_b.p0.z) };
+	const float b[3] = { float(p_b.p1.x), float(p_b.p1.y), float(p_b.p1.z) };
+	const float c[3] = { float(p_b.p2.x), float(p_b.p2.y), float(p_b.p2.z) };
+	const float d[3] = { float(p_b.p3.x), float(p_b.p3.y), float(p_b.p3.z) };
+	cassie_slang_dispatch::curve_newton_reparameterize(
+			a, b, c, d, uint32_t(n),
+			in_pts.ptr(), in_u.ptr(), out_u.ptr());
 	real_t *u2 = r_u2.ptrw();
 	for (int i = 0; i < n; ++i) {
-		const real_t ui = p_u[i];
-		const Vector3 d = p_b.calculate(ui) - p_points[i];
-		const Vector3 q1 = p_b.derivative1(ui);
-		const Vector3 q2 = p_b.derivative2(ui);
-		const real_t num = d.x * q1.x + d.y * q1.y + d.z * q1.z;
-		const real_t den = q1.x * q1.x + q1.y * q1.y + q1.z * q1.z + d.x * q2.x + d.y * q2.y + d.z * q2.z;
-		u2[i] = Math::is_zero_approx(den) ? ui : ui - (num / den);
+		u2[i] = real_t(out_u[i]);
 	}
 }
 
