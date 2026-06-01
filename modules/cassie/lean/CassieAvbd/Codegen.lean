@@ -30,6 +30,7 @@ import CassieAvbd.CgUbershader
 import CassieAvbd.CgUbershader3
 import CassieAvbd.CgUbershader3Serial
 import CassieAvbd.CurveCasteljau
+import CassieAvbd.CurveRdp
 import CassieAvbd.MasPreconditioner
 import CassieAvbd.MasPreconditionerSerial
 import Cloth.SlangCodegen.AttachmentDualUpdate
@@ -118,6 +119,11 @@ def kernels : List KernelPair :=
     -- per dispatch, pure function; CPU emission only — replaces the
     -- anonymous cubic_split helper in cassie_curve_fit.cpp.
   , ⟨"curve_casteljau",        CurveCasteljau.shader,       CurveCasteljau.shader⟩
+    -- Second editing-pipeline kernel: iterative RDP polyline simplifier.
+    -- Single-thread, fixed-capacity local stack; CPU emission only.
+    -- Replaces the rdp_recursive body in modules/cassie/src/curves/
+    -- rdp_simplify.cpp.
+  , ⟨"curve_rdp",              CurveRdp.shader,             CurveRdp.shader⟩
   ]
 
 end CassieAvbd.Codegen
