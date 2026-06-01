@@ -22,6 +22,7 @@
 #include "sketch/cassie_input_stroke.h"
 #include "sketch/cassie_profile_mover.h"
 #include "sketch/cassie_sketch_graph.h"
+#include "sketch/cassie_surface_manager.h"
 #include "sketch/cassie_surface_patch.h"
 #include "solver/cassie_constraint_solver.h"
 
@@ -54,6 +55,7 @@ void initialize_cassie_module(ModuleInitializationLevel p_level) {
 	ClassDB::register_class<CassieSketchGraphNode>();
 	ClassDB::register_class<CassieSketchGraphEdge>();
 	ClassDB::register_class<CassieSketchGraph>();
+	ClassDB::register_class<CassieSurfaceManager>();
 	ClassDB::register_class<CassieEdgeCollider>();
 	ClassDB::register_class<CassieSolverParams>();
 	ClassDB::register_class<CassieConstraintSolver>();
