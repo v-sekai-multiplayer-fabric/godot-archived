@@ -3,6 +3,7 @@
 #include "rdp_simplify.h"
 
 #include "../solver/slang_dispatch/curve_casteljau_dispatch.h"
+#include "../solver/slang_dispatch/curve_generate_bezier_dispatch.h"
 #include "../solver/slang_dispatch/curve_newton_dispatch.h"
 
 #include "core/templates/vector.h"
@@ -72,62 +73,36 @@ static void chord_length_parameterize(const Vector<Vector3> &p_points, Vector<re
 	}
 }
 
-// Generate a single cubic Bezier fitting the data via the 2x2 Cramer
-// normal-equation solve. Mirrors BezierCurve.GenerateBezier.
+// Generate a single cubic Bezier fitting the data. Forwards to the
+// Slang-emitted kernel (CassieAvbd.CurveGenerateBezier Lean module).
+// The kernel runs in fp32; this wrapper packs/unpacks to keep the
+// real_t-typed C++ callers untouched.
 static CubicBezier generate_bezier(const Vector<Vector3> &p_points, const Vector<real_t> &p_u,
 		const Vector3 &p_tangent_a, const Vector3 &p_tangent_b) {
 	const int n = p_points.size();
-	const Vector3 p0 = p_points[0];
-	const Vector3 p3 = p_points[n - 1];
-
-	const CubicBezier baseline(p0, p0, p3, p3);
-
-	real_t c00 = 0.0, c01 = 0.0, c11 = 0.0;
-	real_t x0 = 0.0, x1 = 0.0;
-
+	if (n < 2) {
+		const Vector3 p0 = n >= 1 ? p_points[0] : Vector3();
+		return CubicBezier(p0, p0, p0, p0);
+	}
+	LocalVector<float> in_pts;
+	in_pts.resize(n * 3);
+	LocalVector<float> in_u;
+	in_u.resize(n);
 	for (int i = 0; i < n; ++i) {
-		const real_t ui = p_u[i];
-		const real_t omu = real_t(1.0) - ui;
-		const Vector3 a1 = p_tangent_a * (real_t(3.0) * omu * omu * ui);
-		const Vector3 a2 = p_tangent_b * (real_t(3.0) * ui * ui * omu);
-		c00 += a1.dot(a1);
-		c01 += a1.dot(a2);
-		c11 += a2.dot(a2);
-		const Vector3 tmp = p_points[i] - baseline.calculate(ui);
-		x0 += a1.dot(tmp);
-		x1 += a2.dot(tmp);
+		in_pts[i * 3 + 0] = float(p_points[i].x);
+		in_pts[i * 3 + 1] = float(p_points[i].y);
+		in_pts[i * 3 + 2] = float(p_points[i].z);
+		in_u[i] = float(p_u[i]);
 	}
-
-	const real_t det = c00 * c11 - c01 * c01;
-	const real_t det_x = c00 * x1 - c01 * x0;
-	const real_t det_y = x0 * c11 - x1 * c01;
-
-	const real_t seg_length = p0.distance_to(p3);
-	const real_t epsilon = real_t(1e-5) * seg_length;
-
-	real_t alpha_a = 0.0;
-	real_t alpha_b = 0.0;
-	bool fallback = false;
-	if (Math::is_zero_approx(det)) {
-		fallback = true;
-	} else {
-		alpha_a = det_y / det;
-		alpha_b = det_x / det;
-		if (alpha_a < epsilon || alpha_b < epsilon) {
-			fallback = true;
-		}
-	}
-
-	Vector3 p1, p2;
-	if (fallback) {
-		const real_t third = seg_length / real_t(3.0);
-		p1 = p0 + p_tangent_a * third;
-		p2 = p3 + p_tangent_b * third;
-	} else {
-		p1 = p0 + p_tangent_a * alpha_a;
-		p2 = p3 + p_tangent_b * alpha_b;
-	}
-
+	const float ta[3] = { float(p_tangent_a.x), float(p_tangent_a.y), float(p_tangent_a.z) };
+	const float tb[3] = { float(p_tangent_b.x), float(p_tangent_b.y), float(p_tangent_b.z) };
+	float out_ctrl[12] = {};
+	cassie_slang_dispatch::curve_generate_bezier(
+			ta, tb, uint32_t(n), in_pts.ptr(), in_u.ptr(), out_ctrl);
+	const Vector3 p0(out_ctrl[0], out_ctrl[1], out_ctrl[2]);
+	const Vector3 p1(out_ctrl[3], out_ctrl[4], out_ctrl[5]);
+	const Vector3 p2(out_ctrl[6], out_ctrl[7], out_ctrl[8]);
+	const Vector3 p3(out_ctrl[9], out_ctrl[10], out_ctrl[11]);
 	return CubicBezier(p0, p1, p2, p3);
 }
 

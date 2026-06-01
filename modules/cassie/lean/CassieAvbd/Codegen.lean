@@ -30,6 +30,7 @@ import CassieAvbd.CgUbershader
 import CassieAvbd.CgUbershader3
 import CassieAvbd.CgUbershader3Serial
 import CassieAvbd.CurveCasteljau
+import CassieAvbd.CurveGenerateBezier
 import CassieAvbd.CurveNewton
 import CassieAvbd.CurveRdp
 import CassieAvbd.MasPreconditioner
@@ -130,6 +131,13 @@ def kernels : List KernelPair :=
     -- points. Replaces the reparameterize body in
     -- modules/cassie/src/curves/cassie_curve_fit.cpp.
   , ⟨"curve_newton",           CurveNewton.shader,          CurveNewton.shader⟩
+    -- Fourth editing-pipeline kernel: 2×2 LSQ Bezier generator (the
+    -- math primitive inside Schneider 1990 §III). The recursive
+    -- fit_curve_recursive driver in cassie_curve_fit.cpp stays in C++
+    -- as a thin orchestrator over this + curve_newton + curve_rdp;
+    -- Slang-side recursion would be all stack-management machinery
+    -- for no perf or correctness gain on a CPU-only target.
+  , ⟨"curve_generate_bezier",  CurveGenerateBezier.shader,  CurveGenerateBezier.shader⟩
   ]
 
 end CassieAvbd.Codegen
