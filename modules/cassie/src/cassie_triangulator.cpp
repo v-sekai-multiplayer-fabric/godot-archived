@@ -10,6 +10,9 @@
 
 #include "core/object/class_db.h"
 #include "core/error/error_macros.h"
+#include "core/os/os.h"
+#include "core/os/time.h"
+#include "core/string/print_string.h"
 #include "core/templates/vector.h"
 #include "core/variant/variant.h"
 
@@ -109,24 +112,44 @@ Dictionary CassieTriangulator::triangulate(const PackedVector3Array &p_boundary,
 	}
 
 	// nB >= 4: MingCurve edge-protection → DMWT → refine.
+	// Per-stage timing — only emitted when run with --verbose. Lets the
+	// pipeline bench (ENG-81) break down where the per-cycle 16 ms goes.
+	const bool verbose = OS::get_singleton()->has_environment("CASSIE_TRIANGULATOR_PROFILE");
+	const Time *time = verbose ? Time::get_singleton() : nullptr;
+	uint64_t t_mc = 0, t_dmwt_prep = 0, t_dmwt_start = 0, t_pack = 0, t_refine = 0;
+
+	const uint64_t t_mc0 = verbose ? time->get_ticks_usec() : 0;
 	const int point_limit = 1000000;
 	mwt::MingCurve curve(flat_boundary.data(), nB, point_limit, false);
 	if (!curve.edgeProtect(true)) {
 		return make_failure();
+	}
+	if (verbose) {
+		t_mc = time->get_ticks_usec() - t_mc0;
 	}
 
 	const int ptn = curve.getNumOfPoints();
 	double *pts = curve.getPoints();
 	double *deGenPts = curve.getDeGenPoints();
 
+	const uint64_t t_pp0 = verbose ? time->get_ticks_usec() : 0;
 	mwt::DMWT dmwt(ptn, pts, deGenPts, curve.isDeGen);
 	dmwt.setWeights(0.0f, 0.0f, 1.0f, 1.0f, 0.0f);
 	dmwt.setDot(false);
 	dmwt.preprocess();
+	if (verbose) {
+		t_dmwt_prep = time->get_ticks_usec() - t_pp0;
+	}
+
+	const uint64_t t_st0 = verbose ? time->get_ticks_usec() : 0;
 	if (!dmwt.start()) {
 		return make_failure();
 	}
+	if (verbose) {
+		t_dmwt_start = time->get_ticks_usec() - t_st0;
+	}
 
+	const uint64_t t_pk0 = verbose ? time->get_ticks_usec() : 0;
 	std::vector<double> verts;
 	std::vector<int> faces;
 	dmwt.getResultVectors(verts, faces);
@@ -134,12 +157,28 @@ Dictionary CassieTriangulator::triangulate(const PackedVector3Array &p_boundary,
 	PackedVector3Array packed_verts;
 	PackedInt32Array packed_idx;
 	dmwt_to_packed(verts, faces, packed_verts, packed_idx);
+	if (verbose) {
+		t_pack = time->get_ticks_usec() - t_pk0;
+	}
 
 	// Keep a copy of the DMWT surface as the reference so refined vertices
 	// are projected back onto it after each smooth pass (prevents drift).
 	const PackedVector3Array ref_verts = packed_verts;
 	const PackedInt32Array ref_idx = packed_idx;
+	const uint64_t t_rf0 = verbose ? time->get_ticks_usec() : 0;
 	refine_patch(packed_verts, packed_idx, p_target_edge_length, ref_verts, ref_idx);
+	if (verbose) {
+		t_refine = time->get_ticks_usec() - t_rf0;
+	}
+
+	if (verbose) {
+		print_line(vformat(
+				"[CassieTriangulator] nB=%d  mingcurve=%d us  dmwt_prep=%d us  "
+				"dmwt_start=%d us  pack=%d us  refine=%d us  total=%d us",
+				nB, int(t_mc), int(t_dmwt_prep), int(t_dmwt_start),
+				int(t_pack), int(t_refine),
+				int(t_mc + t_dmwt_prep + t_dmwt_start + t_pack + t_refine)));
+	}
 
 	return arrays_to_dict(packed_verts, packed_idx);
 }
