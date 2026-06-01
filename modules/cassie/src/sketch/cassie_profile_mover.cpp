@@ -1181,6 +1181,191 @@ Ref<ArrayMesh> CassieProfileMover::get_bound_mesh() const {
 	return mesh;
 }
 
+// ENG-66 — bake harmonic basis into linear blend skin weights.
+//
+// For each knot k:
+//   1. Build per-boundary-sample indicator e_k from sample_knot_a/b/t
+//      (each boundary sample driven by curve sample s sees value
+//      (1-t) if knot a == k, t if knot b == k, 0 otherwise).
+//   2. Compute per-boundary-vert e_k[b] = e_k[boundary_driver_sample[b]].
+//   3. Solve L_II * phi_k_interior = -L_IB * e_k_boundary via CPU PCG.
+//   4. Append to per-vertex weight array (boundary vert gets its
+//      e_k_boundary value; interior vert gets phi_k_interior value).
+//
+// Per vertex: collect all knot weights, sort descending, keep top K,
+// renormalize. Write into ARRAY_BONES + ARRAY_WEIGHTS with the
+// ARRAY_FLAG_USE_8_BONE_WEIGHTS flag when K=8.
+Ref<ArrayMesh> CassieProfileMover::bake_skin(int p_max_weights_per_vert) const {
+	if (!harmonic_ready || harmonic_impl == nullptr) {
+		return Ref<ArrayMesh>();
+	}
+	if (p_max_weights_per_vert != 4 && p_max_weights_per_vert != 8) {
+		// Godot ArrayMesh supports 4 (default) or 8 weights per vert.
+		// Anything else is rejected.
+		return Ref<ArrayMesh>();
+	}
+	const int Ni = int(interior_to_mesh.size());
+	const int Nb = int(boundary_to_mesh.size());
+	const int N_samples = int(bind_sample_positions.size());
+	const TypedArray<CassieCurvenetKnot> knots = bound_curvenet->get_knots();
+	const int Nknots = MIN(int(bind_knot_transforms.size()), int(knots.size()));
+	if (Ni == 0 || Nb == 0 || Nknots == 0) {
+		return Ref<ArrayMesh>();
+	}
+	const int vc = int(rest_vertex_positions.size());
+
+	// Step 1: per-knot basis. basis_per_vert[v] holds the (knot, weight)
+	// list for vertex v — but to keep allocation bounded we accumulate
+	// into a dense [Nknots][vc] matrix first, then per-vert top-K.
+	// Memory: Nknots × vc × 4 bytes. For Nknots=100, vc=9203: ~3.6 MB.
+	// Acceptable at bind/bake time.
+	LocalVector<float> basis_dense;
+	basis_dense.resize(Nknots * vc);
+	for (int k = 0; k < Nknots * vc; ++k) {
+		basis_dense[k] = 0.0f;
+	}
+
+	// Scratch arrays reused across knot solves.
+	LocalVector<double> e_boundary;
+	LocalVector<double> rhs;
+	LocalVector<double> phi_interior;
+	e_boundary.resize(Nb);
+	rhs.resize(Ni);
+	phi_interior.resize(Ni);
+
+	const int kBakeMaxIter = std::max(2000, Ni);
+	const double kBakeTol = 1e-12;
+	for (int k = 0; k < Nknots; ++k) {
+		// 1a. Build e_k_boundary using the curve sample parameter.
+		for (int b = 0; b < Nb; ++b) {
+			const int s = boundary_driver_sample[b];
+			double w = 0.0;
+			if (s >= 0 && s < N_samples) {
+				const int ka = sample_knot_a[s];
+				const int kb = sample_knot_b[s];
+				const double t = double(sample_t[s]);
+				if (ka == k) w += (1.0 - t);
+				if (kb == k) w += t;
+			}
+			e_boundary[b] = w;
+		}
+
+		// 1b. rhs = -L_IB * e_k_boundary
+		cassie_pcg::spmv(harmonic_impl->L_IB, e_boundary.ptr(), rhs.ptr());
+		for (int i = 0; i < Ni; ++i) rhs[i] = -rhs[i];
+
+		// 1c. Solve L_II * phi_k = rhs (CPU double-precision PCG).
+		for (int i = 0; i < Ni; ++i) phi_interior[i] = 0.0;
+		double residual_unused = 0.0;
+		cassie_pcg::solve_sparse(harmonic_impl->L_II, rhs.ptr(),
+				phi_interior.ptr(), harmonic_impl->diag_inv.ptr(),
+				kBakeMaxIter, kBakeTol, &residual_unused);
+
+		// 1d. Write into basis_dense column k.
+		for (int b = 0; b < Nb; ++b) {
+			basis_dense[k * vc + boundary_to_mesh[b]] = float(e_boundary[b]);
+		}
+		for (int i = 0; i < Ni; ++i) {
+			basis_dense[k * vc + interior_to_mesh[i]] = float(phi_interior[i]);
+		}
+	}
+
+	// Step 2: per-vertex top-K + renormalize.
+	const int K = p_max_weights_per_vert;
+	PackedInt32Array bones_out;
+	PackedFloat32Array weights_out;
+	bones_out.resize(vc * K);
+	weights_out.resize(vc * K);
+	for (int v = 0; v < vc; ++v) {
+		// Collect (knot_index, weight) pairs. Harmonic basis on the
+		// cottan Laplacian can produce small negative weights at
+		// vertices with obtuse incident triangles; we keep top-K
+		// POSITIVE weights only so LBS partition-of-unity stays
+		// mathematically clean (Σ w_kept · M_k · v = M_avg · v for
+		// equal bone transforms). Negative weights would cancel in
+		// the renormalize and flip skin signs unpredictably.
+		Vector<Pair<int, float>> pairs;
+		pairs.reserve(Nknots);
+		for (int k = 0; k < Nknots; ++k) {
+			const float w = basis_dense[k * vc + v];
+			if (w > 0.0f) {
+				pairs.push_back(Pair<int, float>(k, w));
+			}
+		}
+		struct CmpDesc {
+			bool operator()(const Pair<int, float> &a, const Pair<int, float> &b) const {
+				return a.second > b.second;
+			}
+		};
+		std::sort(pairs.ptrw(), pairs.ptrw() + pairs.size(), CmpDesc());
+
+		double sum = 0.0;
+		const int n_kept = MIN(K, int(pairs.size()));
+		for (int j = 0; j < n_kept; ++j) sum += double(pairs[j].second);
+		// Edge case: vert has no positive harmonic weight (extreme cottan
+		// pathology). Fall back to weight 1.0 on bone 0 — the deformed
+		// vertex follows knot 0 rigidly. Rare, visible as an isolated
+		// artifact; would be fixed by switching to a max-principle-
+		// preserving Laplacian (intrinsic Delaunay) at bind time.
+		if (sum < 1e-12) {
+			bones_out.write[v * K + 0] = 0;
+			weights_out.write[v * K + 0] = 1.0f;
+			for (int j = 1; j < K; ++j) {
+				bones_out.write[v * K + j] = 0;
+				weights_out.write[v * K + j] = 0.0f;
+			}
+			continue;
+		}
+		const float norm = float(1.0 / sum);
+		for (int j = 0; j < n_kept; ++j) {
+			bones_out.write[v * K + j] = pairs[j].first;
+			weights_out.write[v * K + j] = pairs[j].second * norm;
+		}
+		for (int j = n_kept; j < K; ++j) {
+			bones_out.write[v * K + j] = 0;
+			weights_out.write[v * K + j] = 0.0f;
+		}
+	}
+
+	// Step 3: assemble ArrayMesh with skin weights. Pass through the
+	// captured rest normals and the index buffer; the runtime skin
+	// vertex shader transforms positions + normals via the bone
+	// transforms each frame.
+	const int tc = int(triangles.size());
+	PackedVector3Array verts;
+	verts.resize(vc);
+	for (int i = 0; i < vc; ++i) verts.write[i] = rest_vertex_positions[i];
+	PackedVector3Array normals;
+	const bool have_rest_normals = int(rest_vertex_normals.size()) == vc;
+	if (have_rest_normals) {
+		normals.resize(vc);
+		for (int i = 0; i < vc; ++i) normals.write[i] = rest_vertex_normals[i];
+	}
+	PackedInt32Array idx;
+	idx.resize(tc * 3);
+	for (int t = 0; t < tc; ++t) {
+		idx.write[t * 3] = triangles[t].x;
+		idx.write[t * 3 + 1] = triangles[t].y;
+		idx.write[t * 3 + 2] = triangles[t].z;
+	}
+
+	Ref<ArrayMesh> mesh;
+	mesh.instantiate();
+	Array arrays;
+	arrays.resize(Mesh::ARRAY_MAX);
+	arrays[Mesh::ARRAY_VERTEX] = verts;
+	if (have_rest_normals) arrays[Mesh::ARRAY_NORMAL] = normals;
+	arrays[Mesh::ARRAY_INDEX] = idx;
+	arrays[Mesh::ARRAY_BONES] = bones_out;
+	arrays[Mesh::ARRAY_WEIGHTS] = weights_out;
+	const uint64_t flags = (K == 8)
+			? uint64_t(Mesh::ARRAY_FLAG_USE_8_BONE_WEIGHTS)
+			: uint64_t(0);
+	mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES,
+			arrays, TypedArray<Array>(), Dictionary(), flags);
+	return mesh;
+}
+
 Dictionary CassieProfileMover::benchmark_gpu_spmv(int p_n, int p_iterations) {
 	Dictionary result;
 
@@ -1801,6 +1986,8 @@ void CassieProfileMover::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("deform"), &CassieProfileMover::deform);
 	ClassDB::bind_method(D_METHOD("get_bound_mesh"),
 			&CassieProfileMover::get_bound_mesh);
+	ClassDB::bind_method(D_METHOD("bake_skin", "max_weights_per_vert"),
+			&CassieProfileMover::bake_skin, DEFVAL(8));
 	ClassDB::bind_method(D_METHOD("get_crack_edge_count"),
 			&CassieProfileMover::get_crack_edge_count);
 	ClassDB::bind_method(D_METHOD("is_bound"), &CassieProfileMover::is_bound);

@@ -254,6 +254,24 @@ public:
 	// Returns the rest-pose ArrayMesh (the mesh as it was at bind time).
 	Ref<ArrayMesh> get_bound_mesh() const;
 
+	// ENG-66 — bake the harmonic basis into linear blend skin weights.
+	// For each knot k, solve the harmonic Dirichlet problem with phi_k = 1
+	// at knot k's boundary footprint and 0 at all other knots. Each
+	// vertex then has a weight vector across all knots (partition of
+	// unity); keep the top K and renormalize, write into ARRAY_BONES +
+	// ARRAY_WEIGHTS. Pair with build_skeleton() to drive at runtime
+	// via standard Godot skinning — zero CASSIE per-frame cost, normals
+	// transformed by J^-T via the standard skin vertex shader, rotation
+	// handled exactly via per-knot bone transforms.
+	//
+	// p_max_weights_per_vert: 4 (default Godot) or 8 (ARRAY_FLAG_USE_8_BONE_WEIGHTS).
+	// Bone index ordering matches CassieCurvenet::get_knots().
+	//
+	// Returns an empty Ref if the harmonic state isn't built or the
+	// curvenet has no knots. Bake is single-threaded CPU PCG today;
+	// ENG-63's multi-level MAS speeds it up later if needed.
+	Ref<ArrayMesh> bake_skin(int p_max_weights_per_vert = 8) const;
+
 	// Returns the number of mesh vertices that were duplicated by the
 	// cut-cell crack pass. 0 means no curvenet curve cut through interior
 	// triangles (or the curvenet was empty).
