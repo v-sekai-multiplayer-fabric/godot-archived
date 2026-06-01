@@ -2,6 +2,7 @@
 
 #include "delaunay_geogram.h"
 
+#include <chrono>
 #include <cmath>
 #include <iostream>
 
@@ -433,6 +434,21 @@ void DMWT::genTriCandidates() {
     return;
   }
 
+  // Cross-stage Delaunay reuse: caller already ran Delaunay3D on the same
+  // post-EP point set (typically MingCurve). Copy the trifacelist and skip
+  // our own delaunay.compute() call. The DMWT pipeline owns tris[] and frees
+  // it in the destructor, so allocate here even though we got the data
+  // pre-computed.
+  if (presupplied_tris_ != nullptr && presupplied_tris_n_ > 0) {
+    last_delaunay_us = 0;
+    numoftris        = presupplied_tris_n_;
+    tris             = new int[numoftris * 3];
+    std::copy(presupplied_tris_,
+              presupplied_tris_ + numoftris * 3,
+              tris);
+    return;
+  }
+
   // Coplanarity test: scalar triple product of the first three edge
   // vectors. If the input is (near-)planar, Geogram's 3D Delaunay
   // produces zero tets and DMWT's downstream tile_segment recursion
@@ -461,10 +477,16 @@ void DMWT::genTriCandidates() {
   // Delaunay3D with NO_SNAP|NO_FILTER). For MingCurve-perturbed near-flat
   // inputs this produces all tetrahedral faces as candidates — a richer set
   // than any 2D projection, and required for non-convex polygons.
-  if (delaunay.compute(points, numofpoints)) {
-    numoftris = delaunay.numberoftrifaces;
-    tris      = delaunay.trifacelist;
-    return;
+  {
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool ok = delaunay.compute(points, numofpoints);
+    const auto t1 = std::chrono::steady_clock::now();
+    last_delaunay_us = std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
+    if (ok) {
+      numoftris = delaunay.numberoftrifaces;
+      tris      = delaunay.trifacelist;
+      return;
+    }
   }
 
   // 3D produced nothing (truly flat — tets cannot be formed from coplanar

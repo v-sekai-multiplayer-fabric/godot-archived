@@ -18,6 +18,7 @@
 
 #include <cmath>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 void CassieTriangulator::_bind_methods() {
@@ -34,6 +35,88 @@ Dictionary make_failure() {
 	out["vertices"] = PackedVector3Array();
 	out["faces"] = PackedInt32Array();
 	return out;
+}
+
+// Squared distance from point `p` to the segment `(a, b)` in 3D.
+// Used as the chord-error metric for Ramer-Douglas-Peucker decimation.
+// Returns the perpendicular distance when the foot lies within [a, b];
+// otherwise the distance to the nearer endpoint.
+double point_segment_dist2(const double *p, const double *a, const double *b) {
+	const double abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
+	const double apx = p[0] - a[0], apy = p[1] - a[1], apz = p[2] - a[2];
+	const double ab_len2 = abx * abx + aby * aby + abz * abz;
+	if (ab_len2 <= 0.0) {
+		// Degenerate segment — treat as point distance.
+		return apx * apx + apy * apy + apz * apz;
+	}
+	double t = (apx * abx + apy * aby + apz * abz) / ab_len2;
+	if (t < 0.0) t = 0.0;
+	if (t > 1.0) t = 1.0;
+	const double fx = a[0] + t * abx - p[0];
+	const double fy = a[1] + t * aby - p[1];
+	const double fz = a[2] + t * abz - p[2];
+	return fx * fx + fy * fy + fz * fz;
+}
+
+// Ramer-Douglas-Peucker decimation in place on a stride-3 double boundary.
+// `eps` is the chord-error tolerance (max perpendicular deviation from the
+// simplified polyline). Endpoints are always kept; intermediate points kept
+// when the recursive farthest-point split exceeds eps. Returns the new nB.
+// Closed-curve note: the boundary is treated as a polyline; the implicit
+// closing edge is not part of the decimation. For CASSIE editing strokes
+// this is fine — the boundary's first/last samples are anchor knots.
+int decimate_boundary_rdp(std::vector<double> &flat, int nB, double eps) {
+	if (nB <= 4 || !(eps > 0.0)) {
+		return nB;
+	}
+	std::vector<unsigned char> keep(static_cast<size_t>(nB), 0);
+	keep[0] = 1;
+	keep[nB - 1] = 1;
+	std::vector<std::pair<int, int>> stk;
+	stk.reserve(64);
+	stk.emplace_back(0, nB - 1);
+	const double eps2 = eps * eps;
+	while (!stk.empty()) {
+		const std::pair<int, int> top = stk.back();
+		stk.pop_back();
+		const int lo = top.first;
+		const int hi = top.second;
+		if (hi - lo < 2) {
+			continue;
+		}
+		const double *a = &flat[lo * 3];
+		const double *b = &flat[hi * 3];
+		double max_d2 = 0.0;
+		int idx = lo;
+		for (int i = lo + 1; i < hi; ++i) {
+			const double d2 = point_segment_dist2(&flat[i * 3], a, b);
+			if (d2 > max_d2) {
+				max_d2 = d2;
+				idx = i;
+			}
+		}
+		if (max_d2 > eps2) {
+			keep[idx] = 1;
+			stk.emplace_back(lo, idx);
+			stk.emplace_back(idx, hi);
+		}
+	}
+	std::vector<double> out;
+	out.reserve(static_cast<size_t>(nB) * 3);
+	for (int i = 0; i < nB; ++i) {
+		if (keep[i]) {
+			out.push_back(flat[i * 3]);
+			out.push_back(flat[i * 3 + 1]);
+			out.push_back(flat[i * 3 + 2]);
+		}
+	}
+	const int new_n = static_cast<int>(out.size() / 3);
+	if (new_n < 4) {
+		// Decimation collapsed below DMWT's minimum — bail out, keep original.
+		return nB;
+	}
+	flat.swap(out);
+	return new_n;
 }
 
 Dictionary arrays_to_dict(PackedVector3Array &p_verts, PackedInt32Array &p_idx) {
@@ -71,7 +154,7 @@ Dictionary CassieTriangulator::triangulate(const PackedVector3Array &p_boundary,
 	// Reset MingCurve's perturbation RNG for deterministic results.
 	mwt::reset_perturb_rng(0u);
 
-	const int nB = p_boundary.size();
+	int nB = p_boundary.size();
 	if (nB < 3) {
 		return make_failure();
 	}
@@ -87,6 +170,29 @@ Dictionary CassieTriangulator::triangulate(const PackedVector3Array &p_boundary,
 		flat_boundary.push_back(double(p.x));
 		flat_boundary.push_back(double(p.y));
 		flat_boundary.push_back(double(p.z));
+	}
+
+	// Optional Ramer-Douglas-Peucker decimation. Drops near-collinear samples
+	// so the downstream Delaunay3D inside MingCurve::passTetGen scales with
+	// curve complexity rather than raw sample density. Gated on env so the
+	// existing correctness suite (which asserts shape against exact boundary
+	// indices) stays unchanged. Chord-error tolerance is a fraction of
+	// target_edge_length — points off the simplified polyline by less than
+	// alpha*target_edge_length are dropped.
+	if (OS::get_singleton()->has_environment("CASSIE_DECIMATE_STROKES")) {
+		double alpha = 0.5;
+		if (OS::get_singleton()->has_environment("CASSIE_DECIMATE_ALPHA")) {
+			const String s = OS::get_singleton()->get_environment("CASSIE_DECIMATE_ALPHA");
+			const double parsed = s.to_float();
+			if (parsed > 0.0 && parsed < 10.0) {
+				alpha = parsed;
+			}
+		}
+		const double eps = alpha * double(p_target_edge_length);
+		const int new_n = decimate_boundary_rdp(flat_boundary, nB, eps);
+		if (new_n != nB) {
+			nB = new_n;
+		}
 	}
 
 	// nB == 3 fast path: single triangle, skip DMWT.
@@ -120,6 +226,8 @@ Dictionary CassieTriangulator::triangulate(const PackedVector3Array &p_boundary,
 	// edgeProtect sub-stages (ENG-82 hot-block localization).
 	uint64_t t_ep_perturb = 0, t_ep_isprot1 = 0, t_ep_corner = 0,
 			 t_ep_midpts = 0, t_ep_finalize = 0;
+	// dmwt_prep sub-stages (post-ENG-82 follow-up).
+	uint64_t t_dp_gentri = 0, t_dp_buildlist = 0, t_dp_delaunay = 0;
 	int ep_perturb_iters = 0;
 
 	const uint64_t t_mc0 = verbose ? time->get_ticks_usec() : 0;
@@ -176,9 +284,25 @@ Dictionary CassieTriangulator::triangulate(const PackedVector3Array &p_boundary,
 	mwt::DMWT dmwt(ptn, pts, deGenPts, curve.isDeGen);
 	dmwt.setWeights(0.0f, 0.0f, 1.0f, 1.0f, 0.0f);
 	dmwt.setDot(false);
-	dmwt.preprocess();
+	// Cross-stage Delaunay reuse: MingCurve already computed Delaunay3D on the
+	// same post-EP points. When it can hand off a remapped trifacelist, DMWT
+	// skips its own delaunay.compute() call (~3 ms at nB=20, ~79 ms at nB=140
+	// on the medium 8x8 bench). The vector outlives dmwt's preprocess() call.
+	std::vector<int> presup_tris;
+	if (curve.getRemappedDelaunayFaces(presup_tris)) {
+		dmwt.setPresuppliedTris(presup_tris.data(), int(presup_tris.size() / 3));
+	}
 	if (verbose) {
+		const uint64_t t_gt0 = time->get_ticks_usec();
+		dmwt.genTriCandidatesProbe();
+		t_dp_gentri = time->get_ticks_usec() - t_gt0;
+		t_dp_delaunay = dmwt.last_delaunay_us;
+		const uint64_t t_bl0 = time->get_ticks_usec();
+		dmwt.buildListProbe();
+		t_dp_buildlist = time->get_ticks_usec() - t_bl0;
 		t_dmwt_prep = time->get_ticks_usec() - t_pp0;
+	} else {
+		dmwt.preprocess();
 	}
 
 	const uint64_t t_st0 = verbose ? time->get_ticks_usec() : 0;
@@ -218,6 +342,10 @@ Dictionary CassieTriangulator::triangulate(const PackedVector3Array &p_boundary,
 				nB, int(t_mc), int(t_dmwt_prep), int(t_dmwt_start),
 				int(t_pack), int(t_refine),
 				int(t_mc + t_dmwt_prep + t_dmwt_start + t_pack + t_refine)));
+		print_line(vformat(
+				"[CassieTriangulator]   dmwt_prep: genTri=%d us (delaunay3d=%d us)  "
+				"buildList=%d us",
+				int(t_dp_gentri), int(t_dp_delaunay), int(t_dp_buildlist)));
 		print_line(vformat(
 				"[CassieTriangulator]   edgeProtect: perturb=%d us (iters=%d)  "
 				"isprotected=%d us  protectCorner=%d us  insertMidPoints=%d us  "

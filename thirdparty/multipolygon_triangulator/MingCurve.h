@@ -43,6 +43,15 @@ public:
 	bool getCurveAfterEPProbe()   { return getCurveAfterEP(); }
 	void perturbPtsProbe(double ptb) { perturbPts(ptb); }
 
+	// dmwt_prep follow-up: post-EP, MingCurve's cached Delaunay trifacelist
+	// (indices into tempC[0..org_n-1]) is still valid for the post-EP point
+	// set when no Steiner insertion happened — the points are the same up to
+	// the newCurve permutation captured during getCurveAfterEP. This writes
+	// a remapped trifacelist (post-EP indices) so DMWT::genTriCandidates can
+	// skip its own Delaunay3D call. Returns false when the cache is stale,
+	// Steiner points were inserted, or any reason DMWT must compute fresh.
+	bool getRemappedDelaunayFaces(std::vector<int>& out) const;
+
 	//-------------evaluations--------------//
 	float timeReadIn;
 	float timeEdgeProtect;
@@ -94,6 +103,14 @@ private:
 	// loop — which mutates tempC via splitEdge — still recomputes correctly.
 	std::vector<int> _cached_trifacelist;
 	bool _facelist_cached = false;
+	// Cache stamp: snapshot of org_n at the time the cache was populated.
+	// splitEdge bumps org_n; comparing against current org_n detects Steiner
+	// insertion (cache is invalid for the post-EP point set in that case).
+	int _facelist_org_n = 0;
+	// Permutation captured by getCurveAfterEP: _ep_permutation[i] is the
+	// tempC index that became post-EP index i. Used to remap _cached_trifacelist
+	// from tempC indices to post-EP indices for DMWT.
+	std::vector<int> _ep_permutation;
 
 	// ------------------- for cycle project -----------------//
 	bool isDeGenCase();

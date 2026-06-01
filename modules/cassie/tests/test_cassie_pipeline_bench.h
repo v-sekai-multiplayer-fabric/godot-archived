@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include "../src/cassie_triangulator.h"
 #include "../src/sketch/cassie_curvenet.h"
 #include "../src/sketch/cassie_curvenet_extractor.h"
 #include "../src/sketch/cassie_final_stroke.h"
@@ -19,6 +20,7 @@
 
 #include "core/io/file_access.h"
 #include "core/math/vector3.h"
+#include "core/os/os.h"
 #include "core/os/time.h"
 #include "core/variant/variant.h"
 #include "scene/resources/curve.h"
@@ -163,6 +165,7 @@ static uint64_t _run_scale(const String &p_label, int p_grid_N,
 		warm_mgr.instantiate();
 		warm_mgr->set_graph(warm_g);
 		warm_mgr->set_target_edge_length(p_target_edge_length);
+		warm_mgr->set_async_triangulation(false); // bench measures sync latency
 		warm_mgr->update();
 	}
 
@@ -198,6 +201,7 @@ static uint64_t _run_scale(const String &p_label, int p_grid_N,
 	mgr.instantiate();
 	mgr->set_graph(g);
 	mgr->set_target_edge_length(p_target_edge_length);
+	mgr->set_async_triangulation(false); // bench measures sync latency
 	const uint64_t mu_t0 = time->get_ticks_usec();
 	Dictionary upd = mgr->update();
 	const uint64_t mu_us = time->get_ticks_usec() - mu_t0;
@@ -323,7 +327,20 @@ static Ref<ArrayMesh> _load_bench_mesh(const String &p_path) {
 }
 
 TEST_CASE_PENDING("[Cassie][PipelineBench] Real mesh: Sketchfab character → curvenet → graph → SurfaceManager") {
-	const String mesh_path = "E:/tmp/cassie_bench_character.bin";
+	// Path resolution: CASSIE_BENCH_MESH_PATH env var wins, otherwise the
+	// platform-default tmp paths. Lets the same binary run on desktop
+	// (Windows E:/tmp) and the Steam Deck / Quest 3 (/home/deck/cassie-bench)
+	// without re-compilation.
+	String mesh_path;
+	if (OS::get_singleton()->has_environment("CASSIE_BENCH_MESH_PATH")) {
+		mesh_path = OS::get_singleton()->get_environment("CASSIE_BENCH_MESH_PATH");
+	} else {
+#ifdef WINDOWS_ENABLED
+		mesh_path = "E:/tmp/cassie_bench_character.bin";
+#else
+		mesh_path = "/tmp/cassie_bench_character.bin";
+#endif
+	}
 	Ref<ArrayMesh> mesh = _load_bench_mesh(mesh_path);
 	if (mesh.is_null()) {
 		MESSAGE(vformat(
@@ -392,6 +409,7 @@ TEST_CASE_PENDING("[Cassie][PipelineBench] Real mesh: Sketchfab character → cu
 	mgr.instantiate();
 	mgr->set_graph(g);
 	mgr->set_target_edge_length(real_t(0.05));
+	mgr->set_async_triangulation(false); // bench measures sync latency
 	const uint64_t mu_t0 = time->get_ticks_usec();
 	Dictionary upd = mgr->update();
 	const uint64_t mu_us = time->get_ticks_usec() - mu_t0;
@@ -424,6 +442,90 @@ TEST_CASE_PENDING("[Cassie][PipelineBench] Real mesh: Sketchfab character → cu
 			counts.node_count, counts.edge_count, counts.cycle_count,
 			new_patches.size(), counts.total_mesh_vertices,
 			counts.total_mesh_faces));
+}
+
+// ── Planar-loop probe ─────────────────────────────────────────────────────
+//
+// Picks the kind of input you'd get if the user clicked on a flat region of
+// a Sketchfab model — coplanar samples on a closed boundary loop. Three
+// shapes exercise different RDP regimes:
+//   - square_20pts: 4 corners + 4 mid-edge samples per side → RDP best case
+//     (long colinear runs collapse to 4 corners)
+//   - circle_20pts: uniformly curved → RDP worst case (every sample preserved)
+//   - L_shape_24pts: concavity with mixed straight & corner segments
+//
+// All loops lie in y=0 — Geogram's 3D Delaunay returns empty on the first try,
+// MingCurve perturbs (CASSIE_TRIANGULATOR_PROFILE shows perturb iters>0) then
+// retries until 3D works. The 2D fallback also exists in cassie::DelaunayFaces
+// for the truly-flat case. Watch the probe output to see which path each loop
+// takes.
+
+static PackedVector3Array _make_planar_square(int p_per_side) {
+	// 4 sides × p_per_side samples, last sample of each side shared with first
+	// of next. Total = 4*(p_per_side - 1) points, evenly spaced.
+	PackedVector3Array pts;
+	const Vector3 corners[4] = {
+		Vector3(0, 0, 0), Vector3(1, 0, 0),
+		Vector3(1, 0, 1), Vector3(0, 0, 1),
+	};
+	for (int s = 0; s < 4; ++s) {
+		const Vector3 a = corners[s];
+		const Vector3 b = corners[(s + 1) % 4];
+		for (int i = 0; i < p_per_side - 1; ++i) {
+			const real_t t = real_t(i) / real_t(p_per_side - 1);
+			pts.push_back(a.lerp(b, t));
+		}
+	}
+	return pts;
+}
+
+static PackedVector3Array _make_planar_circle(int p_count, real_t p_radius) {
+	PackedVector3Array pts;
+	pts.resize(p_count);
+	for (int i = 0; i < p_count; ++i) {
+		const real_t a = real_t(i) * real_t(Math::TAU) / real_t(p_count);
+		pts.write[i] = Vector3(p_radius * Math::cos(a), 0, p_radius * Math::sin(a));
+	}
+	return pts;
+}
+
+static PackedVector3Array _make_planar_L(int p_per_side) {
+	// L-shape outline, six straight segments. Tests concavity + straight runs.
+	const Vector3 corners[6] = {
+		Vector3(0, 0, 0), Vector3(2, 0, 0), Vector3(2, 0, 1),
+		Vector3(1, 0, 1), Vector3(1, 0, 2), Vector3(0, 0, 2),
+	};
+	PackedVector3Array pts;
+	for (int s = 0; s < 6; ++s) {
+		const Vector3 a = corners[s];
+		const Vector3 b = corners[(s + 1) % 6];
+		for (int i = 0; i < p_per_side - 1; ++i) {
+			const real_t t = real_t(i) / real_t(p_per_side - 1);
+			pts.push_back(a.lerp(b, t));
+		}
+	}
+	return pts;
+}
+
+static void _probe_planar(const String &p_label, const PackedVector3Array &p_loop,
+		real_t p_target_edge_length) {
+	const Time *time = Time::get_singleton();
+	const uint64_t t0 = time->get_ticks_usec();
+	Dictionary r = CassieTriangulator::triangulate(p_loop, p_target_edge_length);
+	const uint64_t us = time->get_ticks_usec() - t0;
+	const bool ok = r.get("success", false);
+	PackedVector3Array v = r.get("vertices", PackedVector3Array());
+	PackedInt32Array f = r.get("faces", PackedInt32Array());
+	MESSAGE(vformat(
+			"[CassiePlanarProbe] %s  nB_in=%d  ok=%s  out_verts=%d  out_faces=%d  total=%d us",
+			p_label, p_loop.size(), ok ? "yes" : "no",
+			v.size(), int(f.size() / 3), int(us)));
+}
+
+TEST_CASE_PENDING("[Cassie][PipelineBench] Planar loop probe: square / circle / L") {
+	_probe_planar("square(4x6=20pt)", _make_planar_square(6), real_t(0.1));
+	_probe_planar("circle(20pt r=0.5)", _make_planar_circle(20, real_t(0.5)), real_t(0.1));
+	_probe_planar("L_shape(6x4=18pt)", _make_planar_L(4), real_t(0.1));
 }
 
 } // namespace TestCassiePipelineBench

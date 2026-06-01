@@ -372,6 +372,7 @@ bool MingCurve::passTetGen(){
 	_cached_trifacelist.assign(faces.trifacelist,
 			faces.trifacelist + faces.numberoftrifaces * 3);
 	_facelist_cached = true;
+	_facelist_org_n = org_n;
 	return faces.numberoftrifaces > 0;
 }
 //Check whether the curve is alread edge-protected
@@ -393,10 +394,13 @@ bool MingCurve::isProtected(){
 	int tmpTn;
 	int * tmpTris;
 	cassie::DelaunayFaces faces; // fallback storage when cache is cold
-	if (_facelist_cached) {
+	// Reuse cache when it covers the current tempC[0..org_n-1] (stamp matches).
+	// splitEdge bumps org_n, so the insertMidPointsTetgen while-loop naturally
+	// falls through to recompute after each insertion. perturbPts mutates in
+	// place without changing org_n; it explicitly invalidates the flag.
+	if (_facelist_cached && _facelist_org_n == org_n) {
 		tmpTn = int(_cached_trifacelist.size() / 3);
 		tmpTris = _cached_trifacelist.data();
-		_facelist_cached = false; // consume — next call must recompute
 	} else {
 		std::vector<double> org_pts(org_n * 3);
 		for (int i = 0; i < org_n; i++) {
@@ -413,6 +417,11 @@ bool MingCurve::isProtected(){
 		}
 		tmpTn = faces.numberoftrifaces;
 		tmpTris = faces.trifacelist;
+		// Refresh cache from the just-computed result so the next loop
+		// iteration (and downstream getRemappedDelaunayFaces) sees fresh data.
+		_cached_trifacelist.assign(tmpTris, tmpTris + tmpTn * 3);
+		_facelist_cached = true;
+		_facelist_org_n = org_n;
 	}
 	int tri[3]; int p1, p2; int pos;
 	for (int i=0; i<tmpTn; i++){
@@ -507,6 +516,8 @@ bool MingCurve::getCurveAfterEP(){
 	numofpoints = newCurve.size();
 	n_after = numofpoints;
 	n_ratio = (float)n_after/n_before;
+	// Capture the tempC→post-EP permutation for cross-stage Delaunay reuse.
+	_ep_permutation = newCurve;
 	points = new double[3 * numofpoints];
 	Point3 pt;
 	for (int i=0; i<numofpoints; i++) {
@@ -546,6 +557,40 @@ bool MingCurve::getCurveAfterEP(){
 	}
 	return true;
 }
+
+bool MingCurve::getRemappedDelaunayFaces(std::vector<int>& out) const {
+	// Reusable only when the cached trifacelist still matches tempC AND
+	// no Steiner points were inserted (numofpoints == cached org_n).
+	if (!_facelist_cached) {
+		return false;
+	}
+	const int n = int(_ep_permutation.size());
+	if (n != _facelist_org_n || n != numofpoints) {
+		return false;
+	}
+	// _ep_permutation[i] = tempC index that became post-EP index i.
+	// Build inverse: tempC index → post-EP index.
+	std::vector<int> inv(_facelist_org_n, -1);
+	for (int i = 0; i < n; ++i) {
+		const int t = _ep_permutation[i];
+		if (t < 0 || t >= _facelist_org_n) {
+			return false;
+		}
+		inv[t] = i;
+	}
+	const std::vector<int>& src = _cached_trifacelist;
+	out.resize(src.size());
+	for (size_t i = 0; i < src.size(); ++i) {
+		const int t = src[i];
+		if (t < 0 || t >= _facelist_org_n || inv[t] < 0) {
+			out.clear();
+			return false;
+		}
+		out[i] = inv[t];
+	}
+	return true;
+}
+
 bool MingCurve::isDeGenCase(){
 	if (org_n<=3) {
 		isDeGen = true;
@@ -577,6 +622,10 @@ bool MingCurve::isDeGenCase(){
 }
 // give some perturbation for tempC
 void MingCurve::perturbPts(double ptb){
+	// In-place tempC mutation: org_n unchanged so the cache stamp won't catch
+	// this on its own. Invalidate explicitly so the next passTetGen / isProtected
+	// recomputes against the perturbed points.
+	_facelist_cached = false;
 	for (int i=0; i<org_n; i++){
 		tempC[i].pertube(ptb*(i%5));
 	}

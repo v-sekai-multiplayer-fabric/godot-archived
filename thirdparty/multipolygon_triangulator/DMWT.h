@@ -31,6 +31,25 @@ public:
   DMWT(int ptn, double* pts, double* deGenPts, float* norms, bool isdegen);
   ~DMWT();
   void preprocess();
+
+  // ENG-82 follow-up: sub-stage probes for preprocess() timing. The cassie
+  // harness in cassie_triangulator.cpp calls these in place of preprocess()
+  // when CASSIE_TRIANGULATOR_PROFILE is set, then reads last_delaunay_us to
+  // separate Delaunay3D cost from the rest of genTriCandidates. The probes
+  // forward to the protected implementations; no behavioural change.
+  void genTriCandidatesProbe() { genTriCandidates(); }
+  void buildListProbe()        { buildList(); }
+  uint64_t last_delaunay_us = 0;
+
+  // Cross-stage Delaunay reuse: MingCurve already ran the same Delaunay3D
+  // on the same post-EP points. When set, genTriCandidates copies these
+  // and skips its own delaunay.compute() call. The pointer is non-owning;
+  // caller keeps the data alive until after preprocess() returns.
+  void setPresuppliedTris(const int* p_tris, int p_count) {
+    presupplied_tris_   = p_tris;
+    presupplied_tris_n_ = p_count;
+  }
+
   bool start();
   void setWeights(float wtri, float wedge, float wbitri, float wtribd, float wwst);
 
@@ -91,6 +110,10 @@ protected:
   int** ehashRight;
 
   int intsTriInd[2];
+
+  // Cross-stage Delaunay reuse — see setPresuppliedTris().
+  const int* presupplied_tris_   = nullptr;
+  int        presupplied_tris_n_ = 0;
 
   //-------------functions--------------//
   int scanTrianglesOnce();
