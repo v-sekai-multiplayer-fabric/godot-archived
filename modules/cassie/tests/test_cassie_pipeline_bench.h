@@ -10,13 +10,18 @@
 
 #pragma once
 
+#include "../src/sketch/cassie_curvenet.h"
+#include "../src/sketch/cassie_curvenet_extractor.h"
+#include "../src/sketch/cassie_final_stroke.h"
 #include "../src/sketch/cassie_sketch_graph.h"
 #include "../src/sketch/cassie_surface_manager.h"
 #include "../src/sketch/cassie_surface_patch.h"
 
+#include "core/io/file_access.h"
 #include "core/math/vector3.h"
 #include "core/os/time.h"
 #include "core/variant/variant.h"
+#include "scene/resources/curve.h"
 #include "scene/resources/mesh.h"
 #include "tests/test_macros.h"
 
@@ -253,6 +258,172 @@ TEST_CASE_PENDING("[Cassie][PipelineBench] Large: 16x16 grid, 225 quad cycles (2
 				"target_edge_length or drop scale.",
 				int(total_us), int(budget_us)));
 	}
+}
+
+// ── Real-mesh scale — Sketchfab character mesh ────────────────────────────
+//
+// Loads a binary mesh dump from `E:\tmp\cassie_bench_character.bin` exported
+// from the Sketchfab "Low Poly Character Base Mesh" (Qirin, CC-BY,
+// uid 130eb07f553d49bd9012ab6717c897e8) via Blender at 1.7 m scale —
+// 1918 verts, 1580 triangles. Binary format:
+//   magic 4 bytes "CSBM"
+//   uint32 LE vertex_count
+//   uint32 LE triangle_count
+//   vertex_count × float32 LE × 3   (positions)
+//   triangle_count × uint32 LE × 3  (indices)
+//
+// Pipeline routed through CassieCurvenetExtractor (per the standing
+// memory: "For real-mesh benches use CassieCurvenetExtractor.extract(patch,
+// 200); never hand-author Curve3Ds through the AABB"). The extractor
+// produces a curvenet; each curve's tessellated points are pushed as a
+// stroke into the same CassieSketchGraph → SurfaceManager pipeline the
+// synthetic scales exercise.
+//
+// Skips with a MESSAGE if the .bin isn't on disk so CI without the
+// asset stays green.
+
+static Ref<ArrayMesh> _load_bench_mesh(const String &p_path) {
+	Ref<ArrayMesh> mesh;
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
+	if (f.is_null()) {
+		return mesh;
+	}
+	uint8_t magic[4] = {};
+	if (f->get_buffer(magic, 4) != 4 ||
+			magic[0] != 'C' || magic[1] != 'S' || magic[2] != 'B' || magic[3] != 'M') {
+		return mesh;
+	}
+	const uint32_t vc = f->get_32();
+	const uint32_t tc = f->get_32();
+	if (vc == 0 || tc == 0) {
+		return mesh;
+	}
+	PackedVector3Array verts;
+	verts.resize(int(vc));
+	for (uint32_t i = 0; i < vc; ++i) {
+		const float x = f->get_float();
+		const float y = f->get_float();
+		const float z = f->get_float();
+		verts.write[i] = Vector3(real_t(x), real_t(y), real_t(z));
+	}
+	PackedInt32Array idx;
+	idx.resize(int(tc) * 3);
+	for (uint32_t i = 0; i < tc; ++i) {
+		idx.write[i * 3 + 0] = int(f->get_32());
+		idx.write[i * 3 + 1] = int(f->get_32());
+		idx.write[i * 3 + 2] = int(f->get_32());
+	}
+	Array arrays;
+	arrays.resize(Mesh::ARRAY_MAX);
+	arrays[Mesh::ARRAY_VERTEX] = verts;
+	arrays[Mesh::ARRAY_INDEX] = idx;
+	mesh.instantiate();
+	mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+	return mesh;
+}
+
+TEST_CASE_PENDING("[Cassie][PipelineBench] Real mesh: Sketchfab character → curvenet → graph → SurfaceManager") {
+	const String mesh_path = "E:/tmp/cassie_bench_character.bin";
+	Ref<ArrayMesh> mesh = _load_bench_mesh(mesh_path);
+	if (mesh.is_null()) {
+		MESSAGE(vformat(
+				"[CassiePipelineBench] real-mesh skipped: %s not found. Run the "
+				"Blender export step from the session log to regenerate.",
+				mesh_path));
+		return;
+	}
+	const Time *time = Time::get_singleton();
+
+	// Stage 0 — wrap mesh in SurfacePatch (rest-pose ingestion, normal
+	// computation, BVH build).
+	const uint64_t sp_t0 = time->get_ticks_usec();
+	Ref<CassieSurfacePatch> patch;
+	patch.instantiate();
+	patch->set_mesh(mesh);
+	const uint64_t sp_us = time->get_ticks_usec() - sp_t0;
+
+	// Stage 1 — curvenet extraction (the "automatic detection" path the
+	// editing demo uses for first-time mesh ingestion).
+	const uint64_t ex_t0 = time->get_ticks_usec();
+	Ref<CassieCurvenet> cn = CassieCurvenetExtractor::extract(patch, 200);
+	const uint64_t ex_us = time->get_ticks_usec() - ex_t0;
+	REQUIRE_MESSAGE(cn.is_valid(),
+			"CassieCurvenetExtractor::extract should yield a valid curvenet for the character");
+	const TypedArray<CassieFinalStroke> curves = cn->get_curves();
+	const int curve_count = curves.size();
+
+	// Stage 2 — populate CassieSketchGraph from each extracted curve.
+	// Curve3D::tessellate_even_length gives the stroke samples; flat
+	// up-normals (mesh is roughly Y-up after the export).
+	Ref<CassieSketchGraph> g;
+	g.instantiate();
+	int total_input_samples = 0;
+	const uint64_t pop_t0 = time->get_ticks_usec();
+	for (int i = 0; i < curve_count; ++i) {
+		Ref<CassieFinalStroke> stroke = curves[i];
+		if (stroke.is_null()) {
+			continue;
+		}
+		Ref<Curve3D> c = stroke->get_curve();
+		if (c.is_null() || c->get_point_count() < 2) {
+			continue;
+		}
+		const PackedVector3Array pts = c->tessellate_even_length(4, real_t(0.02));
+		if (pts.size() < 2) {
+			continue;
+		}
+		PackedVector3Array nrms;
+		nrms.resize(pts.size());
+		for (int j = 0; j < pts.size(); ++j) {
+			nrms.write[j] = Vector3(0, 1, 0);
+		}
+		g->add_stroke(pts, nrms);
+		total_input_samples += pts.size();
+	}
+	const uint64_t pop_us = time->get_ticks_usec() - pop_t0;
+
+	// Stage 3 — find_cycles.
+	const uint64_t fc_t0 = time->get_ticks_usec();
+	Array cycles = g->find_cycles();
+	const uint64_t fc_us = time->get_ticks_usec() - fc_t0;
+
+	// Stage 4 — SurfaceManager update.
+	Ref<CassieSurfaceManager> mgr;
+	mgr.instantiate();
+	mgr->set_graph(g);
+	mgr->set_target_edge_length(real_t(0.05));
+	const uint64_t mu_t0 = time->get_ticks_usec();
+	Dictionary upd = mgr->update();
+	const uint64_t mu_us = time->get_ticks_usec() - mu_t0;
+
+	PipelineCounts counts;
+	counts.node_count = g->get_node_count();
+	counts.edge_count = g->get_edge_count();
+	counts.cycle_count = cycles.size();
+	const TypedArray<CassieSurfacePatch> new_patches = upd["new_patches"];
+	_accumulate_mesh_counts(new_patches, counts);
+
+	MESSAGE(vformat(
+			"[CassiePipelineBench] real-mesh(character-1.7m)  source_verts=%d  "
+			"source_tris=%d  curves=%d  input_samples=%d",
+			mesh->get_surface_count() > 0
+				? int(PackedVector3Array(mesh->surface_get_arrays(0)[Mesh::ARRAY_VERTEX]).size())
+				: 0,
+			mesh->get_surface_count() > 0
+				? int(PackedInt32Array(mesh->surface_get_arrays(0)[Mesh::ARRAY_INDEX]).size()) / 3
+				: 0,
+			curve_count, total_input_samples));
+	MESSAGE(vformat(
+			"[CassiePipelineBench] real-mesh(character-1.7m)  set_mesh=%d us  "
+			"extract_curvenet=%d us  populate_graph=%d us  find_cycles=%d us  "
+			"manager_update=%d us",
+			int(sp_us), int(ex_us), int(pop_us), int(fc_us), int(mu_us)));
+	MESSAGE(vformat(
+			"[CassiePipelineBench] real-mesh(character-1.7m)  nodes=%d  edges=%d  "
+			"cycles=%d  new_patches=%d  mesh_verts=%d  mesh_faces=%d",
+			counts.node_count, counts.edge_count, counts.cycle_count,
+			new_patches.size(), counts.total_mesh_vertices,
+			counts.total_mesh_faces));
 }
 
 } // namespace TestCassiePipelineBench
