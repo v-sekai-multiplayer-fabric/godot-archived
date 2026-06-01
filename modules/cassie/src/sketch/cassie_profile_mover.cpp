@@ -1057,7 +1057,16 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 	for (int v = 0; v < vc; ++v) {
 		out_normals.write[v] = Vector3();
 	}
-	const bool have_rest_normals = int(rest_vertex_normals.size()) == vc;
+	// J^-T transfer requires BOTH rest vertex normals AND the bind-time
+	// pre-inverted rest face frames. The frames are only populated when
+	// _build_harmonic_state runs to completion (i.e., the mesh had
+	// enough vertices/triangles/samples to build the harmonic state).
+	// On small meshes (e.g., the 8-vertex cube fixture) the harmonic
+	// build early-exits and rest_face_frame_inv stays empty; in that
+	// case fall back to the angle-weighted face-normal path so we don't
+	// index an empty vector. ENG-72.
+	const bool have_rest_normals = int(rest_vertex_normals.size()) == vc
+			&& int(rest_face_frame_inv.size()) == tc;
 	auto vertex_angle = [](const Vector3 &u, const Vector3 &v) {
 		const real_t lu = u.length();
 		const real_t lv = v.length();
