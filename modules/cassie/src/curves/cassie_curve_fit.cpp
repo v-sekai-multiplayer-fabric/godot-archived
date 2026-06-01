@@ -422,3 +422,141 @@ Ref<Curve3D> cassie_fit_curve(const PackedVector3Array &p_points, float p_error,
 
 	return build_curve3d_from_segments(segments);
 }
+
+Vector<Ref<Curve3D>> cassie_curve_split_for_constraints(
+		const Ref<Curve3D> &p_curve,
+		const PackedFloat32Array &p_params,
+		float p_snap_threshold) {
+	Vector<Ref<Curve3D>> result;
+	if (p_curve.is_null() || p_curve->get_point_count() < 2) {
+		result.push_back(p_curve);
+		return result;
+	}
+
+	const int n = p_params.size();
+	if (n == 0) {
+		result.push_back(p_curve);
+		return result;
+	}
+
+	// Copy + sort the params so the renormalization-by-remainder walk is
+	// well-defined even if the caller passed them out of order.
+	Vector<real_t> params;
+	params.resize(n);
+	{
+		real_t *w = params.ptrw();
+		const float *src = p_params.ptr();
+		for (int i = 0; i < n; ++i) {
+			w[i] = real_t(src[i]);
+		}
+	}
+	params.sort();
+
+	Ref<Curve3D> remainder = p_curve;
+	real_t last_t = real_t(0.0);
+	for (int i = 0; i < n; ++i) {
+		const real_t t = CLAMP(params[i], real_t(0.0), real_t(1.0));
+		const real_t window = real_t(1.0) - last_t;
+		// last_t == 1.0 means everything left to split sits on the final
+		// anchor — push degenerate substrokes for the remaining params.
+		real_t local_t = real_t(0.0);
+		if (window > real_t(0.0)) {
+			local_t = (t - last_t) / window;
+			if (local_t < real_t(0.0)) {
+				local_t = real_t(0.0);
+			} else if (local_t > real_t(1.0)) {
+				local_t = real_t(1.0);
+			}
+		}
+		Ref<Curve3D> left = cassie_curve_cut_at(remainder, float(local_t),
+				/*p_throw_before=*/false, p_snap_threshold);
+		Ref<Curve3D> right = cassie_curve_cut_at(remainder, float(local_t),
+				/*p_throw_before=*/true, p_snap_threshold);
+		result.push_back(left);
+		remainder = right;
+		last_t = t;
+	}
+	result.push_back(remainder);
+	return result;
+}
+
+float cassie_curve_project_point(
+		const Ref<Curve3D> &p_curve,
+		const Vector3 &p_target,
+		Vector3 &r_position,
+		int p_max_iter) {
+	r_position = Vector3();
+	if (p_curve.is_null() || p_curve->get_point_count() < 2) {
+		return 0.0f;
+	}
+	const int n_anchors = p_curve->get_point_count();
+	const int n_segs = n_anchors - 1;
+	if (n_segs < 1) {
+		return 0.0f;
+	}
+
+	// Rebuild CubicBeziers from anchor + handle data. Direct CubicBezier
+	// math (calculate/derivative1/derivative2) is cheaper than going through
+	// Curve3D::sample_baked inside the Newton loop.
+	Vector<CubicBezier> segs;
+	segs.resize(n_segs);
+	for (int s = 0; s < n_segs; ++s) {
+		const Vector3 a0 = p_curve->get_point_position(s);
+		const Vector3 a3 = p_curve->get_point_position(s + 1);
+		const Vector3 a1 = a0 + p_curve->get_point_out(s);
+		const Vector3 a2 = a3 + p_curve->get_point_in(s + 1);
+		segs.write[s] = CubicBezier(a0, a1, a2, a3);
+	}
+
+	// Coarse search: 8 samples per segment (plus endpoints inclusive on
+	// segment 0, exclusive thereafter to avoid double counting anchors).
+	const int samples_per_seg = 8;
+	int best_seg = 0;
+	real_t best_u = 0.0;
+	real_t best_dist2 = real_t(1e30);
+	for (int s = 0; s < n_segs; ++s) {
+		for (int k = 0; k <= samples_per_seg; ++k) {
+			if (s > 0 && k == 0) {
+				continue;
+			}
+			const real_t u = real_t(k) / real_t(samples_per_seg);
+			const Vector3 P = segs[s].calculate(u);
+			const real_t d2 = (P - p_target).length_squared();
+			if (d2 < best_dist2) {
+				best_dist2 = d2;
+				best_seg = s;
+				best_u = u;
+			}
+		}
+	}
+
+	// Newton refinement on the chosen segment. Same residual + Jacobian as
+	// reparameterize() above: residual = d · q1, jacobian = q1·q1 + d·q2.
+	const CubicBezier &seg = segs[best_seg];
+	real_t u = best_u;
+	for (int iter = 0; iter < p_max_iter; ++iter) {
+		const Vector3 d = seg.calculate(u) - p_target;
+		const Vector3 q1 = seg.derivative1(u);
+		const Vector3 q2 = seg.derivative2(u);
+		const real_t num = d.dot(q1);
+		const real_t den = q1.dot(q1) + d.dot(q2);
+		if (Math::is_zero_approx(den)) {
+			break;
+		}
+		real_t u_next = u - num / den;
+		if (u_next < real_t(0.0)) {
+			u_next = real_t(0.0);
+		} else if (u_next > real_t(1.0)) {
+			u_next = real_t(1.0);
+		}
+		const real_t delta = Math::abs(u_next - u);
+		u = u_next;
+		if (delta < real_t(1e-9)) {
+			break;
+		}
+	}
+
+	r_position = seg.calculate(u);
+	const real_t t_global = (real_t(best_seg) + u) / real_t(n_segs);
+	return float(t_global);
+}

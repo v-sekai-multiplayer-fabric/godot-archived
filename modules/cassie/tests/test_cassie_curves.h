@@ -18,6 +18,8 @@
 #include "scene/resources/curve.h"
 #include "tests/test_macros.h"
 
+#include <cmath>
+
 namespace TestCassieCurves {
 
 // ── RDP ────────────────────────────────────────────────────────────────────
@@ -450,6 +452,105 @@ TEST_CASE("[Cassie][Fit] fitted Curve3D round-trips through tessellate_even_leng
 	CHECK(tess.size() >= 2);
 	CHECK(tess[0].distance_to(pts[0]) < 1e-3);
 	CHECK(tess[tess.size() - 1].distance_to(pts[n - 1]) < 1e-3);
+}
+
+// ── Tier 3 mutators: split_for_constraints + project_point ─────────────────
+
+// Helper: a straight-line Curve3D from (0,0,0) to (1,0,0). Uses 1/3-chord
+// handles so the cubic collapses to linear B(u) = (1-u)·P0 + u·P3 — splitting
+// at param u puts the De Casteljau cut at (u, 0, 0). With zero handles the
+// cubic is NOT a straight line (B(0.25) = (0.15625, 0, 0)).
+static Ref<Curve3D> make_unit_line_curve() {
+	Ref<Curve3D> c;
+	c.instantiate();
+	c->add_point(Vector3(0, 0, 0), Vector3(), Vector3(real_t(1.0 / 3.0), 0, 0));
+	c->add_point(Vector3(1, 0, 0), Vector3(real_t(-1.0 / 3.0), 0, 0), Vector3());
+	return c;
+}
+
+TEST_CASE("[Cassie][Curves] split_for_constraints: ascending splits produce uniform substrokes") {
+	Ref<Curve3D> c = make_unit_line_curve();
+	PackedFloat32Array params;
+	params.push_back(0.25f);
+	params.push_back(0.5f);
+	params.push_back(0.75f);
+	Vector<Ref<Curve3D>> result = cassie_curve_split_for_constraints(c, params, 1e-6f);
+	REQUIRE(result.size() == 4);
+
+	// Each substroke spans 0.25 of the original line.
+	for (int i = 0; i < 4; ++i) {
+		REQUIRE(result[i].is_valid());
+		REQUIRE(result[i]->get_point_count() >= 2);
+		const Vector3 s = result[i]->get_point_position(0);
+		const Vector3 e = result[i]->get_point_position(result[i]->get_point_count() - 1);
+		const real_t chord = s.distance_to(e);
+		CHECK_MESSAGE(std::abs(double(chord) - 0.25) < 1e-4,
+				vformat("substroke %d chord %f should be 0.25 — renormalization correct", i, chord));
+	}
+}
+
+TEST_CASE("[Cassie][Curves] split_for_constraints: snap-to-anchor at t=0 does not crash") {
+	Ref<Curve3D> c = make_unit_line_curve();
+	PackedFloat32Array params;
+	params.push_back(0.0f);
+	// Generous snap threshold so cut at t=0 snaps to the start anchor.
+	Vector<Ref<Curve3D>> result = cassie_curve_split_for_constraints(c, params, 0.5f);
+	REQUIRE(result.size() == 2);
+	// First substroke is degenerate (snap collapsed it to a single anchor).
+	REQUIRE(result[0].is_valid());
+	REQUIRE(result[1].is_valid());
+	// Second substroke retains the original two anchors.
+	CHECK(result[1]->get_point_count() >= 2);
+}
+
+TEST_CASE("[Cassie][Curves] project_point: target ON the curve returns t=0.5 exactly") {
+	Ref<Curve3D> c = make_unit_line_curve();
+	Vector3 pos;
+	const float t = cassie_curve_project_point(c, Vector3(0.5, 0, 0), pos);
+	CHECK_MESSAGE(std::abs(double(t) - 0.5) < 1e-6,
+			vformat("on-curve target should return t = 0.5 exactly; got %f", t));
+	CHECK(pos.distance_to(Vector3(0.5, 0, 0)) < 1e-6);
+}
+
+TEST_CASE("[Cassie][Curves] project_point: target OFF the curve projects to nearest interior point") {
+	Ref<Curve3D> c = make_unit_line_curve();
+	Vector3 pos;
+	const float t = cassie_curve_project_point(c, Vector3(0.5, 1, 0), pos);
+	CHECK_MESSAGE(std::abs(double(t) - 0.5) < 1e-3,
+			vformat("off-curve target above (0.5,0,0) should project to t = 0.5; got %f", t));
+	CHECK(pos.distance_to(Vector3(0.5, 0, 0)) < 1e-3);
+}
+
+TEST_CASE("[Cassie][Curves] project_point: target before start clamps to t=0") {
+	Ref<Curve3D> c = make_unit_line_curve();
+	Vector3 pos;
+	const float t = cassie_curve_project_point(c, Vector3(-1, 0, 0), pos);
+	CHECK_MESSAGE(std::abs(double(t)) < 1e-6,
+			vformat("target before curve start should clamp to t = 0; got %f", t));
+	CHECK(pos.distance_to(Vector3(0, 0, 0)) < 1e-6);
+}
+
+TEST_CASE("[Cassie][Curves] project_point: curved input converges within tolerance") {
+	// Fit a curve through a parabola y = x*(1-x), x ∈ [0, 1]. The midpoint
+	// (0.5, 0.25, 0) lies ON the curve to within fitting tolerance.
+	PackedVector3Array pts;
+	const int n = 40;
+	for (int i = 0; i < n; ++i) {
+		const real_t x = real_t(i) / real_t(n - 1);
+		pts.push_back(Vector3(x, x * (real_t(1.0) - x), 0));
+	}
+	Ref<Curve3D> c = cassie_fit_curve(pts, 0.01f, 0.001f);
+	REQUIRE(c.is_valid());
+	Vector3 pos;
+	// Target slightly above the apex — projection should land near apex.
+	const float t = cassie_curve_project_point(c, Vector3(0.5, 0.5, 0), pos);
+	CHECK(t >= 0.0f);
+	CHECK(t <= 1.0f);
+	// The projected position should sit close to the parabola's apex (0.5, 0.25, 0).
+	const real_t dist = pos.distance_to(Vector3(0.5, 0.25, 0));
+	CHECK_MESSAGE(dist < 0.05,
+			vformat("curved-input projection should land near apex; pos = (%f, %f, %f), dist = %f",
+					pos.x, pos.y, pos.z, dist));
 }
 
 } // namespace TestCassieCurves
