@@ -46,6 +46,10 @@ var _current_stroke: CassieInputStroke = null
 var _current_curve: Curve3D = null
 var _current_intersections: Array = []
 
+# Persistent registry of committed FinalStrokes. Fed into the sketch context
+# so the next beautify pass sees prior strokes as intersection targets.
+var _committed_strokes: Array[CassieFinalStroke] = []
+
 
 func _ready() -> void:
 	_canvas = get_node_or_null(canvas) as MeshInstance3D
@@ -93,11 +97,36 @@ func _process(_delta: float) -> void:
 				_sketch_context.mirror_enabled)
 			if solved.get("is_valid", false) and solved.get("curve", null) != null:
 				_current_curve = solved["curve"]
-				_current_intersections = solved.get("intersections", [])
+				_current_intersections = solved.get("detected_intersections", [])
+				_commit_and_split()
 			_state = TRIANGULATING
 		TRIANGULATING:
 			_emit_triangulated()
 			_reset_after_success()
+
+
+func _commit_and_split() -> void:
+	# Smallest Tier 4 demo slice: split each previously-committed stroke at
+	# the new stroke's intersection point on it, then append the new stroke.
+	# Multi-intersection-per-old-stroke (grouping ICs by intersected stroke)
+	# is a follow-up generalisation.
+	var snap_threshold: float = max(beautifier_params.min_distance_between_anchors, 0.001)
+	for ic in _current_intersections:
+		if ic == null:
+			continue
+		var old_stroke: CassieFinalStroke = ic.get_intersected_stroke()
+		if old_stroke == null or not _committed_strokes.has(old_stroke):
+			continue
+		var single_ic: Array[CassieIntersectionConstraint] = [ic]
+		var substrokes: Array = CassieFinalStroke.split_at_constraints(
+			old_stroke, single_ic, snap_threshold)
+		_committed_strokes.erase(old_stroke)
+		for piece in substrokes:
+			_committed_strokes.append(piece)
+	var new_stroke := CassieFinalStroke.new()
+	new_stroke.set_curve(_current_curve, false)
+	_committed_strokes.append(new_stroke)
+	_sketch_context.set_existing_strokes(_committed_strokes)
 
 
 func _emit_triangulated() -> void:

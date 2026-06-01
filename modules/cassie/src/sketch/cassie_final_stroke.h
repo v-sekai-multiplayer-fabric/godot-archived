@@ -3,6 +3,7 @@
 #include "core/io/resource.h"
 #include "core/math/vector3.h"
 #include "core/object/ref_counted.h"
+#include "core/variant/typed_array.h"
 #include "scene/resources/curve.h"
 
 // CassieFinalStroke holds a beautified, immutable stroke that has been
@@ -55,4 +56,11 @@ public:
 
 	// Returns the closest point on this stroke's curve to p_position.
 	Vector3 closest_point(const Vector3 &p_position) const;
+
+	// GDScript-bound static wrapper for cassie_split_stroke_at_constraints.
+	// Implementation forwards to the free function in cassie_intersection_finder.
+	static TypedArray<CassieFinalStroke> split_at_constraints(
+			const Ref<CassieFinalStroke> &p_stroke,
+			const TypedArray<CassieIntersectionConstraint> &p_constraints,
+			real_t p_snap_threshold);
 };

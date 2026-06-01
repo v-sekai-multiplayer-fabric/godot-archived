@@ -93,8 +93,13 @@ Dictionary CassieBeautifier::beautify(
 	}
 
 	// Collect intersection candidates, then refine them via CorrectIntersections.
+	// Track refined intersections separately so the Tier 4 split + commit flow
+	// can consume them directly via result["intersections"] without a downcast
+	// off the base-typed `candidates` array.
 	TypedArray<CassieConstraint> candidates;
 	TypedArray<CassieIntersectionConstraint> raw_inters;
+	TypedArray<CassieIntersectionConstraint> refined_inters;
+	TypedArray<CassieMirrorPlaneConstraint> refined_mirrors;
 	if (p_context.is_valid()) {
 		raw_inters = cassie_find_intersections(
 				fitted, p_context->get_existing_strokes(),
@@ -110,17 +115,20 @@ Dictionary CassieBeautifier::beautify(
 			Ref<CassieIntersectionConstraint> c = raw_inters[i];
 			if (c.is_null() || c->get_intersected_stroke().is_null()) {
 				candidates.push_back(c);
+				refined_inters.push_back(c);
 				continue;
 			}
 			Ref<Curve3D> intersected = c->get_intersected_stroke()->get_curve();
 			if (intersected.is_null() || intersected->get_baked_length() <= 0.0) {
 				candidates.push_back(c);
+				refined_inters.push_back(c);
 				continue;
 			}
 			const real_t baked_old = intersected->get_baked_length();
 			const real_t offset_old = c->get_old_curve_offset();
 			if (offset_old <= 0.0 || offset_old >= baked_old) {
 				candidates.push_back(c);
+				refined_inters.push_back(c);
 				continue;
 			}
 			// Walk a small zone +/- search_distance/2 around the initial
@@ -131,6 +139,7 @@ Dictionary CassieBeautifier::beautify(
 			const real_t zone_end = MIN(baked_old, offset_old + half);
 			if (zone_end - zone_start < search_distance * real_t(0.1)) {
 				candidates.push_back(c);
+				refined_inters.push_back(c);
 				continue;
 			}
 			const real_t step = (zone_end - zone_start) / real_t(N_steps);
@@ -150,6 +159,7 @@ Dictionary CassieBeautifier::beautify(
 			Ref<CassieIntersectionConstraint> refined = c->get_intersected_stroke()->get_constraint(
 					best_pos, p_params->get_snap_to_existing_node_threshold());
 			candidates.push_back(refined);
+			refined_inters.push_back(refined);
 		}
 
 		if (p_mirror && p_context->is_mirror_enabled()) {
@@ -158,9 +168,17 @@ Dictionary CassieBeautifier::beautify(
 					p_params->get_proximity_threshold());
 			if (mirror.is_valid()) {
 				candidates.push_back(mirror);
+				refined_mirrors.push_back(mirror);
 			}
 		}
 	}
+	// Pre-solver detections so Tier 4 demo callers can split strokes at the
+	// raw crossing points. The solver's authoritative `result["intersections"]`
+	// (populated later by the merge from solver->solve) keeps only the
+	// "active" constraints it chose to apply — those are not what the demo
+	// flow wants for splitting existing strokes.
+	result["detected_intersections"] = refined_inters;
+	result["detected_mirror_constraints"] = refined_mirrors;
 
 	// Closed-loop detection: endpoints coincide within proximity threshold.
 	{

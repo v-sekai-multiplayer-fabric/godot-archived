@@ -689,6 +689,61 @@ TEST_CASE("[Cassie][Beautifier] beautify produces no mirror constraints when mir
 	CHECK_EQ(mirrors.size(), 0);
 }
 
+TEST_CASE("[Cassie][Beautifier] beautify exports refined intersections when a stroke crosses an existing one") {
+	// Two crossing straight-line Curve3Ds: existing on x-axis, new on y-axis.
+	// Both use 1/3-handles so the bezier collapses to linear and the segments
+	// actually intersect at (0.5, 0, 0).
+	Ref<Curve3D> existing_curve;
+	existing_curve.instantiate();
+	existing_curve->add_point(Vector3(0, 0, 0), Vector3(), Vector3(real_t(1.0 / 3.0), 0, 0));
+	existing_curve->add_point(Vector3(1, 0, 0), Vector3(real_t(-1.0 / 3.0), 0, 0), Vector3());
+	Ref<CassieFinalStroke> existing;
+	existing.instantiate();
+	existing->set_curve(existing_curve, false);
+
+	Ref<Curve3D> new_curve;
+	new_curve.instantiate();
+	new_curve->add_point(Vector3(0.5, -0.5, 0), Vector3(), Vector3(0, real_t(1.0 / 3.0), 0));
+	new_curve->add_point(Vector3(0.5, 0.5, 0), Vector3(0, real_t(-1.0 / 3.0), 0), Vector3());
+
+	TypedArray<CassieFinalStroke> existing_arr;
+	existing_arr.push_back(existing);
+
+	// First confirm cassie_find_intersections detects the crossing — isolates
+	// the beautifier-dict export bug from any sampling/fit pipeline issue.
+	TypedArray<CassieIntersectionConstraint> raw =
+			cassie_find_intersections(new_curve, existing_arr, 0.1f, 0.01f);
+	REQUIRE_MESSAGE(raw.size() > 0,
+			"sanity: cassie_find_intersections should detect the x/y axis crossing");
+
+	// Now drive the full beautify pipeline with an input stroke sampled along
+	// the same y-axis path and verify result["intersections"] is populated.
+	Ref<CassieInputStroke> stroke;
+	stroke.instantiate();
+	for (int i = 0; i < 30; ++i) {
+		const real_t t = real_t(i) / 29.0;
+		stroke->add_sample(Vector3(0.5, -0.5 + t, 0), t, 1.0);
+	}
+
+	Ref<CassieBeautifierParams> params;
+	params.instantiate();
+	params->set_min_stroke_size(0.01f);
+	params->set_proximity_threshold(0.1f);
+
+	Ref<CassieSketchContext> ctx;
+	ctx.instantiate();
+	ctx->set_existing_strokes(existing_arr);
+
+	Ref<CassieBeautifier> b;
+	b.instantiate();
+	Dictionary result = b->beautify(stroke, ctx, params, true, false);
+	REQUIRE(bool(result["is_valid"]));
+	TypedArray<CassieIntersectionConstraint> ics = result["detected_intersections"];
+	CHECK_MESSAGE(ics.size() > 0,
+			vformat("crossing stroke should produce >= 1 detected intersection; got %d",
+					ics.size()));
+}
+
 TEST_CASE("[Cassie][Beautifier] beautify on a planar stroke reports planar=true") {
 	Ref<CassieInputStroke> stroke;
 	stroke.instantiate();

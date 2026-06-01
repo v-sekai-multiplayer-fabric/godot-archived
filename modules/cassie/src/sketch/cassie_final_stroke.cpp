@@ -1,6 +1,7 @@
 #include "cassie_final_stroke.h"
 
 #include "../constraints/cassie_intersection_constraint.h"
+#include "../constraints/cassie_intersection_finder.h"
 
 #include "core/object/class_db.h"
 
@@ -56,6 +57,13 @@ Vector3 CassieFinalStroke::closest_point(const Vector3 &p_position) const {
 	return curve->get_closest_point(p_position);
 }
 
+TypedArray<CassieFinalStroke> CassieFinalStroke::split_at_constraints(
+		const Ref<CassieFinalStroke> &p_stroke,
+		const TypedArray<CassieIntersectionConstraint> &p_constraints,
+		real_t p_snap_threshold) {
+	return cassie_split_stroke_at_constraints(p_stroke, p_constraints, p_snap_threshold);
+}
+
 void CassieFinalStroke::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_id", "id"), &CassieFinalStroke::set_id);
 	ClassDB::bind_method(D_METHOD("get_id"), &CassieFinalStroke::get_id);
@@ -70,6 +78,9 @@ void CassieFinalStroke::_bind_methods() {
 			&CassieFinalStroke::get_constraint);
 	ClassDB::bind_method(D_METHOD("closest_point", "position"),
 			&CassieFinalStroke::closest_point);
+	ClassDB::bind_static_method("CassieFinalStroke",
+			D_METHOD("split_at_constraints", "stroke", "constraints", "snap_threshold"),
+			&CassieFinalStroke::split_at_constraints);
 
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "id"), "set_id", "get_id");
 }
