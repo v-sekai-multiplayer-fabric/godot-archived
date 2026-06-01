@@ -75,6 +75,7 @@ TEST_CASE("[Cassie][SurfaceManager] three-stroke triangle yields exactly one new
 	mgr.instantiate();
 	mgr->set_graph(g);
 	mgr->set_target_edge_length(real_t(0.15));
+	mgr->set_async_triangulation(false); // keep tests deterministic/synchronous
 
 	Dictionary r = mgr->update();
 	const TypedArray<CassieSurfacePatch> new_p = r["new_patches"];
@@ -108,6 +109,7 @@ TEST_CASE("[Cassie][SurfaceManager] update is idempotent — second call yields 
 	mgr.instantiate();
 	mgr->set_graph(g);
 	mgr->set_target_edge_length(real_t(0.15));
+	mgr->set_async_triangulation(false);
 
 	Dictionary first = mgr->update();
 	CHECK_EQ(int(first["active_count"]), 1);
@@ -133,6 +135,7 @@ TEST_CASE("[Cassie][SurfaceManager] two-stroke open chain → no patches") {
 	mgr.instantiate();
 	mgr->set_graph(g);
 	mgr->set_target_edge_length(real_t(0.15));
+	mgr->set_async_triangulation(false); // keep tests deterministic/synchronous
 
 	Dictionary r = mgr->update();
 	const TypedArray<CassieSurfacePatch> new_p = r["new_patches"];
@@ -154,6 +157,7 @@ TEST_CASE("[Cassie][SurfaceManager] clear drops all active patches") {
 	mgr.instantiate();
 	mgr->set_graph(g);
 	mgr->set_target_edge_length(real_t(0.15));
+	mgr->set_async_triangulation(false);
 	mgr->update();
 	CHECK_EQ(mgr->get_patch_count(), 1);
 

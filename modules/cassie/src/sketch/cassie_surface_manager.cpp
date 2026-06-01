@@ -3,6 +3,7 @@
 #include "../cassie_triangulator.h"
 
 #include "core/object/class_db.h"
+#include "core/object/worker_thread_pool.h"
 #include "scene/resources/mesh.h"
 
 String CassieSurfaceManager::_cycle_signature(const PackedInt32Array &p_cycle) {
@@ -36,22 +37,13 @@ String CassieSurfaceManager::_cycle_signature(const PackedInt32Array &p_cycle) {
 	return out;
 }
 
-Ref<CassieSurfacePatch> CassieSurfaceManager::_materialize_patch(
-		const PackedInt32Array &p_cycle) const {
-	if (graph.is_null()) {
+Ref<CassieSurfacePatch> CassieSurfaceManager::_patch_from_tri_result(
+		const Dictionary &p_tri) const {
+	if (!bool(p_tri.get("success", false))) {
 		return Ref<CassieSurfacePatch>();
 	}
-	const PackedVector3Array boundary =
-			graph->sample_cycle_boundary(p_cycle, target_edge_length);
-	if (boundary.size() < 3) {
-		return Ref<CassieSurfacePatch>();
-	}
-	Dictionary tri = CassieTriangulator::triangulate(boundary, target_edge_length);
-	if (!bool(tri.get("success", false))) {
-		return Ref<CassieSurfacePatch>();
-	}
-	const PackedVector3Array verts = tri["vertices"];
-	const PackedInt32Array faces = tri["faces"];
+	const PackedVector3Array verts = p_tri["vertices"];
+	const PackedInt32Array faces = p_tri["faces"];
 	if (verts.size() < 3 || faces.size() < 3 || faces.size() % 3 != 0) {
 		return Ref<CassieSurfacePatch>();
 	}
@@ -70,6 +62,76 @@ Ref<CassieSurfacePatch> CassieSurfaceManager::_materialize_patch(
 	return patch;
 }
 
+Ref<CassieSurfacePatch> CassieSurfaceManager::_materialize_patch_sync(
+		const PackedInt32Array &p_cycle) const {
+	if (graph.is_null()) {
+		return Ref<CassieSurfacePatch>();
+	}
+	const PackedVector3Array boundary =
+			graph->sample_cycle_boundary(p_cycle, target_edge_length);
+	if (boundary.size() < 3) {
+		return Ref<CassieSurfacePatch>();
+	}
+	Dictionary tri = CassieTriangulator::triangulate(boundary, target_edge_length);
+	return _patch_from_tri_result(tri);
+}
+
+// ------------------------------------------------------------------
+// Async worker
+// ------------------------------------------------------------------
+
+void CassieSurfaceManager::_async_triangulate(void *p_userdata) {
+	AsyncPatchJob *job = static_cast<AsyncPatchJob *>(p_userdata);
+	job->tri_result = CassieTriangulator::triangulate(
+			job->boundary, job->target_edge_length);
+}
+
+void CassieSurfaceManager::_drain_completed_jobs(
+		TypedArray<CassieSurfacePatch> &r_new_patches) {
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	if (!wtp) {
+		return;
+	}
+	LocalVector<WorkerThreadPool::TaskID> done;
+	for (const KeyValue<WorkerThreadPool::TaskID, AsyncPatchJob *> &kv :
+			pending_jobs) {
+		if (wtp->is_task_completed(kv.key)) {
+			done.push_back(kv.key);
+		}
+	}
+	for (uint32_t i = 0; i < done.size(); ++i) {
+		AsyncPatchJob *job = pending_jobs[done[i]];
+		pending_jobs.erase(done[i]);
+
+		Ref<CassieSurfacePatch> patch = _patch_from_tri_result(job->tri_result);
+		if (patch.is_valid()) {
+			active_patches.insert(job->signature, patch);
+			r_new_patches.push_back(patch);
+		}
+		memdelete(job);
+	}
+}
+
+void CassieSurfaceManager::_cancel_all_pending() {
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	for (const KeyValue<WorkerThreadPool::TaskID, AsyncPatchJob *> &kv :
+			pending_jobs) {
+		if (wtp) {
+			wtp->wait_for_task_completion(kv.key);
+		}
+		memdelete(kv.value);
+	}
+	pending_jobs.clear();
+}
+
+CassieSurfaceManager::~CassieSurfaceManager() {
+	_cancel_all_pending();
+}
+
+// ------------------------------------------------------------------
+// Public API
+// ------------------------------------------------------------------
+
 Dictionary CassieSurfaceManager::update() {
 	Dictionary result;
 	TypedArray<CassieSurfacePatch> new_patches;
@@ -81,6 +143,10 @@ Dictionary CassieSurfaceManager::update() {
 		return result;
 	}
 
+	// 1. Promote any finished async jobs to active patches.
+	_drain_completed_jobs(new_patches);
+
+	// 2. Discover current cycles.
 	const Array cycles = graph->find_cycles();
 	HashSet<String> seen_sigs;
 	for (int i = 0; i < cycles.size(); ++i) {
@@ -93,17 +159,62 @@ Dictionary CassieSurfaceManager::update() {
 			continue;
 		}
 		seen_sigs.insert(sig);
+
+		// Already active or already pending?  Nothing to do.
 		if (active_patches.has(sig)) {
 			continue;
 		}
-		Ref<CassieSurfacePatch> patch = _materialize_patch(cycle);
-		if (patch.is_valid()) {
-			active_patches.insert(sig, patch);
-			new_patches.push_back(patch);
+		bool already_pending = false;
+		for (const KeyValue<WorkerThreadPool::TaskID, AsyncPatchJob *> &kv :
+				pending_jobs) {
+			if (kv.value->signature == sig) {
+				already_pending = true;
+				break;
+			}
+		}
+		if (already_pending) {
+			continue;
+		}
+
+		if (async_triangulation) {
+			// Sample boundary on the main thread (fast, reads graph).
+			const PackedVector3Array boundary =
+					graph->sample_cycle_boundary(cycle, target_edge_length);
+			if (boundary.size() < 3) {
+				continue;
+			}
+			AsyncPatchJob *job = memnew(AsyncPatchJob);
+			job->signature = sig;
+			job->boundary = boundary;
+			job->target_edge_length = target_edge_length;
+			WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+			if (wtp) {
+				WorkerThreadPool::TaskID tid = wtp->add_native_task(
+						&_async_triangulate, job, false,
+						"CassieSurfaceManager::triangulate");
+				pending_jobs.insert(tid, job);
+			} else {
+				// Fallback to sync if thread pool is unavailable.
+				job->tri_result = CassieTriangulator::triangulate(
+						job->boundary, job->target_edge_length);
+				Ref<CassieSurfacePatch> patch =
+						_patch_from_tri_result(job->tri_result);
+				if (patch.is_valid()) {
+					active_patches.insert(sig, patch);
+					new_patches.push_back(patch);
+				}
+				memdelete(job);
+			}
+		} else {
+			Ref<CassieSurfacePatch> patch = _materialize_patch_sync(cycle);
+			if (patch.is_valid()) {
+				active_patches.insert(sig, patch);
+				new_patches.push_back(patch);
+			}
 		}
 	}
 
-	// Drop signatures we no longer see.
+	// 3. Drop signatures we no longer see.
 	LocalVector<String> stale;
 	for (const KeyValue<String, Ref<CassieSurfacePatch>> &kv : active_patches) {
 		if (!seen_sigs.has(kv.key)) {
@@ -113,6 +224,24 @@ Dictionary CassieSurfaceManager::update() {
 	}
 	for (uint32_t i = 0; i < stale.size(); ++i) {
 		active_patches.erase(stale[i]);
+	}
+
+	// Also cancel any pending jobs whose cycle disappeared.
+	LocalVector<WorkerThreadPool::TaskID> dead_jobs;
+	for (const KeyValue<WorkerThreadPool::TaskID, AsyncPatchJob *> &kv :
+			pending_jobs) {
+		if (!seen_sigs.has(kv.value->signature)) {
+			dead_jobs.push_back(kv.key);
+		}
+	}
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	for (uint32_t i = 0; i < dead_jobs.size(); ++i) {
+		AsyncPatchJob *job = pending_jobs[dead_jobs[i]];
+		pending_jobs.erase(dead_jobs[i]);
+		if (wtp) {
+			wtp->wait_for_task_completion(dead_jobs[i]);
+		}
+		memdelete(job);
 	}
 
 	result["new_patches"] = new_patches;
@@ -130,6 +259,7 @@ TypedArray<CassieSurfacePatch> CassieSurfaceManager::get_patches() const {
 }
 
 void CassieSurfaceManager::clear() {
+	_cancel_all_pending();
 	active_patches.clear();
 }
 
@@ -142,10 +272,17 @@ void CassieSurfaceManager::_bind_methods() {
 			&CassieSurfaceManager::set_target_edge_length);
 	ClassDB::bind_method(D_METHOD("get_target_edge_length"),
 			&CassieSurfaceManager::get_target_edge_length);
+	ClassDB::bind_method(D_METHOD("set_async_triangulation", "enable"),
+			&CassieSurfaceManager::set_async_triangulation);
+	ClassDB::bind_method(D_METHOD("get_async_triangulation"),
+			&CassieSurfaceManager::get_async_triangulation);
 	ClassDB::bind_method(D_METHOD("update"), &CassieSurfaceManager::update);
 	ClassDB::bind_method(D_METHOD("get_patch_count"),
 			&CassieSurfaceManager::get_patch_count);
 	ClassDB::bind_method(D_METHOD("get_patches"),
 			&CassieSurfaceManager::get_patches);
 	ClassDB::bind_method(D_METHOD("clear"), &CassieSurfaceManager::clear);
+
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "async_triangulation"),
+			"set_async_triangulation", "get_async_triangulation");
 }

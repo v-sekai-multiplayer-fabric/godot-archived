@@ -5,8 +5,10 @@
 
 #include "core/io/resource.h"
 #include "core/object/ref_counted.h"
+#include "core/object/worker_thread_pool.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
+#include "core/templates/local_vector.h"
 
 // CassieSurfaceManager — reactive cycle → patch lifecycle on top of
 // CassieSketchGraph (ENG-77 follow-up). Wraps the
@@ -19,6 +21,12 @@
 // patch instead of being re-triangulated. The XR demo can call
 // surface_mgr.update() once per stroke commit and read the returned
 // dict for changed patches.
+//
+// Quest 3 safety: new-cycle triangulation is kicked off on
+// WorkerThreadPool so update() returns immediately. The patch
+// materializes on a later frame once the async job completes.
+// This hides the ~50 ms triangulation latency without blocking
+// the render thread.
 
 class CassieSurfaceManager : public Resource {
 	GDCLASS(CassieSurfaceManager, Resource);
@@ -32,13 +40,39 @@ class CassieSurfaceManager : public Resource {
 	HashMap<String, Ref<CassieSurfacePatch>> active_patches;
 
 	static String _cycle_signature(const PackedInt32Array &p_cycle);
-	Ref<CassieSurfacePatch> _materialize_patch(const PackedInt32Array &p_cycle) const;
+
+	// Synchronous patch creation (used when async is disabled or for testing).
+	Ref<CassieSurfacePatch> _materialize_patch_sync(
+			const PackedInt32Array &p_cycle) const;
+
+	// Turn a triangulation result dict into a surface patch (main thread).
+	Ref<CassieSurfacePatch> _patch_from_tri_result(
+			const Dictionary &p_tri) const;
+
+	// Async infrastructure ----------------------------------------------------
+	struct AsyncPatchJob {
+		String signature;
+		PackedVector3Array boundary;
+		real_t target_edge_length = real_t(0.1);
+		Dictionary tri_result; // written by worker thread
+	};
+
+	// TaskID → owned AsyncPatchJob*.  Erased once the task completes and
+	// the patch has been moved into active_patches.
+	HashMap<WorkerThreadPool::TaskID, AsyncPatchJob *> pending_jobs;
+
+	static void _async_triangulate(void *p_userdata);
+	void _drain_completed_jobs(TypedArray<CassieSurfacePatch> &r_new_patches);
+	void _cancel_all_pending();
+
+	bool async_triangulation = true; // runtime toggle
 
 protected:
 	static void _bind_methods();
 
 public:
 	CassieSurfaceManager() = default;
+	~CassieSurfaceManager();
 
 	void set_graph(const Ref<CassieSketchGraph> &p_graph) { graph = p_graph; }
 	Ref<CassieSketchGraph> get_graph() const { return graph; }
@@ -46,12 +80,20 @@ public:
 	void set_target_edge_length(real_t p_l) { target_edge_length = p_l; }
 	real_t get_target_edge_length() const { return target_edge_length; }
 
+	void set_async_triangulation(bool p_enable) { async_triangulation = p_enable; }
+	bool get_async_triangulation() const { return async_triangulation; }
+
 	// Scan the graph's current cycles. Returns:
 	//   "new_patches":     TypedArray<CassieSurfacePatch> — created this call
 	//   "removed_patches": TypedArray<CassieSurfacePatch> — gone this call
 	//   "active_count":    int — total active after the update
 	// Idempotent: calling update() twice with no graph mutation yields
 	// empty new/removed arrays and an unchanged active count.
+	//
+	// When async_triangulation is true, new patches for cycles that
+	// have never been seen before are NOT returned immediately.
+	// They appear in "new_patches" on the frame where the async worker
+	// finishes.  Removed patches are still reported synchronously.
 	Dictionary update();
 
 	int get_patch_count() const { return active_patches.size(); }
