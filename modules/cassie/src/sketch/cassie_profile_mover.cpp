@@ -891,13 +891,8 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 	const int vc = int(rest_vertex_positions.size());
 	const int tc = int(triangles.size());
 
-	// 1. Per-knot translation delta. Full rotation/scale wiring is
-	// deferred to ENG-65 phase 1 follow-on (task #84) because
-	// CassieCurvenetExtractor produces knots with surface-aligned
-	// bases that complicate the T_curr * T_bind^-1 extraction. For
-	// now we only consume the translation component, matching the
-	// pre-ENG-65 behavior — Shape A/B identity gates pass cleanly,
-	// Shape C rotation gate fails (tracked).
+	// 1. Per-knot translation delta. Translation-only as in pre-ENG-65;
+	// rotation/scale wiring deferred (task #84 reopened — see notes).
 	const TypedArray<CassieCurvenetKnot> knots = bound_curvenet->get_knots();
 	const int kc = MIN(knots.size(), int(bind_knot_positions.size()));
 	LocalVector<Vector3> knot_delta;
@@ -910,15 +905,9 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 		knot_delta[i] = curr - bind_knot_positions[i];
 	}
 
-	// 2. Per-sample translation interpolates along curve from endpoint
-	// knots. sample_basis = I + sample_origin = lerp(translation) is
-	// the IDW-path-compatible shape.
+	// 2. Per-sample delta interpolates along curve from endpoint knots.
 	const int N_samples = int(bind_sample_positions.size());
-	LocalVector<Basis> sample_basis;
-	LocalVector<Vector3> sample_origin;
 	LocalVector<Vector3> sample_delta;
-	sample_basis.resize(N_samples);
-	sample_origin.resize(N_samples);
 	sample_delta.resize(N_samples);
 	for (int s = 0; s < N_samples; ++s) {
 		const int ka = sample_knot_a[s];
@@ -926,10 +915,7 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 		const real_t t = sample_t[s];
 		const Vector3 da = (ka >= 0 && ka < kc) ? knot_delta[ka] : Vector3();
 		const Vector3 db = (kb >= 0 && kb < kc) ? knot_delta[kb] : da;
-		const Vector3 o_s = da.lerp(db, t);
-		sample_basis[s] = Basis();
-		sample_origin[s] = o_s;
-		sample_delta[s] = o_s;
+		sample_delta[s] = da.lerp(db, t);
 	}
 
 	// 3. Per-vertex deformed positions.
@@ -948,14 +934,9 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 		zb.resize(Nb);
 		for (int b = 0; b < Nb; ++b) {
 			const int s = boundary_driver_sample[b];
-			const Vector3 rest_b = rest_vertex_positions[boundary_to_mesh[b]];
-			// Apply the per-sample delta transform to the rest boundary
-			// position. For pure translation (basis = I) this reduces to
-			// rest_b + sample_origin, identical to the pre-ENG-65 path.
-			// For rotation, the basis carries the rotation correctly.
 			const Vector3 boundary_pos = (s >= 0 && s < N_samples)
-					? (sample_basis[s].xform(rest_b) + sample_origin[s])
-					: rest_b;
+					? bind_sample_positions[s] + sample_delta[s] + boundary_rest_offset[b]
+					: rest_vertex_positions[boundary_to_mesh[b]];
 			xb[b] = double(boundary_pos.x);
 			yb[b] = double(boundary_pos.y);
 			zb[b] = double(boundary_pos.z);
@@ -1025,6 +1006,16 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 					kMaxIter, kTol, &res_z);
 			harmonic_impl->last_solve_iters = it_x + it_y + it_z;
 		}
+		// Restore pre-#84 behavior: out = harmonic + interior_detail.
+		// For translation BC this is exact (the harmonic carries the
+		// shift, the detail is the high-frequency residual). For
+		// rotation BC the detail is left un-rotated -- task #84 is
+		// reopened with a different approach (the per-vertex J derived
+		// from harmonic vs rest geometry conflates harmonic smoothing
+		// with the deformation we want, breaking even for translation).
+		// Rotation correctness likely needs the ENG-66 skin-bake
+		// architecture where per-vertex weights to knots give a clean
+		// local-rotation field. Tracked separately.
 		for (int i = 0; i < Ni; ++i) {
 			const Vector3 harm(real_t(harmonic_impl->warm_x[i]),
 					real_t(harmonic_impl->warm_y[i]),
