@@ -709,9 +709,18 @@ void CassieProfileMover::_build_harmonic_state() {
 	LocalVector<double> xi_harm;
 	LocalVector<double> yi_harm;
 	LocalVector<double> zi_harm;
-	xi_harm.resize(Ni);
-	yi_harm.resize(Ni);
-	zi_harm.resize(Ni);
+	// resize_initialized (NOT plain resize) so the buffers are zeroed:
+	// cassie_pcg::solve_sparse uses these as the warm-start initial
+	// guess, and `double` is trivially constructible so plain resize
+	// leaves heap garbage. Non-zero junk poisons the initial residual
+	// r = b − A·x_0 and (depending on what was in memory) can push PCG
+	// above the kRestTol budget within kRestMaxIter — leaving
+	// interior_detail with a residual that surfaces as null-deform
+	// drift in the harmonic test. Flake root cause for
+	// `[Cassie][ProfileMover] harmonic null-deform`.
+	xi_harm.resize_initialized(Ni);
+	yi_harm.resize_initialized(Ni);
+	zi_harm.resize_initialized(Ni);
 	const int kRestMaxIter = std::max(400, Ni);
 	const double kRestTol = 1e-10;
 	double res_unused = 0.0;
