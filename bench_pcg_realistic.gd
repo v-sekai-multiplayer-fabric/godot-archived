@@ -176,12 +176,17 @@ func _init():
 	# GPU Jacobi3 path now lives inside CassieProfileMoverHarmonic and
 	# kicks in whenever a RenderingDevice is available.
 	#
-	# Apply a known, easy-to-reverse curvenet displacement first: shift
-	# every knot by +0.5 in X. Pure uniform translation is harmonic for
-	# any BC coverage, so the deformed mesh should equal the rest mesh
-	# shifted by exactly (0.5, 0, 0). The glb below exports BOTH meshes
-	# so Blender overlay = drag the deformed by (-0.5, 0, 0) and check
-	# they match.
+	# Apply a known, easy-to-reverse curvenet displacement: shift every
+	# knot by +0.5 in X. Pure uniform translation is harmonic for any
+	# BC coverage, so the deformed mesh should equal rest + (0.5, 0, 0)
+	# exactly. The glb below exports BOTH meshes so Blender overlay =
+	# drag the deformed by (-0.5, 0, 0) and check they match.
+	#
+	# Rotation BC is covered by Shape C in bench_pcg_analytic.gd. The
+	# realistic bench stays translation-only until ENG-65 phase 1's
+	# follow-on (per-vertex J applied to interior_detail) lands, since
+	# rotation BC currently leaves un-rotated interior_detail in the
+	# output → visible artifact at non-zero distance from origin.
 	var rest_mesh : ArrayMesh = mover.get_bound_mesh()
 	var test_shift : Vector3 = Vector3(0.5, 0.0, 0.0)
 	var knots = curvenet.get_knots()
@@ -202,9 +207,7 @@ func _init():
 	else:
 		print("  REALTIME GATE: FAIL (>=35 ms)")
 	# Numerical check on the uniform-shift identity: every vertex should
-	# be at rest_pos + test_shift. With the deform exporting both
-	# meshes, this also detects whether the GPU rest decomposition is
-	# self-consistent (residual at the fp32 fixed point).
+	# be at rest_pos + test_shift.
 	if deformed_mesh != null and rest_mesh != null:
 		var ra : Array = rest_mesh.surface_get_arrays(0)
 		var da : Array = deformed_mesh.surface_get_arrays(0)

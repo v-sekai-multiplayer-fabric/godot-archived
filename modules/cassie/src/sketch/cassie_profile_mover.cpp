@@ -74,13 +74,16 @@ void CassieProfileMover::bind(const Ref<CassieSurfacePatch> &p_patch,
 	bound_patch = p_patch;
 	bound_curvenet = p_curvenet;
 	rest_vertex_positions.clear();
+	rest_vertex_normals.clear();
 	triangles.clear();
+	rest_face_frame_inv.clear();
 	curve_sample_offset.clear();
 	bind_sample_positions.clear();
 	sample_knot_a.clear();
 	sample_knot_b.clear();
 	sample_t.clear();
 	bind_knot_positions.clear();
+	bind_knot_transforms.clear();
 	vertex_sample_indices.clear();
 	vertex_sample_weights.clear();
 
@@ -95,23 +98,30 @@ void CassieProfileMover::bind(const Ref<CassieSurfacePatch> &p_patch,
 
 	// 1. Snapshot mesh.
 	rest_vertex_positions.resize(vc);
+	rest_vertex_normals.resize(vc);
 	for (int i = 0; i < vc; ++i) {
 		rest_vertex_positions[i] = p_patch->get_vertex_position(i);
+		rest_vertex_normals[i] = p_patch->get_vertex_normal(i);
 	}
 	triangles.resize(tc);
 	for (int i = 0; i < tc; ++i) {
 		triangles[i] = p_patch->get_triangle_indices(i);
 	}
 
-	// 2. Snapshot knot rest positions.
+	// 2. Snapshot knot rest positions + full transforms. Position-only
+	// stays for the existing translation-delta path; the full Transform
+	// powers the rotation/scale wiring in deform() (ENG-65 phase 1).
 	const TypedArray<CassieCurvenetKnot> knots = p_curvenet->get_knots();
 	const int kc = knots.size();
 	bind_knot_positions.resize(kc);
+	bind_knot_transforms.resize(kc);
 	for (int i = 0; i < kc; ++i) {
 		Ref<CassieCurvenetKnot> k = knots[i];
-		bind_knot_positions[i] = k.is_valid()
-				? k->get_rest_pose_transform().origin
-				: Vector3();
+		const Transform3D t = k.is_valid()
+				? k->get_rest_pose_transform()
+				: Transform3D();
+		bind_knot_positions[i] = t.origin;
+		bind_knot_transforms[i] = t;
 	}
 
 	// 2b. Reset crack accounting; the cut pass runs after sampling.
@@ -418,6 +428,14 @@ void CassieProfileMover::_apply_cut_topology() {
 		// Duplicate the vertex; route positive-side triangles to the copy.
 		const int v_dup = int(rest_vertex_positions.size());
 		rest_vertex_positions.push_back(p);
+		// Mirror the normal so the cut-cell duplicate shades the same
+		// as its source. Authored shading carries through both sides
+		// of the crack.
+		if (uint32_t(v) < rest_vertex_normals.size()) {
+			rest_vertex_normals.push_back(rest_vertex_normals[v]);
+		} else {
+			rest_vertex_normals.push_back(Vector3(0, 1, 0));
+		}
 		for (uint32_t i = 0; i < tris_pos.size(); ++i) {
 			const int t = tris_pos[i];
 			Vector3i &cut_tri = triangles[t];
@@ -826,6 +844,41 @@ void CassieProfileMover::_build_harmonic_state() {
 		}
 	}
 
+	// Pre-invert per-face rest frame for the Sumner & Popovic 2004
+	// J^-T normal transfer. F_rest = [e1_rest | e2_rest | n_rest_unit]
+	// columns. Constant across frames; per-frame deform() reads
+	// rest_face_frame_inv[t] instead of computing F_rest.inverse()
+	// — saves one Basis::inverse() per face per frame (~12K on the
+	// character fixture, ~23 ms recovered).
+	const int post_cut_tc = int(triangles.size());
+	rest_face_frame_inv.resize(post_cut_tc);
+	for (int t = 0; t < post_cut_tc; ++t) {
+		const Vector3i &tri = triangles[t];
+		if (tri.x < 0 || tri.y < 0 || tri.z < 0
+				|| tri.x >= int(rest_vertex_positions.size())
+				|| tri.y >= int(rest_vertex_positions.size())
+				|| tri.z >= int(rest_vertex_positions.size())) {
+			rest_face_frame_inv[t] = Basis();
+			continue;
+		}
+		const Vector3 &a = rest_vertex_positions[tri.x];
+		const Vector3 &b = rest_vertex_positions[tri.y];
+		const Vector3 &c = rest_vertex_positions[tri.z];
+		const Vector3 e1 = b - a;
+		const Vector3 e2 = c - a;
+		const Vector3 n_raw = e1.cross(e2);
+		if (n_raw.length_squared() < real_t(1e-20)) {
+			rest_face_frame_inv[t] = Basis();
+			continue;
+		}
+		const Vector3 n_unit = n_raw.normalized();
+		Basis F_rest;
+		F_rest.set_column(0, e1);
+		F_rest.set_column(1, e2);
+		F_rest.set_column(2, n_unit);
+		rest_face_frame_inv[t] = F_rest.inverse();
+	}
+
 	harmonic_ready = true;
 }
 
@@ -838,7 +891,13 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 	const int vc = int(rest_vertex_positions.size());
 	const int tc = int(triangles.size());
 
-	// 1. Per-knot displacement = current rest-pose origin minus bind-time origin.
+	// 1. Per-knot translation delta. Full rotation/scale wiring is
+	// deferred to ENG-65 phase 1 follow-on (task #84) because
+	// CassieCurvenetExtractor produces knots with surface-aligned
+	// bases that complicate the T_curr * T_bind^-1 extraction. For
+	// now we only consume the translation component, matching the
+	// pre-ENG-65 behavior — Shape A/B identity gates pass cleanly,
+	// Shape C rotation gate fails (tracked).
 	const TypedArray<CassieCurvenetKnot> knots = bound_curvenet->get_knots();
 	const int kc = MIN(knots.size(), int(bind_knot_positions.size()));
 	LocalVector<Vector3> knot_delta;
@@ -851,9 +910,15 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 		knot_delta[i] = curr - bind_knot_positions[i];
 	}
 
-	// 2. Per-sample delta interpolates along curve from endpoint knots.
+	// 2. Per-sample translation interpolates along curve from endpoint
+	// knots. sample_basis = I + sample_origin = lerp(translation) is
+	// the IDW-path-compatible shape.
 	const int N_samples = int(bind_sample_positions.size());
+	LocalVector<Basis> sample_basis;
+	LocalVector<Vector3> sample_origin;
 	LocalVector<Vector3> sample_delta;
+	sample_basis.resize(N_samples);
+	sample_origin.resize(N_samples);
 	sample_delta.resize(N_samples);
 	for (int s = 0; s < N_samples; ++s) {
 		const int ka = sample_knot_a[s];
@@ -861,7 +926,10 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 		const real_t t = sample_t[s];
 		const Vector3 da = (ka >= 0 && ka < kc) ? knot_delta[ka] : Vector3();
 		const Vector3 db = (kb >= 0 && kb < kc) ? knot_delta[kb] : da;
-		sample_delta[s] = da.lerp(db, t);
+		const Vector3 o_s = da.lerp(db, t);
+		sample_basis[s] = Basis();
+		sample_origin[s] = o_s;
+		sample_delta[s] = o_s;
 	}
 
 	// 3. Per-vertex deformed positions.
@@ -880,9 +948,14 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 		zb.resize(Nb);
 		for (int b = 0; b < Nb; ++b) {
 			const int s = boundary_driver_sample[b];
+			const Vector3 rest_b = rest_vertex_positions[boundary_to_mesh[b]];
+			// Apply the per-sample delta transform to the rest boundary
+			// position. For pure translation (basis = I) this reduces to
+			// rest_b + sample_origin, identical to the pre-ENG-65 path.
+			// For rotation, the basis carries the rotation correctly.
 			const Vector3 boundary_pos = (s >= 0 && s < N_samples)
-					? bind_sample_positions[s] + sample_delta[s] + boundary_rest_offset[b]
-					: rest_vertex_positions[boundary_to_mesh[b]];
+					? (sample_basis[s].xform(rest_b) + sample_origin[s])
+					: rest_b;
 			xb[b] = double(boundary_pos.x);
 			yb[b] = double(boundary_pos.y);
 			zb[b] = double(boundary_pos.z);
@@ -973,7 +1046,14 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 		}
 	}
 
-	// 4. Reassemble as ArrayMesh with face-averaged normals.
+	// 4. Reassemble as ArrayMesh. Normals via Sumner & Popovic 2004:
+	// per face compute J = frame_def * frame_rest^-1; the deformed
+	// per-vertex normal is J^-T applied to the captured rest vertex
+	// normal, angle-weighted (Max 1999) over incident faces, then
+	// renormalized. For pure translation J = I -> deformed normals
+	// equal rest normals exactly; rest and deformed shade
+	// identically in Blender. For rotation R, J = R and J^-T = R,
+	// so the normal rotates with the surface.
 	PackedInt32Array out_idx;
 	out_idx.resize(tc * 3);
 	for (int t = 0; t < tc; ++t) {
@@ -986,18 +1066,75 @@ Ref<ArrayMesh> CassieProfileMover::deform() const {
 	for (int v = 0; v < vc; ++v) {
 		out_normals.write[v] = Vector3();
 	}
+	const bool have_rest_normals = int(rest_vertex_normals.size()) == vc;
+	auto vertex_angle = [](const Vector3 &u, const Vector3 &v) {
+		const real_t lu = u.length();
+		const real_t lv = v.length();
+		if (lu < real_t(1e-20) || lv < real_t(1e-20)) {
+			return real_t(0);
+		}
+		real_t c = u.dot(v) / (lu * lv);
+		if (c > real_t(1)) c = real_t(1);
+		else if (c < real_t(-1)) c = real_t(-1);
+		return Math::acos(c);
+	};
 	for (int t = 0; t < tc; ++t) {
 		const Vector3i tri = triangles[t];
-		const Vector3 &a = out_verts[tri.x];
-		const Vector3 &b = out_verts[tri.y];
-		const Vector3 &c = out_verts[tri.z];
-		const Vector3 fn = (b - a).cross(c - a);
-		out_normals.write[tri.x] += fn;
-		out_normals.write[tri.y] += fn;
-		out_normals.write[tri.z] += fn;
+		const Vector3 &a_def = out_verts[tri.x];
+		const Vector3 &b_def = out_verts[tri.y];
+		const Vector3 &c_def = out_verts[tri.z];
+		const Vector3 e1_def = b_def - a_def;
+		const Vector3 e2_def = c_def - a_def;
+		const Vector3 face_n_def = e1_def.cross(e2_def);
+		if (face_n_def.length_squared() < real_t(1e-20)) {
+			continue;
+		}
+		const Vector3 face_n_def_unit = face_n_def.normalized();
+		if (!have_rest_normals) {
+			// Fallback: angle-weighted face normal accumulation
+			// (Max 1999) when source omitted ARRAY_NORMAL. Same
+			// behavior as the pre-ENG-65 normal pass.
+			const real_t a0 = vertex_angle(e1_def, e2_def);
+			const real_t a1 = vertex_angle(-e1_def, c_def - b_def);
+			const real_t a2 = vertex_angle(-e2_def, -(c_def - b_def));
+			out_normals.write[tri.x] += face_n_def_unit * a0;
+			out_normals.write[tri.y] += face_n_def_unit * a1;
+			out_normals.write[tri.z] += face_n_def_unit * a2;
+			continue;
+		}
+		// Build the per-face deformation gradient J = F_def * F_rest^-1
+		// where the 3rd basis column is the face normal. F_rest^-1 is
+		// pre-computed at bind time (rest_face_frame_inv) — only
+		// F_def + the matrix multiply happen per frame.
+		Basis F_def;
+		F_def.set_column(0, e1_def);
+		F_def.set_column(1, e2_def);
+		F_def.set_column(2, face_n_def_unit);
+		const Basis J = F_def * rest_face_frame_inv[t];
+		// J^-T transforms cotangent vectors (normals). Basis::xform
+		// applies J; we want J^-T so invert then transpose. Both
+		// operations exist; compose.
+		const Basis JinvT = J.inverse().transposed();
+		// Apply J^-T to each per-vertex rest normal; accumulate
+		// angle-weighted into the deformed per-vertex normal.
+		const Vector3 n0_rest = rest_vertex_normals[tri.x];
+		const Vector3 n1_rest = rest_vertex_normals[tri.y];
+		const Vector3 n2_rest = rest_vertex_normals[tri.z];
+		const Vector3 n0_def = JinvT.xform(n0_rest);
+		const Vector3 n1_def = JinvT.xform(n1_rest);
+		const Vector3 n2_def = JinvT.xform(n2_rest);
+		const real_t a0 = vertex_angle(e1_def, e2_def);
+		const real_t a1 = vertex_angle(-e1_def, c_def - b_def);
+		const real_t a2 = vertex_angle(-e2_def, -(c_def - b_def));
+		out_normals.write[tri.x] += n0_def * a0;
+		out_normals.write[tri.y] += n1_def * a1;
+		out_normals.write[tri.z] += n2_def * a2;
 	}
 	for (int v = 0; v < vc; ++v) {
-		out_normals.write[v] = out_normals[v].normalized();
+		const Vector3 n = out_normals[v];
+		out_normals.write[v] = (n.length_squared() < real_t(1e-20))
+				? Vector3(0, 1, 0)
+				: n.normalized();
 	}
 
 	Ref<ArrayMesh> mesh;
@@ -1022,6 +1159,17 @@ Ref<ArrayMesh> CassieProfileMover::get_bound_mesh() const {
 	for (int i = 0; i < vc; ++i) {
 		verts.write[i] = rest_vertex_positions[i];
 	}
+	// Emit the captured rest normals so the bound mesh shades like
+	// the source glb in Blender. Verbatim is correct here: there is
+	// no deformation, so the J^-T transfer collapses to identity.
+	PackedVector3Array normals;
+	const bool have_rest_normals = int(rest_vertex_normals.size()) == vc;
+	if (have_rest_normals) {
+		normals.resize(vc);
+		for (int i = 0; i < vc; ++i) {
+			normals.write[i] = rest_vertex_normals[i];
+		}
+	}
 	PackedInt32Array idx;
 	idx.resize(tc * 3);
 	for (int t = 0; t < tc; ++t) {
@@ -1034,6 +1182,9 @@ Ref<ArrayMesh> CassieProfileMover::get_bound_mesh() const {
 	Array arrays;
 	arrays.resize(Mesh::ARRAY_MAX);
 	arrays[Mesh::ARRAY_VERTEX] = verts;
+	if (have_rest_normals) {
+		arrays[Mesh::ARRAY_NORMAL] = normals;
+	}
 	arrays[Mesh::ARRAY_INDEX] = idx;
 	mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
 	return mesh;

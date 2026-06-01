@@ -71,6 +71,7 @@ void CassieSurfacePatch::set_mesh(const Ref<Mesh> &p_mesh) {
 	vertices.clear();
 	triangles.clear();
 	triangle_normals.clear();
+	vertex_normals.clear();
 	triangle_bvh_ids.clear();
 	active_triangle_count = 0;
 	bvh.clear();
@@ -91,6 +92,13 @@ void CassieSurfacePatch::set_mesh(const Ref<Mesh> &p_mesh) {
 	const PackedInt32Array idx_in = arrays.size() > Mesh::ARRAY_INDEX
 			? PackedInt32Array(arrays[Mesh::ARRAY_INDEX])
 			: PackedInt32Array();
+	// Capture source ARRAY_NORMAL when present. Preserves authored
+	// split normals + smoothing-group decisions through bind + deform
+	// (Linear ENG-65 phase 1). Falls back to angle-weighted (Max 1999)
+	// after triangle build when the source glb omits normals.
+	const PackedVector3Array normals_in = arrays.size() > Mesh::ARRAY_NORMAL
+			? PackedVector3Array(arrays[Mesh::ARRAY_NORMAL])
+			: PackedVector3Array();
 
 	vertices.resize(verts_in.size());
 	for (int i = 0; i < verts_in.size(); ++i) {
@@ -106,6 +114,14 @@ void CassieSurfacePatch::set_mesh(const Ref<Mesh> &p_mesh) {
 	const real_t kDegenEps = real_t(1e-12);
 	real_t total_edge_len = 0.0;
 	int edge_count = 0;
+	// Accumulator for the angle-weighted Max 1999 fallback. We compute
+	// these on every pass; if the source provided normals we discard
+	// the fallback and copy verts_in's normals at the end.
+	LocalVector<Vector3> normal_accum;
+	normal_accum.resize(verts_in.size());
+	for (int i = 0; i < int(verts_in.size()); ++i) {
+		normal_accum[i] = Vector3();
+	}
 	for (int t = 0; t < tri_count; ++t) {
 		const int i0 = idx_in.is_empty() ? (t * 3 + 0) : idx_in[t * 3 + 0];
 		const int i1 = idx_in.is_empty() ? (t * 3 + 1) : idx_in[t * 3 + 1];
@@ -123,7 +139,30 @@ void CassieSurfacePatch::set_mesh(const Ref<Mesh> &p_mesh) {
 			continue;
 		}
 		triangles.push_back(Vector3i(i0, i1, i2));
-		triangle_normals.push_back(n_raw.normalized());
+		const Vector3 face_n = n_raw.normalized();
+		triangle_normals.push_back(face_n);
+
+		// Max 1999 angle-weighted contribution per vertex.
+		const Vector3 e_ab = (b - a);
+		const Vector3 e_ac = (c - a);
+		const Vector3 e_ba = -e_ab;
+		const Vector3 e_bc = (c - b);
+		const Vector3 e_ca = -e_ac;
+		const Vector3 e_cb = -e_bc;
+		auto vertex_angle = [](const Vector3 &u, const Vector3 &v) {
+			const real_t lu = u.length();
+			const real_t lv = v.length();
+			if (lu < real_t(1e-20) || lv < real_t(1e-20)) {
+				return real_t(0);
+			}
+			real_t c = u.dot(v) / (lu * lv);
+			if (c > real_t(1)) c = real_t(1);
+			else if (c < real_t(-1)) c = real_t(-1);
+			return Math::acos(c);
+		};
+		normal_accum[i0] += face_n * vertex_angle(e_ab, e_ac);
+		normal_accum[i1] += face_n * vertex_angle(e_ba, e_bc);
+		normal_accum[i2] += face_n * vertex_angle(e_ca, e_cb);
 
 		for (int e = 0; e < 3; ++e) {
 			const Vector3 &p0 = e == 0 ? a : (e == 1 ? b : c);
@@ -134,6 +173,27 @@ void CassieSurfacePatch::set_mesh(const Ref<Mesh> &p_mesh) {
 	}
 	if (edge_count > 0) {
 		initial_search_radius = real_t(total_edge_len / edge_count) * real_t(2.0);
+	}
+
+	// Populate vertex_normals: prefer source ARRAY_NORMAL when present
+	// (preserves authored shading), fall back to angle-weighted Max
+	// 1999 computed above when absent. Verbatim copy is intentional
+	// when the source has normals — even split-normal data shows up as
+	// a per-vertex average here because Godot's ArrayMesh layout is
+	// strictly per-vertex (corner-split normals would require vertex
+	// duplication at smoothing-group seams in the source).
+	vertex_normals.resize(vertices.size());
+	if (normals_in.size() == verts_in.size()) {
+		for (int i = 0; i < int(vertices.size()); ++i) {
+			vertex_normals[i] = normals_in[i];
+		}
+	} else {
+		for (int i = 0; i < int(vertices.size()); ++i) {
+			const Vector3 &n = normal_accum[i];
+			vertex_normals[i] = (n.length_squared() < real_t(1e-20))
+					? Vector3(0, 1, 0)
+					: n.normalized();
+		}
 	}
 
 	_rebuild_bvh();
@@ -302,6 +362,13 @@ Vector3 CassieSurfacePatch::get_triangle_normal(int p_idx) const {
 		return Vector3();
 	}
 	return triangle_normals[p_idx];
+}
+
+Vector3 CassieSurfacePatch::get_vertex_normal(int p_idx) const {
+	if (p_idx < 0 || uint32_t(p_idx) >= vertex_normals.size()) {
+		return Vector3();
+	}
+	return vertex_normals[p_idx];
 }
 
 void CassieSurfacePatch::_bind_methods() {

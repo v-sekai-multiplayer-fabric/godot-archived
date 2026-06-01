@@ -33,6 +33,11 @@ class CassieSurfacePatch : public Resource {
 	LocalVector<Vector3> vertices;
 	LocalVector<Vector3i> triangles;
 	LocalVector<Vector3> triangle_normals;
+	// Per-vertex normals captured from the source mesh's ARRAY_NORMAL.
+	// Falls back to angle-weighted (Max 1999) when the source omits
+	// them. Preserves authored shading (split normals, smoothing
+	// groups) through bind + deform.
+	LocalVector<Vector3> vertex_normals;
 	// ENG-53 — parallel to `triangles`. Stores the BVH leaf ID per
 	// triangle so incremental remove_triangle/add_triangle don't have to
 	// rebuild the whole BVH. Deleted slots get triangles[i] = (-1,-1,-1)
@@ -87,6 +92,11 @@ public:
 	Vector3i get_triangle_indices(int p_idx) const;
 	Vector3 get_vertex_position(int p_idx) const;
 	Vector3 get_triangle_normal(int p_idx) const;
+	// Per-vertex normal captured from the source mesh's ARRAY_NORMAL.
+	// Returns Vector3() on out-of-range. Always populated after
+	// set_mesh — angle-weighted (Max 1999) fallback when the source
+	// omits normals so callers always see a unit-length normal.
+	Vector3 get_vertex_normal(int p_idx) const;
 
 	// Returns Dictionary { "on_surface": bool, "patch_id": int,
 	// "projected": Vector3, "normal": Vector3, "distance": float }.

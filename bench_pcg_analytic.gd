@@ -22,6 +22,16 @@ const SHAPE_B_QUADS := 10
 const SHAPE_B_SHIFT := Vector3(0.0, 0.5, 0.0)   # +Y identity translation
 const SHAPE_B_TOL := 1e-3
 
+# Shape C — uniform rotation of every knot about world Y by π/4. The
+# slerp/lerp interp gives every sample the same rotation; the harmonic
+# solve at the boundary lands the verts at R·rest. Tolerance is looser
+# (1e-2) than the translation gates because of fp32 PCG drift on a
+# non-constant BC + slerp drift along curves.
+const SHAPE_C_QUADS := 10
+const SHAPE_C_ANGLE := PI / 4.0
+const SHAPE_C_AXIS := Vector3(0.0, 1.0, 0.0)
+const SHAPE_C_TOL := 1e-2
+
 # Two shapes × (rest + deformed) = 4 distinct meshes in the export glb, plus
 # 4 sets of knot gizmos. Both deltas are uniform translations on different
 # axes — the harmonic of a constant field is the constant field for any BC
@@ -41,25 +51,31 @@ func _init() -> void:
 	var root := Node3D.new()
 	var result_a := _run_shape_a()
 	var result_b := _run_shape_b()
-	# 2x2 layout: rows are shapes, columns are rest vs deformed.
-	# Grid mesh spans 0..30 in XZ; cube spans 0..1. Spacing of 40
-	# clears both with breathing room so they're visually distinct.
+	var result_c := _run_shape_c()
+	# 3x2 layout: rows are shapes, columns are rest vs deformed.
+	# Grid mesh spans 0..10 in XZ; spacing of 40 clears with breathing
+	# room so all 6 meshes are visually distinct.
 	_add_to_root(root, result_a["rest_mesh"],     Vector3(  0, 0,   0), "shape_a_rest")
 	_add_to_root(root, result_a["deformed_mesh"], Vector3( 40, 0,   0), "shape_a_deformed")
 	_add_to_root(root, result_b["rest_mesh"],     Vector3(  0, 0,  40), "shape_b_rest")
 	_add_to_root(root, result_b["deformed_mesh"], Vector3( 40, 0,  40), "shape_b_deformed")
+	_add_to_root(root, result_c["rest_mesh"],     Vector3(  0, 0,  80), "shape_c_rest")
+	_add_to_root(root, result_c["deformed_mesh"], Vector3( 40, 0,  80), "shape_c_deformed")
 	# Knot gizmos at the same offsets. Box size is ~10% of the grid edge
 	# so the gizmos read as discrete shapes without burying the surface.
 	_add_to_root(root, _build_knot_gizmos(result_a["rest_knots"],     0.3), Vector3(  0, 0,   0), "shape_a_rest_knots")
 	_add_to_root(root, _build_knot_gizmos(result_a["deformed_knots"], 0.3), Vector3( 40, 0,   0), "shape_a_deformed_knots")
 	_add_to_root(root, _build_knot_gizmos(result_b["rest_knots"],     0.3), Vector3(  0, 0,  40), "shape_b_rest_knots")
 	_add_to_root(root, _build_knot_gizmos(result_b["deformed_knots"], 0.3), Vector3( 40, 0,  40), "shape_b_deformed_knots")
+	_add_to_root(root, _build_knot_gizmos(result_c["rest_knots"],     0.3), Vector3(  0, 0,  80), "shape_c_rest_knots")
+	_add_to_root(root, _build_knot_gizmos(result_c["deformed_knots"], 0.3), Vector3( 40, 0,  80), "shape_c_deformed_knots")
 	_write_glb(root, "deformed_analytic.glb")
 	print("")
 	print("SUMMARY:")
 	print("  Shape A (uniform +X translation): %s" % ("PASS" if result_a["ok"] else "FAIL"))
 	print("  Shape B (uniform +Y translation): %s" % ("PASS" if result_b["ok"] else "FAIL"))
-	if not (result_a["ok"] and result_b["ok"]):
+	print("  Shape C (uniform Y rotation π/4): %s" % ("PASS" if result_c["ok"] else "FAIL"))
+	if not (result_a["ok"] and result_b["ok"] and result_c["ok"]):
 		quit(1)
 	else:
 		quit()
@@ -224,6 +240,88 @@ func _run_shape_b() -> Dictionary:
 	print("  max ||v - expected||: %f" % max_err)
 	print("  gate: < %f" % SHAPE_B_TOL)
 	return {"ok": max_err < SHAPE_B_TOL,
+			"rest_mesh": rest_mesh,
+			"deformed_mesh": deformed,
+			"rest_knots": rest_knots,
+			"deformed_knots": deformed_knots}
+
+
+# Shape C — rotate every knot by SHAPE_C_ANGLE about world Y. Every
+# vertex (x, y, z) is expected to land at R·(x, y, z) for the same R
+# applied uniformly. Validates the ENG-65 phase 1 rotation pickup
+# (knot Transform3D delta + slerp/lerp along curve + boundary basis
+# compose). Tolerance is 1e-2 (vs 1e-3 for translation) — accounts
+# for fp32 PCG drift on a non-constant BC + slerp drift at curve
+# midpoints.
+func _run_shape_c() -> Dictionary:
+	print("\n--- Shape C: uniform Y rotation by π/4 ---")
+	var rest_mesh := _make_grid_mesh(SHAPE_C_QUADS)
+	var patch := CassieSurfacePatch.new()
+	patch.set_mesh(rest_mesh)
+	var cn := CassieCurvenetExtractor.extract(patch, 200)
+	if cn == null:
+		print("  FAIL: curvenet extraction returned null")
+		return {"ok": false, "rest_mesh": rest_mesh, "deformed_mesh": null,
+				"rest_knots": [], "deformed_knots": []}
+	var mover := CassieProfileMover.new()
+	mover.bind(patch, cn)
+	if not mover.is_harmonic_ready():
+		print("  FAIL: harmonic_ready=false after bind")
+		return {"ok": false, "rest_mesh": rest_mesh, "deformed_mesh": null,
+				"rest_knots": [], "deformed_knots": []}
+	print("  bound: %d verts, %d interior, %d boundary" %
+			[patch.get_vertex_count(), mover.get_interior_count(),
+			 mover.get_boundary_count()])
+
+	# Build the world-space rotation R; apply to every knot's
+	# rest_pose_transform via T_curr = R * T_bind so the basis carries
+	# R and the origin rotates with it. deform()'s knot_delta_xform =
+	# T_curr * T_bind^-1 then collapses to pure (R, 0).
+	var R := Basis(SHAPE_C_AXIS, SHAPE_C_ANGLE)
+	var knots = cn.get_knots()
+	var rest_knots : Array = []
+	for i in range(knots.size()):
+		var k = knots[i]
+		if k == null:
+			continue
+		rest_knots.append(k.get_rest_pose_transform())
+	for i in range(knots.size()):
+		var k = knots[i]
+		if k == null:
+			continue
+		var rest : Transform3D = k.get_rest_pose_transform()
+		var new_xform : Transform3D
+		new_xform.basis = R * rest.basis
+		new_xform.origin = R * rest.origin
+		k.set_rest_pose_transform(new_xform)
+	var deformed_knots : Array = []
+	for i in range(knots.size()):
+		var k = knots[i]
+		if k == null:
+			continue
+		deformed_knots.append(k.get_rest_pose_transform())
+
+	var t0 : int = Time.get_ticks_usec()
+	var deformed : ArrayMesh = mover.deform()
+	var dt_ms : float = (Time.get_ticks_usec() - t0) / 1000.0
+	print("  deform: %.2f ms" % dt_ms)
+	if deformed == null:
+		print("  FAIL: deform returned null")
+		return {"ok": false, "rest_mesh": rest_mesh, "deformed_mesh": null,
+				"rest_knots": rest_knots, "deformed_knots": deformed_knots}
+
+	var arrays : Array = deformed.surface_get_arrays(0)
+	var out : PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var max_err : float = 0.0
+	for i in range(out.size()):
+		var rest_v : Vector3 = patch.get_vertex_position(i)
+		var expected : Vector3 = R * rest_v
+		var err : float = out[i].distance_to(expected)
+		if err > max_err:
+			max_err = err
+	print("  max ||v - R·rest||: %f" % max_err)
+	print("  gate: < %f" % SHAPE_C_TOL)
+	return {"ok": max_err < SHAPE_C_TOL,
 			"rest_mesh": rest_mesh,
 			"deformed_mesh": deformed,
 			"rest_knots": rest_knots,

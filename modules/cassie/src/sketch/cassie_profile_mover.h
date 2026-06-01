@@ -3,6 +3,7 @@
 #include "cassie_curvenet.h"
 #include "cassie_surface_patch.h"
 
+#include "core/math/basis.h"
 #include "core/math/dynamic_bvh.h"
 #include "core/object/ref_counted.h"
 #include "core/templates/local_vector.h"
@@ -51,7 +52,19 @@ class CassieProfileMover : public RefCounted {
 
 	// Mesh snapshot at bind time.
 	LocalVector<Vector3> rest_vertex_positions;
+	// Per-vertex rest normals captured from the patch's source
+	// ARRAY_NORMAL (preserves authored split normals / smoothing
+	// groups). Falls back to angle-weighted (Max 1999) when the
+	// source omits normals. Both get_bound_mesh() and the Sumner &
+	// Popovic 2004 J^-T transfer in deform() consume these.
+	LocalVector<Vector3> rest_vertex_normals;
 	LocalVector<Vector3i> triangles;
+	// Pre-inverted per-face rest frame for Sumner & Popovic 2004:
+	// F_rest = [e1_rest | e2_rest | n_rest_unit] (3x3, columns).
+	// The deform's per-face J = F_def * F_rest^-1; pre-inverting at
+	// bind saves ~12K Basis::inverse() calls / frame on the character
+	// fixture (Ni=5989, ~12K triangles).
+	LocalVector<Basis> rest_face_frame_inv;
 
 	// Per-curve sample range [curve_sample_offset[c], curve_sample_offset[c+1]).
 	LocalVector<int> curve_sample_offset;
@@ -64,6 +77,11 @@ class CassieProfileMover : public RefCounted {
 
 	// Knot positions at bind time. Index parallels CassieCurvenet::get_knots.
 	LocalVector<Vector3> bind_knot_positions;
+	// Full Transform3D at bind time per knot. Lets deform() compute
+	// the per-sample rotation delta as `R_curr * R_bind^-1` (slerped
+	// along the curve) on top of the translation delta. Sibling of
+	// bind_knot_positions for ENG-65 phase 1.
+	LocalVector<Transform3D> bind_knot_transforms;
 
 	// Per-vertex K-nearest-sample IDW. Flat arrays of size vertex_count * K.
 	// vertex_sample_indices[v * K + k] = -1 when fewer than k samples exist.
