@@ -41,6 +41,22 @@ Ref<CassieMirrorPlaneConstraint> cassie_detect_mirror_plane_intersection(
 		int p_tessellate_max_stages = 5,
 		real_t p_tessellate_tolerance = 0.05f);
 
+// Tier 4 slice: split p_stroke at each constraint's old_curve_offset. The
+// offsets are interpreted on the stroke's own curve (baked-curve length in
+// metres, matching CassieFinalStroke::get_constraint), converted to
+// chord-uniform t ∈ [0, 1], sorted ascending, and fed to
+// cassie_curve_split_for_constraints. Each output substroke's Curve3D is
+// wrapped in a new CassieFinalStroke; metadata other than the curve (id,
+// input samples, closed-loop flag) is NOT carried — the curvenet graph
+// layer owns substroke identity.
+//
+// Returns a single-element array containing p_stroke unchanged when the
+// constraint list is empty or the stroke has no curve.
+TypedArray<CassieFinalStroke> cassie_split_stroke_at_constraints(
+		const Ref<CassieFinalStroke> &p_stroke,
+		const TypedArray<CassieIntersectionConstraint> &p_constraints,
+		real_t p_snap_threshold);
+
 // Surface-proximity detection. p_patch_projection_callback is a Callable
 // of the form `func(Vector3 point) -> Dictionary { "on_surface": bool,
 // "patch_id": int, "projected": Vector3 }`. Returns a list of patch IDs the

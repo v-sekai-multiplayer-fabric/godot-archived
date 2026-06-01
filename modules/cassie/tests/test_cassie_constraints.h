@@ -14,6 +14,7 @@
 #include "../src/curves/cassie_curve_fit.h"
 #include "../src/sketch/cassie_final_stroke.h"
 #include "../src/sketch/cassie_input_stroke.h"
+#include "test_cassie_curves.h" // reuses TestCassieCurves::make_unit_line_curve()
 
 #include "core/math/plane.h"
 #include "core/object/ref_counted.h"
@@ -313,6 +314,65 @@ TEST_CASE("[Cassie][Finder] mirror plane not crossed returns null") {
 	Ref<CassieMirrorPlaneConstraint> c =
 			cassie_detect_mirror_plane_intersection(curve, mirror, 0.05f);
 	CHECK_FALSE(c.is_valid());
+}
+
+// ── cassie_split_stroke_at_constraints (Tier 4 slice) ─────────────────────
+
+TEST_CASE("[Cassie][Finder] split_stroke: 2 constraints produce 3 substrokes") {
+	// Straight unit line with 1/3-handles so chord-uniform t maps to position
+	// linearly. Baked length = 1.0, so old_curve_offset == t directly.
+	Ref<Curve3D> curve = TestCassieCurves::make_unit_line_curve();
+
+	Ref<CassieFinalStroke> stroke;
+	stroke.instantiate();
+	stroke->set_curve(curve, false);
+
+	TypedArray<CassieIntersectionConstraint> constraints;
+	Ref<CassieIntersectionConstraint> c1;
+	c1.instantiate();
+	c1->set_old_curve_offset(real_t(1.0 / 3.0));
+	constraints.push_back(c1);
+	Ref<CassieIntersectionConstraint> c2;
+	c2.instantiate();
+	c2->set_old_curve_offset(real_t(2.0 / 3.0));
+	constraints.push_back(c2);
+
+	TypedArray<CassieFinalStroke> pieces =
+			cassie_split_stroke_at_constraints(stroke, constraints, 1e-6f);
+	REQUIRE(pieces.size() == 3);
+	for (int i = 0; i < 3; ++i) {
+		Ref<CassieFinalStroke> p = pieces[i];
+		REQUIRE(p.is_valid());
+		REQUIRE(p->get_curve().is_valid());
+		REQUIRE(p->get_curve()->get_point_count() >= 2);
+	}
+	// First substroke ends at the first cut (1/3, 0, 0); last substroke
+	// starts at the second cut (2/3, 0, 0). The cut-point invariants are
+	// what Tier 4 graph wiring will rely on to register intersection knots.
+	Ref<CassieFinalStroke> first = pieces[0];
+	Ref<CassieFinalStroke> last = pieces[2];
+	const int first_end = first->get_curve()->get_point_count() - 1;
+	const Vector3 first_cut = first->get_curve()->get_point_position(first_end);
+	const Vector3 last_start = last->get_curve()->get_point_position(0);
+	CHECK(first_cut.distance_to(Vector3(real_t(1.0 / 3.0), 0, 0)) < 1e-4);
+	CHECK(last_start.distance_to(Vector3(real_t(2.0 / 3.0), 0, 0)) < 1e-4);
+}
+
+TEST_CASE("[Cassie][Finder] split_stroke: empty constraints yields one piece wrapping the same curve") {
+	Ref<Curve3D> curve = TestCassieCurves::make_unit_line_curve();
+	Ref<CassieFinalStroke> stroke;
+	stroke.instantiate();
+	stroke->set_curve(curve, false);
+
+	TypedArray<CassieIntersectionConstraint> empty;
+	TypedArray<CassieFinalStroke> pieces =
+			cassie_split_stroke_at_constraints(stroke, empty, 1e-6f);
+	REQUIRE(pieces.size() == 1);
+	Ref<CassieFinalStroke> p = pieces[0];
+	REQUIRE(p.is_valid());
+	// Substroke wraps the input curve unchanged; the wrapper itself is fresh
+	// (Tier 4 graph layer owns stroke identity).
+	CHECK(p->get_curve() == curve);
 }
 
 } // namespace TestCassieConstraints
