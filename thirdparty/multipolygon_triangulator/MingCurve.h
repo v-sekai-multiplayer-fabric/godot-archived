@@ -32,6 +32,17 @@ public:
 	bool edgeProtect(bool isdmwt);
 	void saveCurve(const char* curvefilein, double* pts, int num);
 
+	// ENG-82: sub-stage probes for edgeProtect timing. Exposed so the
+	// CASSIE_TRIANGULATOR_PROFILE harness in cassie_triangulator.cpp can
+	// reproduce edgeProtect()'s body with per-stage timing. No behavioural
+	// change — these forward to the existing private implementations.
+	bool passTetGenProbe()        { return passTetGen(); }
+	bool isProtectedProbe()       { return isProtected(); }
+	void protectCornerProbe()     { protectCorner(); }
+	void insertMidPointsProbe()   { insertMidPointsTetgen(); }
+	bool getCurveAfterEPProbe()   { return getCurveAfterEP(); }
+	void perturbPtsProbe(double ptb) { perturbPts(ptb); }
+
 	//-------------evaluations--------------//
 	float timeReadIn;
 	float timeEdgeProtect;

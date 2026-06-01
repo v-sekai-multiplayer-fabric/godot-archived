@@ -117,15 +117,55 @@ Dictionary CassieTriangulator::triangulate(const PackedVector3Array &p_boundary,
 	const bool verbose = OS::get_singleton()->has_environment("CASSIE_TRIANGULATOR_PROFILE");
 	const Time *time = verbose ? Time::get_singleton() : nullptr;
 	uint64_t t_mc = 0, t_dmwt_prep = 0, t_dmwt_start = 0, t_pack = 0, t_refine = 0;
+	// edgeProtect sub-stages (ENG-82 hot-block localization).
+	uint64_t t_ep_perturb = 0, t_ep_isprot1 = 0, t_ep_corner = 0,
+			 t_ep_midpts = 0, t_ep_finalize = 0;
+	int ep_perturb_iters = 0;
 
 	const uint64_t t_mc0 = verbose ? time->get_ticks_usec() : 0;
 	const int point_limit = 1000000;
 	mwt::MingCurve curve(flat_boundary.data(), nB, point_limit, false);
-	if (!curve.edgeProtect(true)) {
-		return make_failure();
-	}
 	if (verbose) {
+		// Mirror MingCurve::edgeProtect(true) body with per-stage timing.
+		// Behaviour-preserving: identical call sequence via *Probe()
+		// forwarders exposed in MingCurve.h.
+		const uint64_t t_ep_perturb0 = time->get_ticks_usec();
+		while (!curve.passTetGenProbe()) {
+			curve.isDeGen = true;
+			curve.perturbPtsProbe(0.0001); // plainPTB default in MingCurve.cpp
+			ep_perturb_iters++;
+			if (ep_perturb_iters > 500) {
+				curve.badInput = true;
+				break;
+			}
+		}
+		t_ep_perturb = time->get_ticks_usec() - t_ep_perturb0;
+
+		const uint64_t t_ep_isprot10 = time->get_ticks_usec();
+		const bool already_protected = curve.isProtectedProbe();
+		t_ep_isprot1 = time->get_ticks_usec() - t_ep_isprot10;
+
+		if (!already_protected && !curve.badInput) {
+			const uint64_t t_ep_corner0 = time->get_ticks_usec();
+			curve.protectCornerProbe();
+			t_ep_corner = time->get_ticks_usec() - t_ep_corner0;
+
+			const uint64_t t_ep_midpts0 = time->get_ticks_usec();
+			curve.insertMidPointsProbe();
+			t_ep_midpts = time->get_ticks_usec() - t_ep_midpts0;
+		}
+
+		if (curve.badInput) {
+			return make_failure();
+		}
+		const uint64_t t_ep_finalize0 = time->get_ticks_usec();
+		curve.getCurveAfterEPProbe();
+		t_ep_finalize = time->get_ticks_usec() - t_ep_finalize0;
 		t_mc = time->get_ticks_usec() - t_mc0;
+	} else {
+		if (!curve.edgeProtect(true)) {
+			return make_failure();
+		}
 	}
 
 	const int ptn = curve.getNumOfPoints();
@@ -178,6 +218,12 @@ Dictionary CassieTriangulator::triangulate(const PackedVector3Array &p_boundary,
 				nB, int(t_mc), int(t_dmwt_prep), int(t_dmwt_start),
 				int(t_pack), int(t_refine),
 				int(t_mc + t_dmwt_prep + t_dmwt_start + t_pack + t_refine)));
+		print_line(vformat(
+				"[CassieTriangulator]   edgeProtect: perturb=%d us (iters=%d)  "
+				"isprotected=%d us  protectCorner=%d us  insertMidPoints=%d us  "
+				"finalize=%d us",
+				int(t_ep_perturb), ep_perturb_iters, int(t_ep_isprot1),
+				int(t_ep_corner), int(t_ep_midpts), int(t_ep_finalize)));
 	}
 
 	return arrays_to_dict(packed_verts, packed_idx);
