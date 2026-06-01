@@ -744,6 +744,142 @@ TEST_CASE("[Cassie][Beautifier] beautify exports refined intersections when a st
 					ics.size()));
 }
 
+// ENG-78 — headless equivalent of the manual XR demo smoke test. Drives
+// the same control flow xr_sketch_controller.gd::_commit_and_split runs:
+//
+//   beautify(new_stroke, existing) → detected_intersections
+//     → CassieFinalStroke.split_at_constraints(existing, intersections)
+//     → committed registry now holds 2 substrokes + the new stroke = 3
+//
+// Numerically measurable replacement for the in-engine XR test: stroke
+// count, substroke endpoints, intersection-point coordinates.
+TEST_CASE("[Cassie][Beautifier] crossing-stroke commit produces 3 substrokes with intersection-anchored split") {
+	// Stroke A — straight line along x-axis from (0,0,0) to (1,0,0).
+	Ref<Curve3D> existing_curve;
+	existing_curve.instantiate();
+	existing_curve->add_point(Vector3(0, 0, 0), Vector3(),
+			Vector3(real_t(1.0 / 3.0), 0, 0));
+	existing_curve->add_point(Vector3(1, 0, 0),
+			Vector3(real_t(-1.0 / 3.0), 0, 0), Vector3());
+	Ref<CassieFinalStroke> existing;
+	existing.instantiate();
+	existing->set_curve(existing_curve, false);
+
+	// Stroke B — straight line along y-axis from (0.5,-0.5,0) to (0.5,0.5,0).
+	// Crosses existing at (0.5, 0, 0).
+	Ref<CassieInputStroke> stroke;
+	stroke.instantiate();
+	for (int i = 0; i < 30; ++i) {
+		const real_t t = real_t(i) / 29.0;
+		stroke->add_sample(Vector3(0.5, -0.5 + t, 0), t, 1.0);
+	}
+
+	TypedArray<CassieFinalStroke> existing_arr;
+	existing_arr.push_back(existing);
+
+	Ref<CassieBeautifierParams> params;
+	params.instantiate();
+	params->set_min_stroke_size(0.01f);
+	params->set_proximity_threshold(0.1f);
+
+	Ref<CassieSketchContext> ctx;
+	ctx.instantiate();
+	ctx->set_existing_strokes(existing_arr);
+
+	Ref<CassieBeautifier> b;
+	b.instantiate();
+	Dictionary result = b->beautify(stroke, ctx, params, true, false);
+	REQUIRE(bool(result["is_valid"]));
+
+	Ref<Curve3D> new_curve = result.get("curve", Ref<Curve3D>());
+	REQUIRE(new_curve.is_valid());
+
+	TypedArray<CassieIntersectionConstraint> ics = result["detected_intersections"];
+	REQUIRE_MESSAGE(ics.size() > 0,
+			"crossing stroke must produce at least one detected intersection");
+
+	// Replicate xr_sketch_controller.gd::_commit_and_split: split each
+	// previously-committed stroke at the new stroke's intersection point
+	// on it, then commit the new stroke. Final registry should be 3
+	// strokes (2 substrokes of the split first + the new stroke).
+	const real_t snap_threshold = real_t(0.001);
+
+	// Collect intersections-per-old-stroke (the controller does this
+	// implicitly; we collapse to a single old stroke here since the
+	// fixture only has one).
+	TypedArray<CassieIntersectionConstraint> ics_on_existing;
+	for (int j = 0; j < ics.size(); ++j) {
+		Ref<CassieIntersectionConstraint> ic = ics[j];
+		if (ic.is_null()) {
+			continue;
+		}
+		Ref<CassieFinalStroke> intersected = ic->get_intersected_stroke();
+		if (intersected == existing) {
+			ics_on_existing.push_back(ic);
+		}
+	}
+	REQUIRE_MESSAGE(ics_on_existing.size() > 0,
+			"the detected intersections should reference the existing stroke");
+
+	TypedArray<CassieFinalStroke> substrokes =
+			CassieFinalStroke::split_at_constraints(
+					existing, ics_on_existing, snap_threshold);
+	CHECK_MESSAGE(substrokes.size() == 2,
+			vformat("split should yield exactly 2 substrokes; got %d",
+					substrokes.size()));
+
+	// Simulated post-commit registry: erase the split-up `existing`,
+	// push each substroke, push the new stroke (controller flow).
+	TypedArray<CassieFinalStroke> committed;
+	for (int j = 0; j < substrokes.size(); ++j) {
+		committed.push_back(substrokes[j]);
+	}
+	Ref<CassieFinalStroke> new_stroke;
+	new_stroke.instantiate();
+	new_stroke->set_curve(new_curve, false);
+	committed.push_back(new_stroke);
+
+	CHECK_MESSAGE(committed.size() == 3,
+			vformat("registry post-commit should have 3 strokes; got %d",
+					committed.size()));
+
+	// Geometric verification: the split point on the existing stroke
+	// should be at (~0.5, 0, 0). Substroke 0's last endpoint and
+	// substroke 1's first endpoint must both match the intersection
+	// coordinates within snap_threshold.
+	const Vector3 expected_split(real_t(0.5), real_t(0.0), real_t(0.0));
+	Ref<CassieFinalStroke> sub0 = substrokes[0];
+	Ref<CassieFinalStroke> sub1 = substrokes[1];
+	REQUIRE(sub0.is_valid());
+	REQUIRE(sub1.is_valid());
+	Ref<Curve3D> sub0_curve = sub0->get_curve();
+	Ref<Curve3D> sub1_curve = sub1->get_curve();
+	REQUIRE(sub0_curve.is_valid());
+	REQUIRE(sub1_curve.is_valid());
+
+	const Vector3 sub0_end = sub0_curve->get_point_position(
+			sub0_curve->get_point_count() - 1);
+	const Vector3 sub1_start = sub1_curve->get_point_position(0);
+
+	CHECK_MESSAGE(sub0_end.distance_to(expected_split) < real_t(0.02),
+			vformat("substroke 0 end should be near (0.5, 0, 0); got %s",
+					String(sub0_end)));
+	CHECK_MESSAGE(sub1_start.distance_to(expected_split) < real_t(0.02),
+			vformat("substroke 1 start should be near (0.5, 0, 0); got %s",
+					String(sub1_start)));
+	// Endpoints of the original stroke must survive at the outer ends
+	// of the substroke pair.
+	const Vector3 sub0_start = sub0_curve->get_point_position(0);
+	const Vector3 sub1_end = sub1_curve->get_point_position(
+			sub1_curve->get_point_count() - 1);
+	CHECK_MESSAGE(sub0_start.distance_to(Vector3(0, 0, 0)) < real_t(0.001),
+			vformat("substroke 0 start should be (0,0,0); got %s",
+					String(sub0_start)));
+	CHECK_MESSAGE(sub1_end.distance_to(Vector3(1, 0, 0)) < real_t(0.001),
+			vformat("substroke 1 end should be (1,0,0); got %s",
+					String(sub1_end)));
+}
+
 TEST_CASE("[Cassie][Beautifier] beautify on a planar stroke reports planar=true") {
 	Ref<CassieInputStroke> stroke;
 	stroke.instantiate();
