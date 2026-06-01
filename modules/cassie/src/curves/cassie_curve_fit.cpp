@@ -2,6 +2,8 @@
 
 #include "rdp_simplify.h"
 
+#include "../solver/slang_dispatch/curve_casteljau_dispatch.h"
+
 #include "core/templates/vector.h"
 
 namespace {
@@ -269,25 +271,37 @@ namespace {
 // Returns the new control points of the left half (la..ld) and right half
 // (ra..rd). After the split, la == a, rd == d, and ld == ra is the cut
 // point on the curve.
+//
+// Forwards to the Lean-emitted Slang kernel at
+// `modules/cassie/lean/CassieAvbd/CurveCasteljau.lean` (CPU-target slangc
+// output included by curve_casteljau_dispatch.cpp). The kernel is float32;
+// Vector3 round-trips through float arrays at the boundary. Editing-time
+// precision is sub-anchor — well within the snap thresholds used by
+// callers (cassie_curve_cut_at, cassie_curve_split_for_constraints).
 void cubic_split(const Vector3 &p_a, const Vector3 &p_b, const Vector3 &p_c, const Vector3 &p_d,
 		real_t p_u,
 		Vector3 &r_la, Vector3 &r_lb, Vector3 &r_lc, Vector3 &r_ld,
 		Vector3 &r_ra, Vector3 &r_rb, Vector3 &r_rc, Vector3 &r_rd) {
-	const real_t omu = real_t(1.0) - p_u;
-	const Vector3 ab = omu * p_a + p_u * p_b;
-	const Vector3 bc = omu * p_b + p_u * p_c;
-	const Vector3 cd = omu * p_c + p_u * p_d;
-	const Vector3 abc = omu * ab + p_u * bc;
-	const Vector3 bcd = omu * bc + p_u * cd;
-	const Vector3 split = omu * abc + p_u * bcd;
-	r_la = p_a;
-	r_lb = ab;
-	r_lc = abc;
-	r_ld = split;
-	r_ra = split;
-	r_rb = bcd;
-	r_rc = cd;
-	r_rd = p_d;
+	const float a[3] = { float(p_a.x), float(p_a.y), float(p_a.z) };
+	const float b[3] = { float(p_b.x), float(p_b.y), float(p_b.z) };
+	const float c[3] = { float(p_c.x), float(p_c.y), float(p_c.z) };
+	const float d[3] = { float(p_d.x), float(p_d.y), float(p_d.z) };
+
+	float la[3], lb[3], lc[3], ld[3], ra[3], rb[3], rc[3], rd[3];
+	cassie_slang_dispatch::curve_casteljau(a, b, c, d, float(p_u),
+			la, lb, lc, ld, ra, rb, rc, rd);
+
+	auto load = [](const float src[3]) -> Vector3 {
+		return Vector3(real_t(src[0]), real_t(src[1]), real_t(src[2]));
+	};
+	r_la = load(la);
+	r_lb = load(lb);
+	r_lc = load(lc);
+	r_ld = load(ld);
+	r_ra = load(ra);
+	r_rb = load(rb);
+	r_rc = load(rc);
+	r_rd = load(rd);
 }
 
 } // namespace

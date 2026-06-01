@@ -29,6 +29,7 @@ import LeanSlang
 import CassieAvbd.CgUbershader
 import CassieAvbd.CgUbershader3
 import CassieAvbd.CgUbershader3Serial
+import CassieAvbd.CurveCasteljau
 import CassieAvbd.MasPreconditioner
 import CassieAvbd.MasPreconditionerSerial
 import Cloth.SlangCodegen.AttachmentDualUpdate
@@ -113,6 +114,10 @@ def kernels : List KernelPair :=
   , ⟨"attachment_dual_update", AttachmentDualUpdate.shader, AttachmentDualUpdate.shader⟩
   , ⟨"spring_force",           SpringForce.shader,          SpringForce.shader⟩
   , ⟨"attachment_project",     AttachmentProject.shader,    AttachmentProject.shader⟩
+    -- First editing-pipeline kernel: De Casteljau cubic split. One thread
+    -- per dispatch, pure function; CPU emission only — replaces the
+    -- anonymous cubic_split helper in cassie_curve_fit.cpp.
+  , ⟨"curve_casteljau",        CurveCasteljau.shader,       CurveCasteljau.shader⟩
   ]
 
 end CassieAvbd.Codegen
