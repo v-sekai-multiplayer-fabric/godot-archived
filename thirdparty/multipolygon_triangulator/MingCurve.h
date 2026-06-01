@@ -86,6 +86,14 @@ private:
 	std::vector<int> newNorm;
 	std::vector<char> newClip;
 	bool isProtected();
+	// ENG-82: cache passTetGen's Delaunay output for isProtected to reuse.
+	// passTetGen and isProtected both compute the same 3D Delaunay on the
+	// same tempC[] point set in well-behaved input; the per-call ~7 ms cost
+	// was duplicated. Single-shot cache (consumed by the next isProtected
+	// call, then cleared) so insertMidPointsTetgen's while(!isProtected())
+	// loop — which mutates tempC via splitEdge — still recomputes correctly.
+	std::vector<int> _cached_trifacelist;
+	bool _facelist_cached = false;
 
 	// ------------------- for cycle project -----------------//
 	bool isDeGenCase();

@@ -362,8 +362,16 @@ bool MingCurve::passTetGen(){
 	}
 	cassie::DelaunayFaces faces;
 	if (!faces.compute(org_pts.data(), org_n)) {
+		_facelist_cached = false;
 		return false;
 	}
+	// ENG-82: cache the trifacelist so the next isProtected() call (which
+	// runs immediately after this in edgeProtect for well-behaved input)
+	// reuses it instead of running an identical Delaunay all over again.
+	// Single-shot — consumed by the first downstream isProtected().
+	_cached_trifacelist.assign(faces.trifacelist,
+			faces.trifacelist + faces.numberoftrifaces * 3);
+	_facelist_cached = true;
 	return faces.numberoftrifaces > 0;
 }
 //Check whether the curve is alread edge-protected
@@ -374,22 +382,38 @@ bool MingCurve::isProtected(){
 		used[i] = new char[2];
 		used[i][0] = 0; used[i][1] = 0;
 	}
-	std::vector<double> org_pts(org_n * 3);
-	for (int i = 0; i < org_n; i++) {
-		Point3 pt = tempC[i];
-		org_pts[i*3+0] = pt[0];
-		org_pts[i*3+1] = pt[1];
-		org_pts[i*3+2] = pt[2];
+	// ENG-82: prefer the cached trifacelist from the immediately-preceding
+	// passTetGen() if it's still valid (single-shot — passTetGen sets it,
+	// the first isProtected after consumes it). Saves a full 3D Delaunay
+	// (~7 ms at nB=20, ~70-130 ms at nB=140) on the well-behaved input
+	// the editing demo's quad cycles produce. When insertMidPointsTetgen
+	// loops on while(!isProtected()) after splitEdge mutates tempC, the
+	// flag is false (we cleared it below) so we fall through to the
+	// original compute path — preserves correctness on Steiner insertion.
+	int tmpTn;
+	int * tmpTris;
+	cassie::DelaunayFaces faces; // fallback storage when cache is cold
+	if (_facelist_cached) {
+		tmpTn = int(_cached_trifacelist.size() / 3);
+		tmpTris = _cached_trifacelist.data();
+		_facelist_cached = false; // consume — next call must recompute
+	} else {
+		std::vector<double> org_pts(org_n * 3);
+		for (int i = 0; i < org_n; i++) {
+			Point3 pt = tempC[i];
+			org_pts[i*3+0] = pt[0];
+			org_pts[i*3+1] = pt[1];
+			org_pts[i*3+2] = pt[2];
+		}
+		if (!faces.compute(org_pts.data(), org_n)) {
+			badInput = true;
+			for (int i = 0; i < org_n; i++) delete [] used[i];
+			delete [] used;
+			return true;
+		}
+		tmpTn = faces.numberoftrifaces;
+		tmpTris = faces.trifacelist;
 	}
-	cassie::DelaunayFaces faces;
-	if (!faces.compute(org_pts.data(), org_n)) {
-		badInput = true;
-		for (int i = 0; i < org_n; i++) delete [] used[i];
-		delete [] used;
-		return true;
-	}
-	int tmpTn = faces.numberoftrifaces;
-	int * tmpTris = faces.trifacelist;
 	int tri[3]; int p1, p2; int pos;
 	for (int i=0; i<tmpTn; i++){
 		tri[0] = tmpTris[i*3+0];
