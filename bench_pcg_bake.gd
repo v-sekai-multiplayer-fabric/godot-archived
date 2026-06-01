@@ -168,7 +168,151 @@ func _init() -> void:
 			else:
 				print("  FAIL")
 
-	# 7. Export baked + authoring side-by-side for Blender inspection.
+	# 7. Rotation stress test — drive a NON-uniform rotation through the
+	# baked LBS and measure volume preservation. This is the classic
+	# candy-wrapper trigger: rotate half the knots by +90° Z, leave the
+	# other half at rest. Verts weighted to ONLY rotated knots see ~90°
+	# rotation; verts weighted to ONLY rest knots stay at rest; verts
+	# in between get LBS-blended → twist + volume collapse if the
+	# blending bombs.
+	#
+	# Restore the +0.5 X knots to rest first, then apply the partial
+	# rotation.
+	for ki in range(Nknots):
+		var k = knots[ki]
+		if k == null:
+			continue
+		var rest_xform : Transform3D = k.get_rest_pose_transform()
+		rest_xform.origin = knot_rest_origins[ki]
+		k.set_rest_pose_transform(rest_xform)
+
+	var R := Basis(Vector3(0, 0, 1), PI / 2.0)   # 90° about Z
+	for ki in range(Nknots / 2):
+		var k = knots[ki]
+		if k == null:
+			continue
+		var rest_xform : Transform3D = k.get_rest_pose_transform()
+		var new_xform : Transform3D
+		new_xform.basis = R * rest_xform.basis
+		new_xform.origin = R * rest_xform.origin
+		k.set_rest_pose_transform(new_xform)
+
+	# Compute LBS for the stress test. For bone j, the current transform
+	# is the FULL knot transform T_curr_j (in world space). LBS pose:
+	#   v_def = Σ w_j · T_curr_j · T_bind_j^-1 · v_rest
+	# (the Σ is over the K weights stored per vertex; bind pose comes
+	# from build_skin's binds).
+	var bind_inverses : Array = []  # per knot
+	for ki in range(Nknots):
+		if knots[ki] == null:
+			bind_inverses.append(Transform3D())
+		else:
+			# At this point each knot's bind transform was the original
+			# rest_pose_transform (snapshot before any mutation). We
+			# stored knot_rest_origins; bind basis = identity initially
+			# (default for newly-extracted knots). Use those as the
+			# bind transform.
+			var bind_t : Transform3D
+			bind_t.origin = knot_rest_origins[ki]
+			bind_inverses.append(bind_t.affine_inverse())
+	var current_transforms : Array = []
+	for ki in range(Nknots):
+		var k = knots[ki]
+		if k == null:
+			current_transforms.append(Transform3D())
+		else:
+			current_transforms.append(k.get_rest_pose_transform())
+
+	var stress_verts := PackedVector3Array()
+	stress_verts.resize(vc)
+	for vi in range(vc):
+		var rest_v := baked_verts[vi]
+		var pos := Vector3()
+		for j in range(K):
+			var bone_idx : int = baked_bones[vi * K + j]
+			var w : float = baked_weights[vi * K + j]
+			if w == 0.0:
+				continue
+			var T_def : Transform3D = current_transforms[bone_idx] * bind_inverses[bone_idx]
+			pos += w * (T_def * rest_v)
+		stress_verts[vi] = pos
+
+	# Volume-preservation metric: per-triangle area ratio. For ideal
+	# rotation, deformed area / rest area = 1 per face. LBS in
+	# candy-wrapper regions collapses below 0.5.
+	var deformed_arrays_stress : Array = baked.surface_get_arrays(0)
+	var idx_stress : PackedInt32Array = deformed_arrays_stress[Mesh.ARRAY_INDEX]
+	var tc := idx_stress.size() / 3
+	var area_ratios := PackedFloat32Array()
+	area_ratios.resize(tc)
+	var n_pristine := 0
+	var n_collapsed := 0
+	var min_ratio := 1e9
+	var max_ratio := -1e9
+	for ti in range(tc):
+		var a := baked_verts[idx_stress[ti * 3]]
+		var b := baked_verts[idx_stress[ti * 3 + 1]]
+		var c := baked_verts[idx_stress[ti * 3 + 2]]
+		var ad := stress_verts[idx_stress[ti * 3]]
+		var bd := stress_verts[idx_stress[ti * 3 + 1]]
+		var cd := stress_verts[idx_stress[ti * 3 + 2]]
+		var area_rest : float = ((b - a).cross(c - a)).length()
+		var area_def : float = ((bd - ad).cross(cd - ad)).length()
+		if area_rest < 1e-12:
+			area_ratios[ti] = 1.0
+			continue
+		var r : float = area_def / area_rest
+		area_ratios[ti] = r
+		if r > 0.95 and r < 1.05:
+			n_pristine += 1
+		if r < 0.50:
+			n_collapsed += 1
+		if r < min_ratio:
+			min_ratio = r
+		if r > max_ratio:
+			max_ratio = r
+
+	var pct_pristine := 100.0 * float(n_pristine) / float(tc)
+	var pct_collapsed := 100.0 * float(n_collapsed) / float(tc)
+	print("Rotation stress (half knots × 90° Z): ")
+	print("  per-tri area ratio min=%.3f max=%.3f" % [min_ratio, max_ratio])
+	print("  pristine (.95-1.05): %.1f%% of faces" % pct_pristine)
+	print("  collapsed (<.50):    %.1f%% of faces" % pct_collapsed)
+	print("  --> LBS quality verdict:")
+	if pct_collapsed < 1.0 and pct_pristine > 90.0:
+		print("    PASS — pure LBS is acceptable, DDM not required")
+	elif pct_collapsed < 5.0 and pct_pristine > 75.0:
+		print("    MARGINAL — visible artifacts in narrow regions, DDM nice-to-have")
+	else:
+		print("    FAIL — significant candy-wrapper / collapse, DDM needed (ENG-68)")
+
+	# Export the stress-test deformed mesh to a separate glb so the user
+	# can visually confirm the verdict in Blender.
+	var stress_mesh := ArrayMesh.new()
+	var stress_arrays := Array()
+	stress_arrays.resize(Mesh.ARRAY_MAX)
+	stress_arrays[Mesh.ARRAY_VERTEX] = stress_verts
+	stress_arrays[Mesh.ARRAY_INDEX] = idx_stress
+	stress_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, stress_arrays)
+	var stress_root := Node3D.new()
+	var rest_inst := MeshInstance3D.new()
+	rest_inst.mesh = baked
+	rest_inst.name = "rest"
+	stress_root.add_child(rest_inst)
+	rest_inst.owner = stress_root
+	var stress_inst := MeshInstance3D.new()
+	stress_inst.mesh = stress_mesh
+	stress_inst.name = "lbs_half_knots_90deg_z"
+	stress_inst.transform.origin = Vector3(2.0, 0, 0)
+	stress_root.add_child(stress_inst)
+	stress_inst.owner = stress_root
+	var stress_doc := GLTFDocument.new()
+	var stress_state := GLTFState.new()
+	stress_doc.append_from_scene(stress_root, stress_state)
+	stress_doc.write_to_filesystem(stress_state, "stress_compare.glb")
+	print("  wrote: %s" % ProjectSettings.globalize_path("stress_compare.glb"))
+
+	# 8. Export baked + authoring side-by-side for Blender inspection.
 	var root := Node3D.new()
 	var inst_baked := MeshInstance3D.new()
 	inst_baked.mesh = baked
