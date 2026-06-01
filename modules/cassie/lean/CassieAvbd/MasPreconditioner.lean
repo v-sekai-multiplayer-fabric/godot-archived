@@ -98,7 +98,22 @@ private def paramsStruct : SlangStructDecl :=
       -- Current level for entries that process one level at a time
       -- (build_connect_mask, aggregation). Set per dispatch by the
       -- orchestrator's bind-time loop.
-      , ⟨"level",       uintTy,  Semantic.none, none, none, .qIn⟩ ] }
+      , ⟨"level",       uintTy,  Semantic.none, none, none, .qIn⟩
+      -- Per-dispatch offsets for the apply chain (§7). mas_per_domain_solve
+      -- reads r_per_level[level_r_offset + safe_vert] and writes
+      -- z_per_level[level_z_offset + vert]; uses domain_offsets[level_domain_offset
+      -- + workgroup] for its M⁻¹ slice; bounds-checks against level_ni
+      -- (= N_l) rather than the global ni. The C++ orchestrator builds one
+      -- UBO per (level, kernel) at bind time and binds the right one per
+      -- dispatch — no buffer_update inside the apply compute list.
+      , ⟨"level_r_offset",          uintTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"level_z_offset",          uintTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"level_domain_offset",     uintTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"level_ni",                uintTy, Semantic.none, none, none, .qIn⟩
+      -- mas_coarsen_residual's workgroup-bound: total non-zero-level
+      -- supernodes = Σ_{l>0} N_l. Single value lives at bind time in the
+      -- coarsen-flavored params UBO.
+      , ⟨"total_coarse_supernodes", uintTy, Semantic.none, none, none, .qIn⟩ ] }
 
 private def globals : List SlangBinding :=
   [ ⟨"params",         .const "MasParams",         Semantic.none, some 0,  some 0, .qIn⟩
@@ -174,11 +189,14 @@ private def perDomainSolveEntry : SlangFunctionDecl :=
       , .declInit uintTy "sigma"  (.member (.var "params") "domain_size")
       , .declInit uintTy "vert"
           (.bin "+" (.bin "*" (.var "domain") (.var "sigma")) (.var "lane"))
-      -- Domain's packed lower-triangle base in m_inv_packed.
-      -- domain_offsets[domain] gives the start (bind-time computes
-      -- the prefix sum to account for variable-sized last domains).
+      -- Per-level M⁻¹ slice: the orchestrator dispatches per_domain_solve
+      -- once per level with params.level_domain_offset advanced through
+      -- the flat domain_offsets array (§7 multi-level apply chain).
+      , .declInit uintTy "global_domain"
+          (.bin "+" (.member (.var "params") "level_domain_offset")
+                    (.var "domain"))
       , .declInit uintTy "domain_base"
-          (.index (.var "domain_offsets") (.var "domain"))
+          (.index (.var "domain_offsets") (.var "global_domain"))
       -- This lane's row starts at packed[domain_base + lane*(lane+1)/2].
       -- Triangular row offset = r * (r + 1) / 2.
       , .declInit uintTy "row_base"
@@ -187,23 +205,24 @@ private def perDomainSolveEntry : SlangFunctionDecl :=
               (.bin "*" (.var "lane")
                 (.bin "+" (.var "lane") (.litUint 1)))
               (.litUint 1)))
-      -- Cooperative load WITHOUT a divergent early-return. EVERY lane in
-      -- the workgroup must reach the barrier below, so out-of-bounds
-      -- lanes (vert >= ni in the last incomplete domain) participate
-      -- here too: they read a clamped index and store 0 into their
-      -- shared slot. The previous code returned early on vert >= ni,
-      -- which (a) left s_r* uninitialised for those lanes — garbage that
-      -- a later 0·NaN would turn into NaN — and (b) made the
-      -- GroupMemoryBarrierWithGroupSync divergent, which is undefined on
-      -- Vulkan. We stash r as three scalar arrays (s_rx/ry/rz) since the
-      -- DSL's groupshared decl is per-typed-array.
+      -- Cooperative load WITHOUT a divergent early-return. Bounds check
+      -- is against level_ni (= N_l for the current level), not the
+      -- global ni — at coarse levels N_l < ni. Out-of-bounds lanes still
+      -- participate in the barrier (zero into their shared slot) to
+      -- avoid divergent GroupMemoryBarrierWithGroupSync (UB on Vulkan).
       , .declInit uintTy "in_bounds"
-          (.ternary (.bin "<" (.var "vert") (.member (.var "params") "ni"))
+          (.ternary (.bin "<" (.var "vert") (.member (.var "params") "level_ni"))
             (.litUint 1) (.litUint 0))
       , .declInit uintTy "safe_vert"
           (.ternary (.bin "==" (.var "in_bounds") (.litUint 1))
             (.var "vert") (.litUint 0))
-      , .declInit float3Ty "ri_local" (.index (.var "r_input") (.var "safe_vert"))
+      -- Read this level's residual slice (level 0 lives at offset 0,
+      -- level l>0 at offset ni + Σ_{k<l} N_k − ni = Σ_{k<l} N_k for
+      -- the flat r_per_level buffer; orchestrator computes once at bind).
+      , .declInit float3Ty "ri_local"
+          (.index (.var "r_per_level")
+            (.bin "+" (.member (.var "params") "level_r_offset")
+                      (.var "safe_vert")))
       , .assign (.index (.var "s_rx") (.var "lane"))
           (.ternary (.bin "==" (.var "in_bounds") (.litUint 1))
             (.member (.var "ri_local") "x") (.litFloat 0.0))
@@ -240,7 +259,9 @@ private def perDomainSolveEntry : SlangFunctionDecl :=
                   (.call "fma" [.var "m", .index (.var "s_ry") (.var "j"), .var "acc_y"])
               , .assign (.var "acc_z")
                   (.call "fma" [.var "m", .index (.var "s_rz") (.var "j"), .var "acc_z"]) ]
-          , .assign (.index (.var "z_output") (.var "vert"))
+          , .assign (.index (.var "z_per_level")
+                      (.bin "+" (.member (.var "params") "level_z_offset")
+                                (.var "vert")))
               (.call "float3" [.var "acc_x", .var "acc_y", .var "acc_z"]) ]
       , .ret none ] }
 
@@ -693,10 +714,11 @@ private def coarsenResidualEntry : SlangFunctionDecl :=
   , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
   , body   :=
       [ .declInit uintTy "s" (.member (.var "tid") "x")
-      -- params.num_levels here means "total non-zero-level coarse
-      -- supernodes". The orchestrator collapses N_1 + N_2 + ... + N_L
-      -- into this single bound. Out-of-range threads return.
-      , .ifNoElse (.bin ">=" (.var "s") (.member (.var "params") "num_levels"))
+      -- Out-of-range threads return. Bound is the total non-zero-level
+      -- supernode count (Σ_{l>0} N_l), uploaded once at bind time in the
+      -- coarsen-flavored params UBO.
+      , .ifNoElse (.bin ">=" (.var "s")
+                    (.member (.var "params") "total_coarse_supernodes"))
           [ .ret none ]
       , .declInit uintTy "start" (.index (.var "coarse_offsets") (.var "s"))
       , .declInit uintTy "end"
@@ -704,22 +726,43 @@ private def coarsenResidualEntry : SlangFunctionDecl :=
       , .declInit floatTy "acc_x" (.litFloat 0.0)
       , .declInit floatTy "acc_y" (.litFloat 0.0)
       , .declInit floatTy "acc_z" (.litFloat 0.0)
+      -- Read fine-vert residuals from r_per_level (level 0 slice lives
+      -- at offsets [0, ni); mas_identity_copy_l0 stamped it before
+      -- this dispatch). Reading from r_per_level instead of r_input
+      -- lets the cached external-uniform-set path stay correct: only
+      -- mas_identity_copy_l0 binds external r at slot 11.
       , .forCount "k" (.var "start") (.var "end")
           [ .declInit uintTy "fine_vert"
               (.call "uint" [.index (.var "coarse_indices") (.var "k")])
-          , .declInit float3Ty "ri" (.index (.var "r_input") (.var "fine_vert"))
+          , .declInit float3Ty "ri" (.index (.var "r_per_level") (.var "fine_vert"))
           , .assign (.var "acc_x")
               (.bin "+" (.var "acc_x") (.member (.var "ri") "x"))
           , .assign (.var "acc_y")
               (.bin "+" (.var "acc_y") (.member (.var "ri") "y"))
           , .assign (.var "acc_z")
               (.bin "+" (.var "acc_z") (.member (.var "ri") "z")) ]
-      -- r_per_level[0..Ni) holds level 0 = r_input identity (handled
-      -- by a separate copy dispatch). This entry writes into the
-      -- slice starting at offset Ni for supernode s.
+      -- This entry writes into r_per_level slice [ni .. ni + Σ N_{l>0}).
       , .assign (.index (.var "r_per_level")
                   (.bin "+" (.member (.var "params") "ni") (.var "s")))
           (.call "float3" [.var "acc_x", .var "acc_y", .var "acc_z"])
+      , .ret none ] }
+
+/-- Identity-copy r_input → r_per_level[0..ni). Run once per apply
+    before mas_coarsen_residual, since the latter now reads from
+    r_per_level (not r_input) so the cached external-uniform-set path
+    only has to rebind slot 11 (r_input) for this one kernel.
+
+    One thread per interior vertex; numthreads(256, 1, 1). -/
+private def identityCopyL0Entry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "mas_identity_copy_l0"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit uintTy "i" (.member (.var "tid") "x")
+      , .ifNoElse (.bin ">=" (.var "i") (.member (.var "params") "ni"))
+          [ .ret none ]
+      , .assign (.index (.var "r_per_level") (.var "i"))
+          (.index (.var "r_input") (.var "i"))
       , .ret none ] }
 
 /-- Per-vertex sum of z slices across all levels into z_output.
@@ -792,6 +835,7 @@ def shader : SlangShaderModule :=
       , aggregationEntry
       , assembleSubmatrixEntry
       , gjInvertEntry
+      , identityCopyL0Entry
       , coarsenResidualEntry
       , perDomainSolveEntry
       , sumLevelsEntry ] }
@@ -806,8 +850,9 @@ def shader : SlangShaderModule :=
 example : shader.entryPointNames =
     [ "mas_morton_compute", "mas_build_connect_mask", "mas_aggregation"
     , "mas_assemble_submatrix", "mas_gj_invert"
+    , "mas_identity_copy_l0"
     , "mas_coarsen_residual", "mas_per_domain_solve", "mas_sum_levels" ] := by
   native_decide
-example : shader.entryPoints.length = 8 := by native_decide
+example : shader.entryPoints.length = 9 := by native_decide
 
 end CassieAvbd.MasPreconditioner

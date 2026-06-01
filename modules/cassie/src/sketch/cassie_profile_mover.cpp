@@ -1760,7 +1760,7 @@ Dictionary CassieProfileMover::compare_cpu_gpu_solve(int p_max_iter) {
 struct MasApplyCachedCtx {
 	cassie_mas_gpu::CassieMasGpu *mas;
 	cassie_mas_gpu::MasGpuHandle *handle;
-	RID cached_set;
+	cassie_mas_gpu::CassieMasGpu::ExternalApplySets cached_sets;
 };
 
 static bool _mas_apply_cached_thunk(void *p_user_data,
@@ -1770,7 +1770,7 @@ static bool _mas_apply_cached_thunk(void *p_user_data,
 	(void)p_external_z;
 	MasApplyCachedCtx *ctx = static_cast<MasApplyCachedCtx *>(p_user_data);
 	return ctx->mas->apply_mas_to_compute_list_cached(*ctx->handle,
-			ctx->cached_set, p_cl);
+			ctx->cached_sets, p_cl);
 }
 
 Dictionary CassieProfileMover::compare_jacobi_mas_solve(int p_max_iter) {
@@ -1882,18 +1882,19 @@ Dictionary CassieProfileMover::compare_jacobi_mas_solve(int p_max_iter) {
 	// --- Solve B — MAS3 (shared-RD, in-compute-list apply, cached set) ---
 	LocalVector<float> x_mas;
 	x_mas.resize(Ni * 3);
-	// Pre-build a uniform set binding cg's b_r / b_z to MAS's 11 / 12.
-	// All MAS apply dispatches in this solve reuse it — no
+	// Pre-build uniform sets binding cg's b_r / b_z to MAS's slot 11 /
+	// slot 12. All MAS apply dispatches in this solve reuse them — no
 	// uniform_set_create per CG iter.
-	RID cached_set = mas.build_external_uniform_set(mas_h, cg_h.b_r, cg_h.b_z);
-	if (cached_set.is_null()) {
+	cassie_mas_gpu::CassieMasGpu::ExternalApplySets cached_sets =
+			mas.build_external_uniform_sets(mas_h, cg_h.b_r, cg_h.b_z);
+	if (!cached_sets.is_valid()) {
 		cg.free_cg3_state(cg_h);
 		mas.destroy_mas_state(mas_h);
 		result["available"] = false;
-		result["error"] = "build_external_uniform_set failed";
+		result["error"] = "build_external_uniform_sets failed";
 		return result;
 	}
-	MasApplyCachedCtx ctx_cached{ &mas, &mas_h, cached_set };
+	MasApplyCachedCtx ctx_cached{ &mas, &mas_h, cached_sets };
 	cg.solve_sparse_gpu_mas3_shared(cg_h, x_init.ptr(), 1,
 			_mas_apply_cached_thunk, &ctx_cached, x_mas.ptr()); // warm-up
 	float mas_residual = 0.0f;
@@ -1903,7 +1904,7 @@ Dictionary CassieProfileMover::compare_jacobi_mas_solve(int p_max_iter) {
 			&mas_residual);
 	const uint64_t m_t1 = time->get_ticks_usec();
 	const double mas_ms = double(m_t1 - m_t0) / 1000.0;
-	cg.get_rd()->free_rid(cached_set);
+	mas.free_external_uniform_sets(cached_sets);
 
 	cg.free_cg3_state(cg_h);
 	mas.destroy_mas_state(mas_h);

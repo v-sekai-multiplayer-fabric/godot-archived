@@ -34,8 +34,10 @@ enum Kernel {
 	KERNEL_MAS_AGGREGATION,
 	KERNEL_MAS_ASSEMBLE_SUBMATRIX,
 	KERNEL_MAS_GJ_INVERT,
-	// Per-CG-iter apply (paper §7). Dispatched 3× per CG iter inside
-	// the PCG outer loop.
+	// Per-CG-iter apply (paper §7). Dispatched per CG iter inside
+	// the PCG outer loop. Chain: identity_copy_l0 → coarsen_residual
+	// → per_domain_solve (×num_levels) → sum_levels.
+	KERNEL_MAS_IDENTITY_COPY_L0,
 	KERNEL_MAS_COARSEN_RESIDUAL,
 	KERNEL_MAS_PER_DOMAIN_SOLVE,
 	KERNEL_MAS_SUM_LEVELS,
@@ -107,7 +109,25 @@ struct MasGpuHandle {
 	// and Godot validates strictly. All sets share the SSBOs/UBO
 	// above — only the bound subset differs.
 	// Indexed by Kernel enum value.
+	// NOTE: per_domain_solve's slot is unused (per-level sets live in
+	// uniform_sets_per_level_solve below); kept at full KERNEL_COUNT
+	// length so direct enum indexing stays valid for the other kernels.
 	RID uniform_sets[KERNEL_COUNT];
+
+	// --- Multi-level apply state (paper §7) ---
+	//
+	// mas_per_domain_solve runs once per level. Each level needs its
+	// own MasParams UBO (different level_r_offset / level_z_offset /
+	// level_domain_offset / level_ni), bound at slot 0. The kernel's
+	// bindings to r_per_level / z_per_level (slots 9/10) are constant
+	// across levels — only the in-kernel offset arithmetic changes.
+	LocalVector<RID> b_params_per_level;          // L entries
+	LocalVector<RID> uniform_sets_per_level_solve; // L entries
+	// mas_coarsen_residual needs total_coarse_supernodes set in its
+	// params UBO. b_params (the main UBO) leaves the field zero so
+	// other kernels never see a stale value.
+	RID b_params_coarsen;
+	RID uniform_set_coarsen;
 
 	// Topology metadata for the dispatch shape.
 	int ni = 0;          // interior vert count
@@ -116,8 +136,11 @@ struct MasGpuHandle {
 	int domain_size = 32;
 	int total_domains = 0;  // Σ_l ceil(N_l / σ)
 	// total_coarse_supernodes = Σ_{l>0} N_l (for the coarsen pass
-	// dispatch size; level 0 is handled by a separate identity copy)
+	// dispatch size; level 0 is handled by mas_identity_copy_l0)
 	int total_coarse_supernodes = 0;
+	// Per-level supernode counts (level_sizes[0] = ni, then N_1, N_2, ...).
+	// Used by apply to compute dispatch shapes.
+	LocalVector<int> level_sizes_cpu;
 
 	bool is_valid() const { return b_params.is_valid(); }
 };
@@ -167,9 +190,9 @@ public:
 			const float *p_r, float *r_z);
 
 	// In-compute-list MAS apply. Same algorithm as apply_mas_gpu but
-	// uses GPU buffer_copy + dispatch on a caller-owned compute list,
-	// reading from p_external_r and writing to p_external_z buffers
-	// that the caller's CG outer loop owns. NO submit/sync — the
+	// dispatches on a caller-owned compute list, reading from
+	// p_external_r (slot 11 of mas_identity_copy_l0) and writing to
+	// p_external_z (slot 12 of mas_sum_levels). NO submit/sync — the
 	// caller's compute_list_end + submit + sync covers it.
 	//
 	// Requires p_external_r / p_external_z to live on the SAME RD as
@@ -183,16 +206,31 @@ public:
 			RID p_external_r, RID p_external_z,
 			RenderingDevice::ComputeListID p_cl);
 
-	// Build a uniform set once for all per_domain_solve dispatches that
-	// will use the same external_r / external_z. The caller owns the
-	// returned RID; free via rd->free_rid when done. Amortizes the
-	// ~50 µs/call uniform_set_create cost across many CG iters.
-	RID build_external_uniform_set(const MasGpuHandle &p_handle,
-			RID p_external_r, RID p_external_z);
+	// Cached external uniform sets for the apply chain. Only the two
+	// kernels that touch caller-owned buffers need external rebinding:
+	// mas_identity_copy_l0 reads slot 11 (external r), mas_sum_levels
+	// writes slot 12 (external z). The intermediate kernels (coarsen,
+	// per_domain_solve) use handle-internal r_per_level / z_per_level
+	// and share the handle's pre-built uniform sets.
+	struct ExternalApplySets {
+		RID identity_copy_l0;
+		RID sum_levels;
+		bool is_valid() const {
+			return identity_copy_l0.is_valid() && sum_levels.is_valid();
+		}
+	};
 
-	// apply_mas_to_compute_list variant using a pre-built uniform set.
+	// Build the external sets once per CG outer-loop lifetime.
+	// Amortizes uniform_set_create (~50 µs each) over many iters.
+	// Caller owns the returned RIDs; free via free_external_uniform_sets.
+	ExternalApplySets build_external_uniform_sets(
+			const MasGpuHandle &p_handle,
+			RID p_external_r, RID p_external_z);
+	void free_external_uniform_sets(ExternalApplySets &r_sets);
+
+	// apply_mas_to_compute_list variant using pre-built uniform sets.
 	bool apply_mas_to_compute_list_cached(const MasGpuHandle &p_handle,
-			RID p_external_uniform_set,
+			const ExternalApplySets &p_sets,
 			RenderingDevice::ComputeListID p_cl);
 
 	// Release every GPU buffer + uniform set in the handle.

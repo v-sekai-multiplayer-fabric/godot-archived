@@ -38,7 +38,12 @@ private def paramsStruct : SlangStructDecl :=
       , ⟨"aabb_size_x", floatTy, Semantic.none, none, none, .qIn⟩
       , ⟨"aabb_size_y", floatTy, Semantic.none, none, none, .qIn⟩
       , ⟨"aabb_size_z", floatTy, Semantic.none, none, none, .qIn⟩
-      , ⟨"level",       uintTy,  Semantic.none, none, none, .qIn⟩ ] }
+      , ⟨"level",       uintTy,  Semantic.none, none, none, .qIn⟩
+      , ⟨"level_r_offset",          uintTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"level_z_offset",          uintTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"level_domain_offset",     uintTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"level_ni",                uintTy, Semantic.none, none, none, .qIn⟩
+      , ⟨"total_coarse_supernodes", uintTy, Semantic.none, none, none, .qIn⟩ ] }
 
 private def globals : List SlangBinding :=
   [ ⟨"params",         .const "MasParams",         Semantic.none, some 0,  some 0, .qIn⟩
@@ -68,7 +73,8 @@ private def coarsenResidualEntry : SlangFunctionDecl :=
   , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
   , body   :=
       [ .declInit uintTy "s" (.member (.var "tid") "x")
-      , .ifNoElse (.bin ">=" (.var "s") (.member (.var "params") "num_levels"))
+      , .ifNoElse (.bin ">=" (.var "s")
+                    (.member (.var "params") "total_coarse_supernodes"))
           [ .ret none ]
       , .declInit uintTy "start" (.index (.var "coarse_offsets") (.var "s"))
       , .declInit uintTy "end"
@@ -79,7 +85,7 @@ private def coarsenResidualEntry : SlangFunctionDecl :=
       , .forCount "k" (.var "start") (.var "end")
           [ .declInit uintTy "fine_vert"
               (.call "uint" [.index (.var "coarse_indices") (.var "k")])
-          , .declInit float3Ty "ri" (.index (.var "r_input") (.var "fine_vert"))
+          , .declInit float3Ty "ri" (.index (.var "r_per_level") (.var "fine_vert"))
           , .assign (.var "acc_x")
               (.bin "+" (.var "acc_x") (.member (.var "ri") "x"))
           , .assign (.var "acc_y")
@@ -89,6 +95,20 @@ private def coarsenResidualEntry : SlangFunctionDecl :=
       , .assign (.index (.var "r_per_level")
                   (.bin "+" (.member (.var "params") "ni") (.var "s")))
           (.call "float3" [.var "acc_x", .var "acc_y", .var "acc_z"])
+      , .ret none ] }
+
+/-- Identity-copy r_input → r_per_level[0..ni) for level 0. Byte-equal
+    to MasPreconditioner.identityCopyL0Entry. -/
+private def identityCopyL0Entry : SlangFunctionDecl :=
+  { attrs  := [.shaderCompute, .numthreads 256 1 1]
+  , name   := "mas_identity_copy_l0"
+  , params := [⟨"tid", .vec .uint 3, .svDispatchThreadId, none, none, .qIn⟩]
+  , body   :=
+      [ .declInit uintTy "i" (.member (.var "tid") "x")
+      , .ifNoElse (.bin ">=" (.var "i") (.member (.var "params") "ni"))
+          [ .ret none ]
+      , .assign (.index (.var "r_per_level") (.var "i"))
+          (.index (.var "r_input") (.var "i"))
       , .ret none ] }
 
 /-- CPU-safe per-domain SymMV — same algorithm as Row 6
@@ -108,10 +128,13 @@ private def perDomainSolveEntry : SlangFunctionDecl :=
       , .declInit uintTy "sigma"  (.member (.var "params") "domain_size")
       , .declInit uintTy "vert"
           (.bin "+" (.bin "*" (.var "domain") (.var "sigma")) (.var "lane"))
-      , .ifNoElse (.bin ">=" (.var "vert") (.member (.var "params") "ni"))
+      , .ifNoElse (.bin ">=" (.var "vert") (.member (.var "params") "level_ni"))
           [ .ret none ]
+      , .declInit uintTy "global_domain"
+          (.bin "+" (.member (.var "params") "level_domain_offset")
+                    (.var "domain"))
       , .declInit uintTy "domain_base"
-          (.index (.var "domain_offsets") (.var "domain"))
+          (.index (.var "domain_offsets") (.var "global_domain"))
       , .declInit uintTy "row_base"
           (.bin "+" (.var "domain_base")
             (.bin ">>"
@@ -122,14 +145,11 @@ private def perDomainSolveEntry : SlangFunctionDecl :=
       , .declInit floatTy "acc_y" (.litFloat 0.0)
       , .declInit floatTy "acc_z" (.litFloat 0.0)
       , .forCount "j" (.litUint 0) (.var "sigma")
-          -- Guard the per-column read: in the last incomplete domain the
-          -- columns past Ni address verts that don't exist. Their M⁻¹
-          -- entries are the identity block's zeros (gj_invert inverts the
-          -- identity rows mas_assemble_submatrix now writes), so skipping
-          -- them is exact — and it avoids reading r_input out of bounds.
+          -- Skip columns past level_ni in the last incomplete domain.
           [ .declInit uintTy "other_vert"
               (.bin "+" (.bin "*" (.var "domain") (.var "sigma")) (.var "j"))
-          , .ifNoElse (.bin "<" (.var "other_vert") (.member (.var "params") "ni"))
+          , .ifNoElse (.bin "<" (.var "other_vert")
+                        (.member (.var "params") "level_ni"))
               [ .declInit uintTy "addr"
                   (.ternary (.bin "<=" (.var "j") (.var "lane"))
                     (.bin "+" (.var "row_base") (.var "j"))
@@ -141,14 +161,19 @@ private def perDomainSolveEntry : SlangFunctionDecl :=
                           (.litUint 1)))
                       (.var "lane")))
               , .declInit floatTy "m" (.index (.var "m_inv_packed") (.var "addr"))
-              , .declInit float3Ty "ri" (.index (.var "r_input") (.var "other_vert"))
+              , .declInit float3Ty "ri"
+                  (.index (.var "r_per_level")
+                    (.bin "+" (.member (.var "params") "level_r_offset")
+                              (.var "other_vert")))
               , .assign (.var "acc_x")
                   (.call "fma" [.var "m", .member (.var "ri") "x", .var "acc_x"])
               , .assign (.var "acc_y")
                   (.call "fma" [.var "m", .member (.var "ri") "y", .var "acc_y"])
               , .assign (.var "acc_z")
                   (.call "fma" [.var "m", .member (.var "ri") "z", .var "acc_z"]) ] ]
-      , .assign (.index (.var "z_output") (.var "vert"))
+      , .assign (.index (.var "z_per_level")
+                  (.bin "+" (.member (.var "params") "level_z_offset")
+                            (.var "vert")))
           (.call "float3" [.var "acc_x", .var "acc_y", .var "acc_z"])
       , .ret none ] }
 
@@ -192,13 +217,15 @@ def shader : SlangShaderModule :=
   , groupShared := []  -- no shared memory, no barriers — CPU-target safe
   , globals   := globals
   , functions :=
-      [ coarsenResidualEntry
+      [ identityCopyL0Entry
+      , coarsenResidualEntry
       , perDomainSolveEntry
       , sumLevelsEntry ] }
 
 example : shader.entryPointNames =
-    [ "mas_coarsen_residual", "mas_per_domain_solve", "mas_sum_levels" ] := by
+    [ "mas_identity_copy_l0"
+    , "mas_coarsen_residual", "mas_per_domain_solve", "mas_sum_levels" ] := by
   native_decide
-example : shader.entryPoints.length = 3 := by native_decide
+example : shader.entryPoints.length = 4 := by native_decide
 
 end CassieAvbd.MasPreconditionerSerial

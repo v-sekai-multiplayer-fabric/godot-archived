@@ -20,6 +20,7 @@
 #include "../../../thirdparty/avbd/mas_precond.mas_aggregation.spv.gen.h"
 #include "../../../thirdparty/avbd/mas_precond.mas_assemble_submatrix.spv.gen.h"
 #include "../../../thirdparty/avbd/mas_precond.mas_gj_invert.spv.gen.h"
+#include "../../../thirdparty/avbd/mas_precond.mas_identity_copy_l0.spv.gen.h"
 #include "../../../thirdparty/avbd/mas_precond.mas_coarsen_residual.spv.gen.h"
 #include "../../../thirdparty/avbd/mas_precond.mas_per_domain_solve.spv.gen.h"
 #include "../../../thirdparty/avbd/mas_precond.mas_sum_levels.spv.gen.h"
@@ -87,12 +88,20 @@ uint64_t _morton60(const Vector3 &p, const Vector3 &aabb_min,
 // Bind one full uniform set covering bindings 0..18. slangc strips
 // bindings an entry doesn't reference, so each pipeline's uniform set
 // is its own RID — but the underlying buffer RIDs are the same.
+// p_params_override lets the caller swap in a per-level / coarsen UBO
+// at slot 0 without rebuilding the rest of the set. Pass RID() to use
+// h.b_params (the bind-time chain's "globals only" UBO).
+// p_r_override / p_z_override do the same for slots 11 / 12 — used by
+// the external-uniform-set path (caller's r/z) and by the handle's own
+// identity_copy_l0 / sum_levels sets (handle.b_r_input / b_z_output).
 // Returns an invalid RID on uniform_set_create failure.
 RID _build_uniform_set(RenderingDevice *rd, const MasGpuHandle &h,
-		RID p_shader) {
+		RID p_shader, RID p_params_override = RID(),
+		RID p_r_override = RID(), RID p_z_override = RID()) {
 	struct Slot { uint32_t binding; RID rid; bool is_uniform_buffer; };
 	const Slot slots[] = {
-		{ 0,  h.b_params,         true  },
+		{ 0,  p_params_override.is_valid() ? p_params_override : h.b_params,
+		      true  },
 		{ 1,  h.b_row_ptr,        false },
 		{ 2,  h.b_col_idx,        false },
 		{ 3,  h.b_values,         false },
@@ -103,8 +112,8 @@ RID _build_uniform_set(RenderingDevice *rd, const MasGpuHandle &h,
 		{ 8,  h.b_m_inv_packed,   false },
 		{ 9,  h.b_r_per_level,    false },
 		{ 10, h.b_z_per_level,    false },
-		{ 11, h.b_r_input,        false },
-		{ 12, h.b_z_output,       false },
+		{ 11, p_r_override.is_valid() ? p_r_override : h.b_r_input,   false },
+		{ 12, p_z_override.is_valid() ? p_z_override : h.b_z_output,  false },
 		{ 13, h.b_coarse_offsets, false },
 		{ 14, h.b_coarse_indices, false },
 		{ 15, h.b_level_sizes,    false },
@@ -200,6 +209,9 @@ bool _load_mas_pipelines(RenderingDevice *rd,
 		{ mas_precond_mas_gj_invert_spv,
 		  mas_precond_mas_gj_invert_spv_size,
 		  "cassie_mas_gpu_gj_invert" },
+		{ mas_precond_mas_identity_copy_l0_spv,
+		  mas_precond_mas_identity_copy_l0_spv_size,
+		  "cassie_mas_gpu_identity_copy_l0" },
 		{ mas_precond_mas_coarsen_residual_spv,
 		  mas_precond_mas_coarsen_residual_spv_size,
 		  "cassie_mas_gpu_coarsen_residual" },
@@ -427,6 +439,8 @@ MasGpuHandle CassieMasGpu::build_mas_state(
 	for (int l = 0; l < num_levels; ++l) per_level_total += level_sizes[l];
 
 	// --- GPU phase: upload all buffers ---
+	// Layout MUST match MasPreconditioner.lean's paramsStruct field order
+	// (Slang std140 packs scalars at 4-byte stride; struct end pads to 16).
 	struct alignas(16) MasParams {
 		uint32_t ni;
 		uint32_t num_levels;
@@ -434,7 +448,13 @@ MasGpuHandle CassieMasGpu::build_mas_state(
 		float aabb_min_x, aabb_min_y, aabb_min_z;
 		float aabb_size_x, aabb_size_y, aabb_size_z;
 		uint32_t level;
-		uint32_t pad[3] = {0,0,0};
+		// Per-dispatch offsets for the apply chain (§7 multi-level).
+		uint32_t level_r_offset;
+		uint32_t level_z_offset;
+		uint32_t level_domain_offset;
+		uint32_t level_ni;
+		uint32_t total_coarse_supernodes;
+		uint32_t pad = 0;  // pad to 64 B (16 × uint)
 	} params;
 	params.ni = uint32_t(ni);
 	params.num_levels = uint32_t(num_levels);
@@ -446,6 +466,13 @@ MasGpuHandle CassieMasGpu::build_mas_state(
 	params.aabb_size_y = box.size.y;
 	params.aabb_size_z = box.size.z;
 	params.level = 0;
+	// The "global" params UBO has the apply-chain offsets zeroed; only
+	// the per-level and coarsen UBOs (built below) carry non-zero values.
+	params.level_r_offset = 0;
+	params.level_z_offset = 0;
+	params.level_domain_offset = 0;
+	params.level_ni = uint32_t(ni);
+	params.total_coarse_supernodes = 0;
 	h.b_params = rd->uniform_buffer_create(int(sizeof(MasParams)),
 			_bytes_from(&params, int(sizeof(MasParams))));
 
@@ -527,10 +554,68 @@ MasGpuHandle CassieMasGpu::build_mas_state(
 			int(MAX(total_domains * sigma * sigma, 1) * sizeof(float)),
 			_zeros(int(MAX(total_domains * sigma * sigma, 1) * sizeof(float))));
 
-	// Build 8 uniform sets — one per pipeline.
+	// Per-level params UBOs: one per level for mas_per_domain_solve,
+	// plus one with total_coarse_supernodes for mas_coarsen_residual.
+	// Each UBO is the same struct as b_params; only the apply-chain
+	// offset fields vary. Built once at bind time so apply_mas_gpu
+	// can dispatch the whole multi-level chain in one compute list
+	// without any inter-dispatch buffer_update.
+	{
+		// Per-level: precompute r/z/domain offsets via prefix sums.
+		uint32_t r_off = 0;
+		uint32_t z_off = 0;
+		uint32_t dom_off = 0;
+		h.b_params_per_level.resize(num_levels);
+		for (int l = 0; l < num_levels; ++l) {
+			MasParams pl = params;
+			pl.level = uint32_t(l);
+			pl.level_r_offset = r_off;
+			pl.level_z_offset = z_off;
+			pl.level_domain_offset = dom_off;
+			pl.level_ni = uint32_t(level_sizes[l]);
+			pl.total_coarse_supernodes = 0;
+			h.b_params_per_level[l] = rd->uniform_buffer_create(
+					int(sizeof(MasParams)),
+					_bytes_from(&pl, int(sizeof(MasParams))));
+			r_off += uint32_t(level_sizes[l]);
+			z_off += uint32_t(level_sizes[l]);
+			dom_off += uint32_t((level_sizes[l] + sigma - 1) / sigma);
+		}
+
+		MasParams pc = params;
+		pc.total_coarse_supernodes = uint32_t(total_coarse);
+		h.b_params_coarsen = rd->uniform_buffer_create(
+				int(sizeof(MasParams)),
+				_bytes_from(&pc, int(sizeof(MasParams))));
+	}
+
+	// Build 9 default uniform sets — one per pipeline (uses h.b_params).
+	// The coarsen + per_domain_solve slots get overridden with their
+	// dedicated params UBOs below; the assemble / GJ / morton / etc.
+	// bind-time kernels keep h.b_params (globals-only).
 	for (int i = 0; i < KERNEL_COUNT; ++i) {
-		h.uniform_sets[i] = _build_uniform_set(rd, h, shader[i]);
+		RID params_override;
+		if (i == KERNEL_MAS_COARSEN_RESIDUAL) {
+			params_override = h.b_params_coarsen;
+		}
+		h.uniform_sets[i] = _build_uniform_set(rd, h, shader[i],
+				params_override);
 		if (h.uniform_sets[i].is_null()) {
+			destroy_mas_state(h);
+			return MasGpuHandle();
+		}
+	}
+	h.uniform_set_coarsen = h.uniform_sets[KERNEL_MAS_COARSEN_RESIDUAL];
+
+	// Per-level uniform sets for mas_per_domain_solve: each binds
+	// b_params_per_level[l] at slot 0. The kernel reads/writes
+	// r_per_level / z_per_level at the level's offsets.
+	h.uniform_sets_per_level_solve.resize(num_levels);
+	for (int l = 0; l < num_levels; ++l) {
+		h.uniform_sets_per_level_solve[l] = _build_uniform_set(rd, h,
+				shader[KERNEL_MAS_PER_DOMAIN_SOLVE],
+				h.b_params_per_level[l]);
+		if (h.uniform_sets_per_level_solve[l].is_null()) {
 			destroy_mas_state(h);
 			return MasGpuHandle();
 		}
@@ -542,6 +627,10 @@ MasGpuHandle CassieMasGpu::build_mas_state(
 	h.domain_size = sigma;
 	h.total_domains = total_domains;
 	h.total_coarse_supernodes = total_coarse;
+	h.level_sizes_cpu.resize(num_levels);
+	for (int l = 0; l < num_levels; ++l) {
+		h.level_sizes_cpu[l] = level_sizes[l];
+	}
 
 	// --- Dispatch the bind-time chain: assemble then GJ-invert per
 	// domain. One compute list, one submit, one sync. ---
@@ -587,18 +676,58 @@ bool CassieMasGpu::apply_mas_gpu(const MasGpuHandle &p_handle,
 		rd->buffer_update(p_handle.b_r_input, 0, bytes.size(), bytes.ptr());
 	}
 
-	// Single-level dispatch for now: just the per-domain solve, which
-	// reads r_input and writes z_output. Multi-level routing (coarsen
-	// → per-level solves → sum_levels) requires kernel-side per-level
-	// offset params; that's a follow-up commit. This cut validates the
-	// dispatch + buffer roundtrip on level 0 — the same path the full
-	// MAS apply will use for level 0.
+	// Multi-level apply chain (paper §7):
+	//   identity_copy_l0 → coarsen_residual → per_domain_solve (×L)
+	//     → sum_levels
+	// All dispatched into one compute list with barriers; one
+	// submit+sync per apply.
+	(void)total_domains_l0;  // computed inline per-level below
+	const int sigma = p_handle.domain_size;
+	const int L = p_handle.num_levels;
+	const int total_coarse = p_handle.total_coarse_supernodes;
+
 	RenderingDevice::ComputeListID cl = rd->compute_list_begin();
+
+	// 1. identity_copy_l0: r_per_level[0..ni) ← b_r_input[0..ni)
+	rd->compute_list_bind_compute_pipeline(cl,
+			pipeline[KERNEL_MAS_IDENTITY_COPY_L0]);
+	rd->compute_list_bind_uniform_set(cl,
+			p_handle.uniform_sets[KERNEL_MAS_IDENTITY_COPY_L0], 0);
+	rd->compute_list_dispatch(cl, uint32_t((ni + 255) / 256), 1, 1);
+	rd->compute_list_add_barrier(cl);
+
+	// 2. coarsen_residual: fill r_per_level[ni .. ni + total_coarse).
+	if (total_coarse > 0) {
+		rd->compute_list_bind_compute_pipeline(cl,
+				pipeline[KERNEL_MAS_COARSEN_RESIDUAL]);
+		rd->compute_list_bind_uniform_set(cl,
+				p_handle.uniform_sets[KERNEL_MAS_COARSEN_RESIDUAL], 0);
+		rd->compute_list_dispatch(cl,
+				uint32_t((total_coarse + 255) / 256), 1, 1);
+		rd->compute_list_add_barrier(cl);
+	}
+
+	// 3. per_domain_solve at each level. Reads r_per_level[level slice],
+	//    writes z_per_level[level slice]. The per-level uniform sets
+	//    carry the level offsets in their params UBOs.
 	rd->compute_list_bind_compute_pipeline(cl,
 			pipeline[KERNEL_MAS_PER_DOMAIN_SOLVE]);
+	for (int l = 0; l < L; ++l) {
+		const int Nl = p_handle.level_sizes_cpu[l];
+		const int domains_l = (Nl + sigma - 1) / sigma;
+		rd->compute_list_bind_uniform_set(cl,
+				p_handle.uniform_sets_per_level_solve[l], 0);
+		rd->compute_list_dispatch(cl, uint32_t(domains_l), 1, 1);
+		rd->compute_list_add_barrier(cl);
+	}
+
+	// 4. sum_levels: z_output[i] = Σ_l z_per_level[level_off_l + map_l(i)]
+	rd->compute_list_bind_compute_pipeline(cl,
+			pipeline[KERNEL_MAS_SUM_LEVELS]);
 	rd->compute_list_bind_uniform_set(cl,
-			p_handle.uniform_sets[KERNEL_MAS_PER_DOMAIN_SOLVE], 0);
-	rd->compute_list_dispatch(cl, uint32_t(total_domains_l0), 1, 1);
+			p_handle.uniform_sets[KERNEL_MAS_SUM_LEVELS], 0);
+	rd->compute_list_dispatch(cl, uint32_t((ni + 255) / 256), 1, 1);
+
 	rd->compute_list_end();
 	rd->submit();
 	rd->sync();
@@ -620,125 +749,104 @@ bool CassieMasGpu::apply_mas_gpu(const MasGpuHandle &p_handle,
 bool CassieMasGpu::apply_mas_to_compute_list(const MasGpuHandle &p_handle,
 		RID p_external_r, RID p_external_z,
 		RenderingDevice::ComputeListID p_cl) {
-	if (rd == nullptr || !p_handle.is_valid()) {
+	// Build temp external sets for the two kernels that touch caller
+	// buffers, then run the cached path. Frees the temp sets after
+	// recording (Godot defers destruction until the GPU completes).
+	ExternalApplySets temp = build_external_uniform_sets(p_handle,
+			p_external_r, p_external_z);
+	if (!temp.is_valid()) {
 		return false;
 	}
-	const int total_domains_l0 =
-			(p_handle.ni + p_handle.domain_size - 1) / p_handle.domain_size;
-
-	// buffer_copy is FORBIDDEN inside a compute_list (rendering_device.cpp:1049).
-	// Instead, build a per-call uniform set whose bindings 11 (r_input)
-	// and 12 (z_output) reference the caller's external buffers
-	// directly. The dispatch reads/writes those buffers; no copies.
-	//
-	// Per-call uniform_set_create is the cost; ~50 µs/call ≪ a
-	// submit+sync that buffer_copy would force, so this is still the
-	// fast path. The uniform set is freed after the dispatch records
-	// (Godot defers actual destruction until the GPU is done with it).
-	struct Slot { uint32_t binding; RID rid; bool is_uniform; };
-	const Slot slots[] = {
-		{ 0,  p_handle.b_params,         true  },
-		{ 1,  p_handle.b_row_ptr,        false },
-		{ 2,  p_handle.b_col_idx,        false },
-		{ 3,  p_handle.b_values,         false },
-		{ 4,  p_handle.b_morton,         false },
-		{ 5,  p_handle.b_sorted_idx,     false },
-		{ 6,  p_handle.b_map_per_level,  false },
-		{ 7,  p_handle.b_domain_offsets, false },
-		{ 8,  p_handle.b_m_inv_packed,   false },
-		{ 9,  p_handle.b_r_per_level,    false },
-		{ 10, p_handle.b_z_per_level,    false },
-		{ 11, p_external_r,              false }, // ← cg's b_r, not handle's
-		{ 12, p_external_z,              false }, // ← cg's b_z, not handle's
-		{ 13, p_handle.b_coarse_offsets, false },
-		{ 14, p_handle.b_coarse_indices, false },
-		{ 15, p_handle.b_level_sizes,    false },
-		{ 16, p_handle.b_positions,      false },
-		{ 17, p_handle.b_connect_mask,   false },
-		{ 18, p_handle.b_dense_workspace,false },
-	};
-	Vector<RenderingDevice::Uniform> uniforms;
-	for (const Slot &s : slots) {
-		RenderingDevice::Uniform u;
-		u.uniform_type = s.is_uniform
-				? RenderingDevice::UNIFORM_TYPE_UNIFORM_BUFFER
-				: RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER;
-		u.binding = s.binding;
-		u.append_id(s.rid);
-		uniforms.push_back(u);
-	}
-	RID external_set = rd->uniform_set_create(uniforms,
-			shader[KERNEL_MAS_PER_DOMAIN_SOLVE], 0);
-	if (external_set.is_null()) {
-		return false;
-	}
-
-	rd->compute_list_bind_compute_pipeline(p_cl,
-			pipeline[KERNEL_MAS_PER_DOMAIN_SOLVE]);
-	rd->compute_list_bind_uniform_set(p_cl, external_set, 0);
-	rd->compute_list_dispatch(p_cl, uint32_t(total_domains_l0), 1, 1);
-	rd->compute_list_add_barrier(p_cl);
-
-	// Freeing here is safe: Godot's RD defers actual destruction until
-	// the GPU finishes the work that references this set (per the RID
-	// lifecycle semantics in rendering_device.h).
-	rd->free_rid(external_set);
-	return true;
+	const bool ok = apply_mas_to_compute_list_cached(p_handle, temp, p_cl);
+	free_external_uniform_sets(temp);
+	return ok;
 }
 
-RID CassieMasGpu::build_external_uniform_set(const MasGpuHandle &p_handle,
+CassieMasGpu::ExternalApplySets CassieMasGpu::build_external_uniform_sets(
+		const MasGpuHandle &p_handle,
 		RID p_external_r, RID p_external_z) {
+	ExternalApplySets r;
 	if (rd == nullptr || !p_handle.is_valid()) {
-		return RID();
+		return r;
 	}
-	struct Slot { uint32_t binding; RID rid; bool is_uniform; };
-	const Slot slots[] = {
-		{ 0,  p_handle.b_params,         true  },
-		{ 1,  p_handle.b_row_ptr,        false },
-		{ 2,  p_handle.b_col_idx,        false },
-		{ 3,  p_handle.b_values,         false },
-		{ 4,  p_handle.b_morton,         false },
-		{ 5,  p_handle.b_sorted_idx,     false },
-		{ 6,  p_handle.b_map_per_level,  false },
-		{ 7,  p_handle.b_domain_offsets, false },
-		{ 8,  p_handle.b_m_inv_packed,   false },
-		{ 9,  p_handle.b_r_per_level,    false },
-		{ 10, p_handle.b_z_per_level,    false },
-		{ 11, p_external_r,              false },
-		{ 12, p_external_z,              false },
-		{ 13, p_handle.b_coarse_offsets, false },
-		{ 14, p_handle.b_coarse_indices, false },
-		{ 15, p_handle.b_level_sizes,    false },
-		{ 16, p_handle.b_positions,      false },
-		{ 17, p_handle.b_connect_mask,   false },
-		{ 18, p_handle.b_dense_workspace,false },
-	};
-	Vector<RenderingDevice::Uniform> uniforms;
-	for (const Slot &s : slots) {
-		RenderingDevice::Uniform u;
-		u.uniform_type = s.is_uniform
-				? RenderingDevice::UNIFORM_TYPE_UNIFORM_BUFFER
-				: RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER;
-		u.binding = s.binding;
-		u.append_id(s.rid);
-		uniforms.push_back(u);
+	// identity_copy_l0 reads slot 11 (external r), writes slot 9
+	// (handle-internal r_per_level). Override slot 11 only.
+	r.identity_copy_l0 = _build_uniform_set(rd, p_handle,
+			shader[KERNEL_MAS_IDENTITY_COPY_L0],
+			RID(), p_external_r, RID());
+	// sum_levels reads slot 10 (handle-internal z_per_level), writes
+	// slot 12 (external z). Override slot 12 only.
+	r.sum_levels = _build_uniform_set(rd, p_handle,
+			shader[KERNEL_MAS_SUM_LEVELS],
+			RID(), RID(), p_external_z);
+	if (!r.is_valid()) {
+		free_external_uniform_sets(r);
 	}
-	return rd->uniform_set_create(uniforms,
-			shader[KERNEL_MAS_PER_DOMAIN_SOLVE], 0);
+	return r;
+}
+
+void CassieMasGpu::free_external_uniform_sets(ExternalApplySets &r_sets) {
+	if (rd == nullptr) {
+		r_sets.identity_copy_l0 = RID();
+		r_sets.sum_levels = RID();
+		return;
+	}
+	if (r_sets.identity_copy_l0.is_valid()) {
+		rd->free_rid(r_sets.identity_copy_l0);
+		r_sets.identity_copy_l0 = RID();
+	}
+	if (r_sets.sum_levels.is_valid()) {
+		rd->free_rid(r_sets.sum_levels);
+		r_sets.sum_levels = RID();
+	}
 }
 
 bool CassieMasGpu::apply_mas_to_compute_list_cached(
-		const MasGpuHandle &p_handle, RID p_external_uniform_set,
+		const MasGpuHandle &p_handle, const ExternalApplySets &p_sets,
 		RenderingDevice::ComputeListID p_cl) {
-	if (rd == nullptr || !p_handle.is_valid() || p_external_uniform_set.is_null()) {
+	if (rd == nullptr || !p_handle.is_valid() || !p_sets.is_valid()) {
 		return false;
 	}
-	const int total_domains_l0 =
-			(p_handle.ni + p_handle.domain_size - 1) / p_handle.domain_size;
+	const int ni = p_handle.ni;
+	const int sigma = p_handle.domain_size;
+	const int L = p_handle.num_levels;
+	const int total_coarse = p_handle.total_coarse_supernodes;
+
+	// 1. identity_copy_l0: r_per_level[0..ni) ← external_r[0..ni)
+	rd->compute_list_bind_compute_pipeline(p_cl,
+			pipeline[KERNEL_MAS_IDENTITY_COPY_L0]);
+	rd->compute_list_bind_uniform_set(p_cl, p_sets.identity_copy_l0, 0);
+	rd->compute_list_dispatch(p_cl, uint32_t((ni + 255) / 256), 1, 1);
+	rd->compute_list_add_barrier(p_cl);
+
+	// 2. coarsen_residual into r_per_level[ni..].
+	if (total_coarse > 0) {
+		rd->compute_list_bind_compute_pipeline(p_cl,
+				pipeline[KERNEL_MAS_COARSEN_RESIDUAL]);
+		rd->compute_list_bind_uniform_set(p_cl,
+				p_handle.uniform_sets[KERNEL_MAS_COARSEN_RESIDUAL], 0);
+		rd->compute_list_dispatch(p_cl,
+				uint32_t((total_coarse + 255) / 256), 1, 1);
+		rd->compute_list_add_barrier(p_cl);
+	}
+
+	// 3. per_domain_solve at each level.
 	rd->compute_list_bind_compute_pipeline(p_cl,
 			pipeline[KERNEL_MAS_PER_DOMAIN_SOLVE]);
-	rd->compute_list_bind_uniform_set(p_cl, p_external_uniform_set, 0);
-	rd->compute_list_dispatch(p_cl, uint32_t(total_domains_l0), 1, 1);
+	for (int l = 0; l < L; ++l) {
+		const int Nl = p_handle.level_sizes_cpu[l];
+		const int domains_l = (Nl + sigma - 1) / sigma;
+		rd->compute_list_bind_uniform_set(p_cl,
+				p_handle.uniform_sets_per_level_solve[l], 0);
+		rd->compute_list_dispatch(p_cl, uint32_t(domains_l), 1, 1);
+		rd->compute_list_add_barrier(p_cl);
+	}
+
+	// 4. sum_levels: accumulate per-level z into external_z.
+	rd->compute_list_bind_compute_pipeline(p_cl,
+			pipeline[KERNEL_MAS_SUM_LEVELS]);
+	rd->compute_list_bind_uniform_set(p_cl, p_sets.sum_levels, 0);
+	rd->compute_list_dispatch(p_cl, uint32_t((ni + 255) / 256), 1, 1);
 	rd->compute_list_add_barrier(p_cl);
 	return true;
 }
@@ -754,7 +862,25 @@ void CassieMasGpu::destroy_mas_state(MasGpuHandle &r_handle) {
 			r_handle.uniform_sets[i] = RID();
 		}
 	}
-	// Free all 19 buffers.
+	for (RID &s : r_handle.uniform_sets_per_level_solve) {
+		if (s.is_valid()) { rd->free_rid(s); s = RID(); }
+	}
+	r_handle.uniform_sets_per_level_solve.clear();
+	// uniform_set_coarsen aliases h.uniform_sets[KERNEL_MAS_COARSEN_RESIDUAL]
+	// (freed above) — just clear the cached RID.
+	r_handle.uniform_set_coarsen = RID();
+
+	// Free per-level + coarsen params UBOs.
+	for (RID &b : r_handle.b_params_per_level) {
+		if (b.is_valid()) { rd->free_rid(b); b = RID(); }
+	}
+	r_handle.b_params_per_level.clear();
+	if (r_handle.b_params_coarsen.is_valid()) {
+		rd->free_rid(r_handle.b_params_coarsen);
+		r_handle.b_params_coarsen = RID();
+	}
+
+	// Free all 19 main buffers.
 	RID *bufs[] = {
 		&r_handle.b_params, &r_handle.b_row_ptr, &r_handle.b_col_idx,
 		&r_handle.b_values, &r_handle.b_morton, &r_handle.b_sorted_idx,

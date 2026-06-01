@@ -23,10 +23,15 @@ struct MasParams_0
     float aabb_size_y_0;
     float aabb_size_z_0;
     uint32_t level_0;
+    uint32_t level_r_offset_0;
+    uint32_t level_z_offset_0;
+    uint32_t level_domain_offset_0;
+    uint32_t level_ni_0;
+    uint32_t total_coarse_supernodes_0;
 };
 
 
-#line 94
+#line 42
 struct GlobalParams_0
 {
     MasParams_0* params_0;
@@ -51,51 +56,52 @@ struct GlobalParams_0
 };
 
 
-#line 94
+#line 42
 struct KernelContext_0
 {
     GlobalParams_0* globalParams_0;
 };
 
 
-#line 76
+#line 91
 void _mas_per_domain_solve(void* _S1, void* entryPointParams_0, void* globalParams_1)
 {
 
-#line 76
+#line 91
     ComputeThreadVaryingInput * _S2 = (slang_bit_cast<ComputeThreadVaryingInput *>(_S1));
 
-#line 76
+#line 91
     KernelContext_0 kernelContext_0;
 
-#line 76
+#line 91
     (&kernelContext_0)->globalParams_0 = (slang_bit_cast<GlobalParams_0*>(globalParams_1));
     uint32_t domain_0 = _S2->groupID.x;
     uint32_t lane_0 = _S2->groupThreadID.x;
     uint32_t sigma_0 = (slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->domain_size_0;
     uint32_t _S3 = domain_0 * (slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->domain_size_0;
 
-#line 80
+#line 95
     uint32_t vert_0 = _S3 + lane_0;
-    if(vert_0 >= ((slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->ni_0))
+    if(vert_0 >= ((slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->level_ni_0))
     {
 
-#line 82
+#line 97
         return;
     }
-    uint32_t domain_base_0 = (&kernelContext_0)->globalParams_0->domain_offsets_0.Load(domain_0);
+
+    uint32_t domain_base_0 = (&kernelContext_0)->globalParams_0->domain_offsets_0.Load((slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->level_domain_offset_0 + domain_0);
     uint32_t _S4 = domain_base_0 + ((lane_0 * (lane_0 + 1U)) >> 1U);
 
-#line 85
+#line 101
     float acc_x_0 = 0.0f;
 
-#line 85
+#line 101
     float acc_y_0 = 0.0f;
 
-#line 85
+#line 101
     float acc_z_0 = 0.0f;
 
-#line 85
+#line 101
     uint32_t j_0 = 0U;
 
 
@@ -103,66 +109,66 @@ void _mas_per_domain_solve(void* _S1, void* entryPointParams_0, void* globalPara
     for(;;)
     {
 
-#line 89
+#line 105
         if(j_0 < sigma_0)
         {
         }
         else
         {
 
-#line 89
+#line 105
             break;
         }
 
-#line 90
+#line 106
         uint32_t other_vert_0 = _S3 + j_0;
-        if(other_vert_0 < ((slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->ni_0))
+        if(other_vert_0 < ((slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->level_ni_0))
         {
 
-#line 91
+#line 107
             uint32_t addr_0;
             if(j_0 <= lane_0)
             {
 
-#line 92
+#line 108
                 addr_0 = _S4 + j_0;
 
-#line 92
+#line 108
             }
             else
             {
 
-#line 92
+#line 108
                 addr_0 = domain_base_0 + ((j_0 * (j_0 + 1U)) >> 1U) + lane_0;
 
-#line 92
+#line 108
             }
             float * _S5 = (&((&kernelContext_0)->globalParams_0->m_inv_packed_0)[addr_0]);
-            Vector<float, 3>  ri_0 = (&kernelContext_0)->globalParams_0->r_input_0.Load(other_vert_0);
+            Vector<float, 3>  * _S6 = (&((&kernelContext_0)->globalParams_0->r_per_level_0)[(slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->level_r_offset_0 + other_vert_0]);
 
-            float _S6 = (F32_fma((*_S5), (ri_0.y), (acc_y_0)));
-            float _S7 = (F32_fma((*_S5), (ri_0.z), (acc_z_0)));
+            float _S7 = (F32_fma((*_S5), ((*_S6).y), (acc_y_0)));
+            float _S8 = (F32_fma((*_S5), ((*_S6).z), (acc_z_0)));
 
-#line 97
-            acc_x_0 = (F32_fma((*_S5), (ri_0.x), (acc_x_0)));
+#line 113
+            acc_x_0 = (F32_fma((*_S5), ((*_S6).x), (acc_x_0)));
 
-#line 97
-            acc_y_0 = _S6;
+#line 113
+            acc_y_0 = _S7;
 
-#line 97
-            acc_z_0 = _S7;
+#line 113
+            acc_z_0 = _S8;
 
-#line 91
+#line 107
         }
 
-#line 89
+#line 105
         j_0 = j_0 + 1U;
 
-#line 89
+#line 105
     }
 
-#line 100
-    *(&((&kernelContext_0)->globalParams_0->z_output_0)[vert_0]) = Vector<float, 3> (acc_x_0, acc_y_0, acc_z_0);
+#line 116
+    *(&((&kernelContext_0)->globalParams_0->z_per_level_0)[(slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->level_z_offset_0 + vert_0]) = Vector<float, 3> (acc_x_0, acc_y_0, acc_z_0);
     return;
 }
 

@@ -23,10 +23,15 @@ struct MasParams_0
     float aabb_size_y_0;
     float aabb_size_z_0;
     uint32_t level_0;
+    uint32_t level_r_offset_0;
+    uint32_t level_z_offset_0;
+    uint32_t level_domain_offset_0;
+    uint32_t level_ni_0;
+    uint32_t total_coarse_supernodes_0;
 };
 
 
-#line 66
+#line 42
 struct GlobalParams_0
 {
     MasParams_0* params_0;
@@ -51,45 +56,45 @@ struct GlobalParams_0
 };
 
 
-#line 66
+#line 42
 struct KernelContext_0
 {
     GlobalParams_0* globalParams_0;
 };
 
 
-#line 54
+#line 69
 void _mas_coarsen_residual(void* _S1, void* entryPointParams_0, void* globalParams_1)
 {
 
-#line 54
+#line 69
     ComputeThreadVaryingInput * _S2 = (slang_bit_cast<ComputeThreadVaryingInput *>(_S1));
 
-#line 54
+#line 69
     KernelContext_0 kernelContext_0;
 
-#line 54
+#line 69
     (&kernelContext_0)->globalParams_0 = (slang_bit_cast<GlobalParams_0*>(globalParams_1));
     uint32_t s_0 = (_S2->groupID * Vector<uint32_t, 3> (256U, 1U, 1U) + _S2->groupThreadID).x;
-    if(s_0 >= ((slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->num_levels_0))
+    if(s_0 >= ((slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->total_coarse_supernodes_0))
     {
 
-#line 57
+#line 72
         return;
     }
     uint32_t start_0 = (&kernelContext_0)->globalParams_0->coarse_offsets_0.Load(s_0);
     uint32_t _S3 = (&kernelContext_0)->globalParams_0->coarse_offsets_0.Load(s_0 + 1U);
 
-#line 60
+#line 75
     float acc_x_0 = 0.0f;
 
-#line 60
+#line 75
     float acc_y_0 = 0.0f;
 
-#line 60
+#line 75
     float acc_z_0 = 0.0f;
 
-#line 60
+#line 75
     uint32_t k_0 = start_0;
 
 
@@ -97,40 +102,40 @@ void _mas_coarsen_residual(void* _S1, void* entryPointParams_0, void* globalPara
     for(;;)
     {
 
-#line 64
+#line 79
         if(k_0 < _S3)
         {
         }
         else
         {
 
-#line 64
+#line 79
             break;
         }
-        Vector<float, 3>  ri_0 = (&kernelContext_0)->globalParams_0->r_input_0.Load(uint32_t((&kernelContext_0)->globalParams_0->coarse_indices_0.Load(k_0)));
-        float _S4 = acc_x_0 + ri_0.x;
-        float _S5 = acc_y_0 + ri_0.y;
-        float _S6 = acc_z_0 + ri_0.z;
+        Vector<float, 3>  * _S4 = (&((&kernelContext_0)->globalParams_0->r_per_level_0)[uint32_t((&kernelContext_0)->globalParams_0->coarse_indices_0.Load(k_0))]);
+        float _S5 = acc_x_0 + (*_S4).x;
+        float _S6 = acc_y_0 + (*_S4).y;
+        float _S7 = acc_z_0 + (*_S4).z;
 
-#line 64
+#line 79
         uint32_t k_1 = k_0 + 1U;
 
-#line 64
-        acc_x_0 = _S4;
+#line 79
+        acc_x_0 = _S5;
 
-#line 64
-        acc_y_0 = _S5;
+#line 79
+        acc_y_0 = _S6;
 
-#line 64
-        acc_z_0 = _S6;
+#line 79
+        acc_z_0 = _S7;
 
-#line 64
+#line 79
         k_0 = k_1;
 
-#line 64
+#line 79
     }
 
-#line 71
+#line 86
     *(&((&kernelContext_0)->globalParams_0->r_per_level_0)[(slang_bit_cast<GlobalParams_0*>(globalParams_1))->params_0->ni_0 + s_0]) = Vector<float, 3> (acc_x_0, acc_y_0, acc_z_0);
     return;
 }
