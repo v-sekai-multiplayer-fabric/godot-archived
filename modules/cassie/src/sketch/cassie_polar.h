@@ -43,4 +43,28 @@ void eigendecompose_3x3_symmetric(const double *p_M, double *r_lambda,
 Basis wahba_align(const PackedVector3Array &p_projection_tangents,
 		const PackedVector3Array &p_rest_tangents);
 
+// Safeguarded polar decomposition of a general 3×3 matrix M (ENG-68).
+//
+// Returns R such that R is orthogonal with det(R) = +1, approximating
+// the SVD's U·V^T rotation. Used by DDM runtime where the input matrix
+// can have det(M) < 0 from extreme weighted-blend pathologies — wahba_align
+// only handles det(H) ≥ 0 inputs from proper-rotation Wahba pairs.
+//
+// Algorithm:
+//   1. H = M^T · M (symmetric PSD)
+//   2. eigendecompose H → λ, V; clamp λ_i to max(λ_i, 1e-12)
+//   3. Build R = M · V · diag(1/√λ_i) · V^T
+//   4. If det(R) < 0 (reflection): flip the sign of d_3 = 1/√λ_3
+//      (smallest eigenvalue's inverse-sqrt) and recompute R.
+//      THIS is the SVD-equivalent fix — V-column flips are no-ops on
+//      V·diag·V^T (the M^{-1/2} formula); d-flips are not.
+//
+// Inputs:
+//   p_M — row-major 9-element 3×3 matrix, may be non-symmetric
+// Outputs:
+//   r_R — row-major 9-element rotation matrix, det(R) = +1 guaranteed
+//
+// Cost: ~360 flops worst case (~335 base + ~25 for reflection branch).
+void polar_decompose_3x3_safe(const double *p_M, double *r_R);
+
 } // namespace cassie_polar

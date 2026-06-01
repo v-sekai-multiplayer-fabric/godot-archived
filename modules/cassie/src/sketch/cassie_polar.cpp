@@ -363,4 +363,70 @@ Basis wahba_align(const PackedVector3Array &p_projection_tangents,
 			Vector3(real_t(R[2]), real_t(R[5]), real_t(R[8])));
 }
 
+void polar_decompose_3x3_safe(const double *p_M, double *r_R) {
+	// 1. H = M^T · M (symmetric PSD).
+	double H[9];
+	for (int i = 0; i < 3; ++i) {
+		for (int j = 0; j < 3; ++j) {
+			double s = 0.0;
+			for (int k = 0; k < 3; ++k) {
+				s += p_M[k * 3 + i] * p_M[k * 3 + j];
+			}
+			H[i * 3 + j] = s;
+		}
+	}
+
+	// 2. Eigendecompose. Reuses the same Smith 1961 closed form
+	// `wahba_align` uses.
+	double lambda[3];
+	double V[9];
+	eigendecompose_3x3_symmetric(H, lambda, V);
+
+	// 3. Clamp eigenvalues — DDM-blended M can be rank-deficient
+	// (pinned vertex, opposing weights flattening geometry). 1e-12 floor
+	// keeps 1/√λ finite. The clamp matches `wahba_align`'s existing
+	// kFloor at line 326.
+	double d[3];
+	const double kFloor = 1e-12;
+	for (int i = 0; i < 3; ++i) {
+		const double l = lambda[i] > kFloor ? lambda[i] : kFloor;
+		d[i] = 1.0 / std::sqrt(l);
+	}
+
+	// 4. Build M^{-1/2} = V · diag(d) · V^T, then R_try = M · M^{-1/2}.
+	auto compute_R = [&](const double *d_signed) {
+		double VinvSqrt[9];
+		for (int i = 0; i < 3; ++i) {
+			for (int j = 0; j < 3; ++j) {
+				VinvSqrt[i * 3 + j] = get(V, i, j) * d_signed[j];
+			}
+		}
+		double Minvhalf[9];
+		for (int i = 0; i < 3; ++i) {
+			for (int j = 0; j < 3; ++j) {
+				double s = 0.0;
+				for (int k = 0; k < 3; ++k) {
+					s += VinvSqrt[i * 3 + k] * get(V, j, k);
+				}
+				Minvhalf[i * 3 + j] = s;
+			}
+		}
+		mat3_mul(p_M, Minvhalf, r_R);
+	};
+	compute_R(d);
+
+	// 5. Reflection check. If det(R) < 0 the polar decomp produced an
+	// improper rotation. Fix by flipping the inverse-sqrt of the smallest
+	// eigenvalue (d_2 since eigendecompose returns descending order so
+	// lambda[2] is smallest). This is the SVD-equivalent fix adapted to
+	// polar: V-column flips on V·diag·V^T are no-ops (the sign cancels
+	// across V_ik and V_jk in the symmetric product), but d-flips are not
+	// (the sign appears once, in the middle factor).
+	const double det_R = mat3_det(r_R);
+	if (det_R < 0.0) {
+		double d_flipped[3] = { d[0], d[1], -d[2] };
+		compute_R(d_flipped);
+	}
+}
+
 } // namespace cassie_polar
