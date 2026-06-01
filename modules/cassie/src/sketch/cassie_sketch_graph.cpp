@@ -336,6 +336,73 @@ Array CassieSketchGraph::find_cycles() const {
 	return out;
 }
 
+PackedVector3Array CassieSketchGraph::sample_cycle_boundary(
+		const PackedInt32Array &p_cycle_edge_ids,
+		real_t p_target_edge_length) const {
+	PackedVector3Array out;
+	const int N = p_cycle_edge_ids.size();
+	if (N < 3 || p_target_edge_length <= 0) {
+		return out;
+	}
+	for (int i = 0; i < N; ++i) {
+		const int eid = p_cycle_edge_ids[i];
+		Ref<CassieSketchGraphEdge> edge = get_edge(eid);
+		if (edge.is_null()) {
+			continue;
+		}
+		// The exit node from edge `eid` is the node it shares with the
+		// next edge in the cycle (wraparound at the end).
+		const int next_eid = p_cycle_edge_ids[(i + 1) % N];
+		Ref<CassieSketchGraphEdge> next_edge = get_edge(next_eid);
+		if (next_edge.is_null()) {
+			continue;
+		}
+		const int a = edge->get_node_a_id();
+		const int b = edge->get_node_b_id();
+		const int na = next_edge->get_node_a_id();
+		const int nb = next_edge->get_node_b_id();
+		int exit_nid = -1;
+		if (a == na || a == nb) {
+			exit_nid = a;
+		} else if (b == na || b == nb) {
+			exit_nid = b;
+		} else {
+			continue;
+		}
+		const int entry_nid = edge->get_opposite(exit_nid);
+		const bool reversed = (entry_nid == b);
+
+		const PackedVector3Array pts = edge->get_points();
+		const int M = pts.size();
+		if (M < 2) {
+			continue;
+		}
+		real_t seg_len = 0;
+		for (int j = 0; j < M - 1; ++j) {
+			seg_len += pts[j].distance_to(pts[j + 1]);
+		}
+		const int samples = MAX(2,
+				int(Math::round(seg_len / p_target_edge_length)));
+
+		// Walk edge points from entry → exit. When `reversed`, mirror
+		// the parametric lookup so the output stays in CCW cycle order.
+		for (int s = 0; s < samples; ++s) {
+			const real_t t = real_t(s) / real_t(samples);
+			const real_t idx_f = t * real_t(M - 1);
+			const int idx0 = CLAMP(int(Math::floor(idx_f)), 0, M - 2);
+			const real_t frac = idx_f - real_t(idx0);
+			Vector3 p;
+			if (!reversed) {
+				p = pts[idx0].lerp(pts[idx0 + 1], frac);
+			} else {
+				p = pts[M - 1 - idx0].lerp(pts[M - 2 - idx0], frac);
+			}
+			out.push_back(p);
+		}
+	}
+	return out;
+}
+
 void CassieSketchGraph::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_merge_epsilon", "value"),
 			&CassieSketchGraph::set_merge_epsilon);
@@ -358,4 +425,7 @@ void CassieSketchGraph::_bind_methods() {
 			&CassieSketchGraph::get_all_edges);
 	ClassDB::bind_method(D_METHOD("find_cycles"),
 			&CassieSketchGraph::find_cycles);
+	ClassDB::bind_method(D_METHOD("sample_cycle_boundary",
+			"cycle_edge_ids", "target_edge_length"),
+			&CassieSketchGraph::sample_cycle_boundary);
 }

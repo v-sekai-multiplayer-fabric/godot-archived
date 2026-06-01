@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "../src/cassie_triangulator.h"
 #include "../src/sketch/cassie_sketch_graph.h"
 
 #include "core/math/vector3.h"
@@ -92,6 +93,63 @@ TEST_CASE("[Cassie][SketchGraph] three strokes forming a triangle yield exactly 
 	CHECK_MESSAGE(first_cycle.size() == 3,
 			vformat("first detected cycle should walk 3 edges; got %d",
 					first_cycle.size()));
+}
+
+TEST_CASE("[Cassie][SketchGraph] triangle cycle → sample_cycle_boundary → CassieTriangulator produces a valid mesh") {
+	// End-to-end: the cycle→patch path. Three strokes form a triangle,
+	// find_cycles returns one cycle, sample_cycle_boundary emits a CCW
+	// boundary, and CassieTriangulator turns it into an ArrayMesh.
+	Ref<CassieSketchGraph> g;
+	g.instantiate();
+	const Vector3 v0(0, 0, 0);
+	const Vector3 v1(1, 0, 0);
+	const Vector3 v2(real_t(0.5), real_t(0.866), 0);
+	const PackedVector3Array e0 = _segment(v0, v1, 16);
+	const PackedVector3Array e1 = _segment(v1, v2, 16);
+	const PackedVector3Array e2 = _segment(v2, v0, 16);
+	g->add_stroke(e0, _up_normals(e0.size()));
+	g->add_stroke(e1, _up_normals(e1.size()));
+	g->add_stroke(e2, _up_normals(e2.size()));
+
+	const Array cycles = g->find_cycles();
+	REQUIRE(cycles.size() >= 1);
+	const PackedInt32Array cycle = cycles[0];
+	REQUIRE_EQ(cycle.size(), 3);
+
+	const real_t target_edge_length = real_t(0.15);
+	const PackedVector3Array boundary =
+			g->sample_cycle_boundary(cycle, target_edge_length);
+	REQUIRE_MESSAGE(boundary.size() >= 9,
+			vformat("triangle at edge_length=0.15 should yield >= 9 boundary pts; got %d",
+					boundary.size()));
+
+	// Boundary must be planar (all in z=0 within fp tolerance).
+	for (int i = 0; i < boundary.size(); ++i) {
+		CHECK_MESSAGE(Math::abs(boundary[i].z) < real_t(1e-5),
+				vformat("boundary pt %d off plane: z=%f", i, double(boundary[i].z)));
+	}
+
+	Dictionary mesh = CassieTriangulator::triangulate(boundary, target_edge_length);
+	REQUIRE_MESSAGE(bool(mesh.get("success", false)),
+			"CassieTriangulator should produce a valid mesh from the triangle boundary");
+	const PackedVector3Array verts = mesh["vertices"];
+	const PackedInt32Array faces = mesh["faces"];
+	CHECK_MESSAGE(verts.size() >= 3,
+			vformat("mesh should have at least 3 vertices; got %d", verts.size()));
+	CHECK_MESSAGE(faces.size() >= 3,
+			vformat("mesh should have >= 3 face-indices; got %d", faces.size()));
+	CHECK_MESSAGE(faces.size() % 3 == 0,
+			vformat("face-index count should be a multiple of 3; got %d",
+					faces.size()));
+	// Each face index must be in range.
+	for (int i = 0; i < faces.size(); ++i) {
+		const int fi = faces[i];
+		CHECK_MESSAGE(fi >= 0,
+				vformat("face index %d is negative: %d", i, fi));
+		CHECK_MESSAGE(fi < verts.size(),
+				vformat("face index %d (%d) >= vertex count %d",
+						i, fi, verts.size()));
+	}
 }
 
 TEST_CASE("[Cassie][SketchGraph] two strokes form no cycle") {

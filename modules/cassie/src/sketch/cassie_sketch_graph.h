@@ -135,4 +135,13 @@ public:
 	// triangle gate); the GDScript scaffold retains the full normal-
 	// transport variant for non-planar curve networks.
 	Array find_cycles() const;
+
+	// Sample a detected cycle's boundary as a sequence of Vector3
+	// points at roughly p_target_edge_length spacing. Walks each edge
+	// in traversal order (CCW per find_cycles output), flipping the
+	// edge sample order at nodes where the cycle visits the edge from
+	// node_b. The output is ready to feed into
+	// CassieTriangulator::triangulate(boundary, edge_length).
+	PackedVector3Array sample_cycle_boundary(const PackedInt32Array &p_cycle_edge_ids,
+			real_t p_target_edge_length) const;
 };
