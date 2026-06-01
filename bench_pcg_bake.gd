@@ -132,7 +132,43 @@ func _init() -> void:
 	else:
 		print("BAKE GATE: FAIL")
 
-	# 6. Export baked + authoring side-by-side for Blender inspection.
+	# 6. Verify the Skin resource is well-formed. Each bind should have a
+	# "knot_<i>" name and a pose equal to bind_knot_transform[i]^-1.
+	var skin : Skin = mover.build_skin()
+	if skin == null:
+		print("Skin GATE: FAIL (build_skin returned null)")
+	else:
+		var bind_count := skin.get_bind_count()
+		print("Skin: %d binds" % bind_count)
+		if bind_count != Nknots:
+			print("Skin GATE: FAIL (expected %d binds, got %d)" % [Nknots, bind_count])
+		else:
+			# Spot-check first 3 binds: pose must equal current
+			# knot_rest_origin's inverse (we know knot_rest_origins[i] +
+			# TEST_SHIFT is the current origin after the bench mutated
+			# the knots, so subtract TEST_SHIFT to recover the bind
+			# origin).
+			var skin_max_err := 0.0
+			for ki in range(min(3, bind_count)):
+				var name := skin.get_bind_name(ki)
+				var pose : Transform3D = skin.get_bind_pose(ki)
+				var expected_origin : Vector3 = knot_rest_origins[ki]
+				# pose is the INVERSE of T_bind; pose.affine_inverse().origin
+				# should equal the bind origin.
+				var inv_pose : Transform3D = pose.affine_inverse()
+				var err : float = inv_pose.origin.distance_to(expected_origin)
+				if err > skin_max_err:
+					skin_max_err = err
+				if ki < 3:
+					print("  bind[%d] name=%s inv_pose.origin=%s expected=%s err=%f" %
+							[ki, name, inv_pose.origin, expected_origin, err])
+			print("Skin GATE (first 3 binds round-trip): max=%f  (gate < 1e-6)" % skin_max_err)
+			if skin_max_err < 1e-6:
+				print("  PASS")
+			else:
+				print("  FAIL")
+
+	# 7. Export baked + authoring side-by-side for Blender inspection.
 	var root := Node3D.new()
 	var inst_baked := MeshInstance3D.new()
 	inst_baked.mesh = baked

@@ -1366,6 +1366,27 @@ Ref<ArrayMesh> CassieProfileMover::bake_skin(int p_max_weights_per_vert) const {
 	return mesh;
 }
 
+// ENG-66 — Skin resource describing the bake's bind pose. Each bind
+// uses name "knot_<i>" so the runtime Skeleton3D needs matching bone
+// names. The pose stored is the INVERSE of the knot's bind-time
+// transform — LBS evaluates v_def = Sum_j w_j · M_j · bind_pose_j · v_rest,
+// so bind_pose_j = bind_knot_transform[j]^-1 maps the rest mesh into
+// bone j's local frame at bind time. Subsequent bone_global_pose[j]
+// updates from the live knot transforms then push it back into world.
+Ref<Skin> CassieProfileMover::build_skin() const {
+	const int Nknots = int(bind_knot_transforms.size());
+	if (Nknots == 0) {
+		return Ref<Skin>();
+	}
+	Ref<Skin> skin;
+	skin.instantiate();
+	for (int i = 0; i < Nknots; ++i) {
+		const String name = String("knot_") + itos(i);
+		skin->add_named_bind(name, bind_knot_transforms[i].affine_inverse());
+	}
+	return skin;
+}
+
 Dictionary CassieProfileMover::benchmark_gpu_spmv(int p_n, int p_iterations) {
 	Dictionary result;
 
@@ -1988,6 +2009,8 @@ void CassieProfileMover::_bind_methods() {
 			&CassieProfileMover::get_bound_mesh);
 	ClassDB::bind_method(D_METHOD("bake_skin", "max_weights_per_vert"),
 			&CassieProfileMover::bake_skin, DEFVAL(8));
+	ClassDB::bind_method(D_METHOD("build_skin"),
+			&CassieProfileMover::build_skin);
 	ClassDB::bind_method(D_METHOD("get_crack_edge_count"),
 			&CassieProfileMover::get_crack_edge_count);
 	ClassDB::bind_method(D_METHOD("is_bound"), &CassieProfileMover::is_bound);

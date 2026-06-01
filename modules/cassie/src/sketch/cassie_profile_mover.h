@@ -8,6 +8,7 @@
 #include "core/object/ref_counted.h"
 #include "core/templates/local_vector.h"
 #include "core/variant/typed_array.h"
+#include "scene/resources/3d/skin.h"
 #include "scene/resources/mesh.h"
 
 #include <memory>
@@ -271,6 +272,19 @@ public:
 	// curvenet has no knots. Bake is single-threaded CPU PCG today;
 	// ENG-63's multi-level MAS speeds it up later if needed.
 	Ref<ArrayMesh> bake_skin(int p_max_weights_per_vert = 8) const;
+
+	// ENG-66 — emit a Skin resource describing the bind pose for
+	// runtime LBS. Each bone is named "knot_<i>" with rest transform =
+	// the knot's bind_knot_transform (snapshot taken at bind time).
+	// Pair with bake_skin's ArrayMesh + a Skeleton3D where each bone
+	// pose is updated from the live knot transforms each frame; the
+	// standard Godot skin vertex shader handles deformation + normal
+	// J^-T for free.
+	//
+	// Bone index ordering matches CassieCurvenet::get_knots().
+	// Returns an empty Ref if the harmonic state isn't built or the
+	// curvenet has no knots.
+	Ref<Skin> build_skin() const;
 
 	// Returns the number of mesh vertices that were duplicated by the
 	// cut-cell crack pass. 0 means no curvenet curve cut through interior
