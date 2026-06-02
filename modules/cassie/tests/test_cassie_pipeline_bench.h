@@ -627,6 +627,23 @@ static void _probe_curves_file(const String &p_label, const String &p_filename,
 		const int nb = boundary.size();
 		if (nb < nB_min) nB_min = nb;
 		if (nb > nB_max) nB_max = nb;
+		// CASSIE_DUMP_BOUNDARY=<dir> writes each cycle's boundary as a flat
+		// stride-3 double text file, one row "x y z" per sample. Lets the
+		// Unity Triangulation_dll harness consume the exact same input we
+		// feed to CassieTriangulator for apples-to-apples timing.
+		if (OS::get_singleton()->has_environment("CASSIE_DUMP_BOUNDARY")) {
+			const String dir = OS::get_singleton()->get_environment("CASSIE_DUMP_BOUNDARY");
+			const String out_path = dir.path_join(vformat(
+					"%s_cycle%d_nB%d_tel%.3f.txt", p_label, i, nb,
+					double(p_target_edge_length)));
+			Ref<FileAccess> wf = FileAccess::open(out_path, FileAccess::WRITE);
+			if (wf.is_valid()) {
+				for (int j = 0; j < nb; ++j) {
+					const Vector3 p = boundary[j];
+					wf->store_line(vformat("%.17g %.17g %.17g", double(p.x), double(p.y), double(p.z)));
+				}
+			}
+		}
 		const uint64_t t0 = time->get_ticks_usec();
 		Dictionary r = CassieTriangulator::triangulate(boundary, p_target_edge_length);
 		const uint64_t us = time->get_ticks_usec() - t0;
@@ -662,7 +679,9 @@ static void _probe_curves_file(const String &p_label, const String &p_filename,
 }
 
 TEST_CASE_PENDING("[Cassie][PipelineBench] Cassie-data: hat (common case)") {
-	_probe_curves_file("hat.curves", "hat.curves", real_t(0.05), /*max_strokes=*/16);
+	_probe_curves_file("hat-tel=0.05", "hat.curves", real_t(0.05), /*max_cycles=*/16);
+	_probe_curves_file("hat-tel=0.10", "hat.curves", real_t(0.10), /*max_cycles=*/16);
+	_probe_curves_file("hat-tel=0.20", "hat.curves", real_t(0.20), /*max_cycles=*/16);
 }
 
 TEST_CASE_PENDING("[Cassie][PipelineBench] Cassie-data: vintage_car (wow case)") {
