@@ -9,6 +9,9 @@ Default: E:/TOOL_cloth_dynamics/src/assets/meshes/remeshed/agenthat2.obj
 
 import CassieObj
 import CassieInverse.Mesh
+import CassieInverse.EdgeFeature
+import CassieInverse.AdaptiveK
+import CassieInverse.ChainWalk
 
 open CassieAvbd.CycleDetect (Vec3)
 open CassieInverse
@@ -90,3 +93,20 @@ def main (args : List String) : IO Unit := do
   for d in dih do
     if d > threshold then nHigh := nHigh + 1
   IO.eprintln s!"[mesh_smoke]   high-feature edges (bend > π/3): {nHigh}"
+
+  -- K-sweep against target curve count 80.
+  let scores := edgeFeatureScores m edges
+  let (k, count, mask) := AdaptiveK.sweep m edges scores 80
+  IO.eprintln s!"[mesh_smoke] AdaptiveK target=80 → K={k} chains={count}"
+  -- Sample the chosen chains: report the size distribution.
+  let chains := ChainWalk.findChains m edges mask
+  IO.eprintln s!"[mesh_smoke]   chains materialized: {chains.size}"
+  let mut chainMin : Nat := 1000000
+  let mut chainMax : Nat := 0
+  let mut chainSum : Nat := 0
+  for c in chains do
+    if c.size < chainMin then chainMin := c.size
+    if c.size > chainMax then chainMax := c.size
+    chainSum := chainSum + c.size
+  let avg : Float := if chains.size = 0 then 0.0 else chainSum.toFloat / chains.size.toFloat
+  IO.eprintln s!"[mesh_smoke]   chain length: min={chainMin} avg={avg} max={chainMax}"
