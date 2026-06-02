@@ -391,48 +391,9 @@ def dumpDriver (mode : String) (proxQ : Nat) (outPath : String) : IO Unit := do
     s!"\{\"label\":\"lean-cycle_patch mode={mode} prox={prox}\",\"patches\":[{body}]}"
   IO.eprintln s!"[dump] wrote {kept.size} patches"
 
-/-- Diff produced patches against upstream `hatPatches`. For each
-    missing upstream set, run findCycles on the JUST-those-strokes
-    sub-graph and report whether a cycle with that sid-set was produced
-    at all (so we know if the gap is in the cycle finder vs the
-    Delaunay filter). -/
-def diffMain : IO Unit := do
-  let exe := (← IO.appPath).toString
-  let mode := "8"
-  let proxQ := Q64.ofRat 17 10000
-  let prox := Q64.toFloat proxQ
-  let (strokes, strokeIds) := modeData mode
-  let g := buildArrangement strokes prox prox
-  let cs := cyclesUnion g
-  -- Collect sid-sets that our pipeline produces.
-  let mut produced : Array (Array Nat) := #[]
-  for i in [:cs.size] do
-    let out ← IO.Process.output {
-      cmd := exe,
-      args := #[s!"--cycle={i}", s!"--mode={mode}", s!"--prox-q={proxQ}"],
-      stdin := .null }
-    if out.exitCode = 0 ∧ out.stdout.trim.startsWith "ok " then
-      produced := produced.push (cycleStrokeIds strokeIds g cs[i]!)
-  -- Upstream unique sid-sets.
-  let upstream := CassieAvbd.CycleDetect.Fixtures.hatPatches
-  let mut uniq : Array (Array Nat) := #[]
-  for p in upstream do
-    if ¬ uniq.contains p then uniq := uniq.push p
-  let missing := uniq.filter (¬ produced.contains ·)
-  IO.println s!"upstream unique:    {uniq.size}"
-  IO.println s!"produced unique:    {produced.size}"
-  IO.println s!"missing from ours:  {missing.size}"
-  IO.println ""
-  IO.println "=== missing patches (upstream stroke-id sets) ==="
-  for i in [:missing.size] do
-    IO.println s!"  m{i}: {missing[i]!.toList}"
-
 def driverMain : IO Unit := do
   if let some out ← IO.getEnv "CASSIE_DUMP_PATCHES_JSON" then
     dumpDriver "8" (Q64.ofRat 17 10000) out
-    return
-  if (← IO.getEnv "CASSIE_DIFF_UPSTREAM").isSome then
-    diffMain
     return
   let exe := (← IO.appPath).toString
   let mut union : Array (Array Nat) := #[]

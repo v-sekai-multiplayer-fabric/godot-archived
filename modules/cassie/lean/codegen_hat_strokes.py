@@ -115,29 +115,15 @@ def lean_v3(p):
     return f"({lean_float(p[0])}, {lean_float(p[1])}, {lean_float(p[2])})"
 
 
-def emit_mode(mode_name, mode_fn, mode_desc, patches, strokes, mirror_ids,
-              suffix=""):
-    # `mirror_ids` is the set of stroke ids whose creation event had
-    # `mirroring=true` — the runtime drew an X-mirrored twin at the
-    # time. Recreate those twins here so the cycle finder sees the full
-    # symmetric stroke graph (raw_data only persists the user's hand).
+def emit_mode(mode_name, mode_fn, mode_desc, patches, strokes, suffix=""):
     poly_lines = []
     stroke_ids = []
-    MIRROR_ID_OFFSET = 1000  # twin id = original id + offset
-    mirror_added = 0
     for s in strokes:
         poly = mode_fn(s.get("ctrlPts", []))
         if len(poly) < 2:
             continue
-        sid = int(s.get("id", -1))
         poly_lines.append(poly)
-        stroke_ids.append(sid)
-        if sid in mirror_ids:
-            twin = [(-p[0], p[1], p[2]) for p in poly]
-            poly_lines.append(twin)
-            stroke_ids.append(sid + MIRROR_ID_OFFSET)
-            mirror_added += 1
-    print(f"    +{mirror_added} mirror twins (X-axis flip across canvas)")
+        stroke_ids.append(int(s.get("id", -1)))
 
     patch_sids = [sorted(int(x) for x in p.get("strokesID", [])) for p in patches]
 
@@ -191,32 +177,24 @@ def main():
     data = json.loads(HAT.read_text())
     strokes = data["allSketchedStrokes"]
     patches = data["allCreatedPatches"]
-    # Build elementID -> mirroring flag from the interactionType==1
-    # (stroke-create) events. Strokes created with mirroring on need an
-    # X-flipped twin to reflect what the runtime actually drew.
-    mirror_ids = set()
-    for st in data["systemStates"]:
-        if st.get("interactionType") == 1 and st.get("mirroring"):
-            mirror_ids.add(int(st.get("elementID", -1)))
-    print(f"hat: {len(strokes)} strokes / {len(patches)} patches; "
-          f"{len(mirror_ids)} drawn under mirror mode")
-    print("emitting modes:")
+    print(f"hat: {len(strokes)} strokes / {len(patches)} patches; emitting modes:")
+    # No suffix for the spp=8 default (back-compat with existing imports)
     emit_mode("spp=8",
               lambda c: flatten_ctrl_pts(c, 8),
               "fixed 8 samples per Bézier segment",
-              patches, strokes, mirror_ids, suffix="")
+              patches, strokes, suffix="")
     emit_mode("spp=16",
               lambda c: flatten_ctrl_pts(c, 16),
               "fixed 16 samples per Bézier segment",
-              patches, strokes, mirror_ids, suffix="T16")
+              patches, strokes, suffix="T16")
     emit_mode("tess(6,1°)",
               lambda c: adaptive_tess(c, 6, 1.0),
               "adaptive tessellation, stages=6, tol=1.0°",
-              patches, strokes, mirror_ids, suffix="T6")
+              patches, strokes, suffix="T6")
     emit_mode("tess(7,0.5°)",
               lambda c: adaptive_tess(c, 7, 0.5),
               "adaptive tessellation, stages=7, tol=0.5°",
-              patches, strokes, mirror_ids, suffix="T7")
+              patches, strokes, suffix="T7")
 
 
 if __name__ == "__main__":
