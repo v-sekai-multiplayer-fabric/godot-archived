@@ -195,6 +195,118 @@ TypedArray<CassieSketchGraphEdge> CassieSketchGraph::get_all_edges() const {
 	return result;
 }
 
+// Discrete parallel transport along the polyline. At each interior vertex
+// of the polyline, the local tangent changes; rotate `v` by the same
+// smallest-angle rotation that takes the previous tangent to the next.
+// The result keeps v perpendicular-to-tangent to leading order, which is
+// the property upstream's Stroke.ParallelTransport relies on.
+Vector3 CassieSketchGraphEdge::parallel_transport(const Vector3 &p_v,
+		int p_from_node_id) const {
+	if (points.size() < 2) {
+		return p_v;
+	}
+	const bool forward = (p_from_node_id == node_a_id);
+	Vector3 v = p_v;
+	const int n = points.size();
+	const Vector3 p0 = forward ? points[0] : points[n - 1];
+	const Vector3 p1 = forward ? points[1] : points[n - 2];
+	Vector3 prev_t = p1 - p0;
+	if (prev_t.length_squared() < real_t(1e-20)) {
+		return v;
+	}
+	prev_t.normalize();
+	for (int i = 1; i < n - 1; ++i) {
+		const Vector3 pa = forward ? points[i] : points[n - 1 - i];
+		const Vector3 pb = forward ? points[i + 1] : points[n - 2 - i];
+		Vector3 next_t = pb - pa;
+		if (next_t.length_squared() < real_t(1e-20)) {
+			continue;
+		}
+		next_t.normalize();
+		const Vector3 axis_unnorm = prev_t.cross(next_t);
+		const real_t l2 = axis_unnorm.length_squared();
+		if (l2 < real_t(1e-12)) {
+			prev_t = next_t;
+			continue; // collinear — no rotation
+		}
+		const real_t cos_a = CLAMP(prev_t.dot(next_t), real_t(-1.0), real_t(1.0));
+		const real_t angle = Math::acos(cos_a);
+		const Vector3 axis = axis_unnorm / Math::sqrt(l2);
+		v = v.rotated(axis, angle);
+		prev_t = next_t;
+	}
+	return v;
+}
+
+int CassieSketchGraph::_next_edge_at(int p_node_id, int p_incoming_edge,
+		const Vector3 &p_normal, bool p_want_next) const {
+	HashMap<int, Ref<CassieSketchGraphNode>>::ConstIterator it =
+			nodes.find(p_node_id);
+	if (!it) {
+		return -1;
+	}
+	const PackedInt32Array eids = it->value->get_edge_ids();
+	if (eids.size() < 2) {
+		return -1;
+	}
+	if (eids.size() == 2) {
+		return eids[0] == p_incoming_edge ? eids[1] : eids[0];
+	}
+	HashMap<int, Ref<CassieSketchGraphEdge>>::ConstIterator inc =
+			edges.find(p_incoming_edge);
+	if (!inc) {
+		return -1;
+	}
+	const Vector3 t_in = inc->value->get_tangent_away_from(p_node_id);
+	const Vector3 ref_unnorm = t_in - p_normal * t_in.dot(p_normal);
+	const Vector3 ref = ref_unnorm.normalized();
+	if (ref.length_squared() < real_t(1e-10)) {
+		const int idx = eids.find(p_incoming_edge);
+		return idx >= 0 ? eids[(idx + 1) % eids.size()] : eids[0];
+	}
+	int best_eid = -1;
+	// want_next=true picks smallest CCW angle in (0, 2π).
+	// want_next=false picks largest CCW angle in (0, 2π) = smallest CW.
+	real_t best_angle = p_want_next ? real_t(2.0) * real_t(Math::PI) + real_t(1.0)
+									: real_t(-1.0);
+	for (int i = 0; i < eids.size(); ++i) {
+		const int eid = eids[i];
+		if (eid == p_incoming_edge) {
+			continue;
+		}
+		HashMap<int, Ref<CassieSketchGraphEdge>>::ConstIterator e_it = edges.find(eid);
+		if (!e_it) {
+			continue;
+		}
+		const Vector3 t = e_it->value->get_tangent_away_from(p_node_id);
+		const Vector3 proj_unnorm = t - p_normal * t.dot(p_normal);
+		const Vector3 proj = proj_unnorm.normalized();
+		if (proj.length_squared() < real_t(1e-10)) {
+			continue;
+		}
+		const Vector3 cross = ref.cross(proj);
+		const real_t sin_a = cross.length() *
+				(cross.dot(p_normal) >= 0 ? real_t(1.0) : real_t(-1.0));
+		const real_t cos_a = CLAMP(ref.dot(proj), real_t(-1.0), real_t(1.0));
+		real_t ang = Math::atan2(sin_a, cos_a);
+		if (ang < 0) {
+			ang += real_t(2.0) * real_t(Math::PI);
+		}
+		if (p_want_next) {
+			if (ang < best_angle) {
+				best_angle = ang;
+				best_eid = eid;
+			}
+		} else {
+			if (ang > best_angle) {
+				best_angle = ang;
+				best_eid = eid;
+			}
+		}
+	}
+	return best_eid;
+}
+
 int CassieSketchGraph::_next_edge_planar(int p_node_id, int p_incoming_edge,
 		const Vector3 &p_plane_normal) const {
 	HashMap<int, Ref<CassieSketchGraphNode>>::ConstIterator it = nodes.find(p_node_id);
@@ -220,10 +332,8 @@ int CassieSketchGraph::_next_edge_planar(int p_node_id, int p_incoming_edge,
 		return -1;
 	}
 	const Vector3 t_in = inc->value->get_tangent_away_from(p_node_id);
-	auto project = [&](const Vector3 &v) -> Vector3 {
-		return v - p_plane_normal * v.dot(p_plane_normal);
-	};
-	const Vector3 ref = project(t_in).normalized();
+	const Vector3 ref_unnorm = t_in - p_plane_normal * t_in.dot(p_plane_normal);
+	const Vector3 ref = ref_unnorm.normalized();
 	if (ref.length_squared() < real_t(1e-10)) {
 		// Degenerate — fall back to next index.
 		const int idx = eids.find(p_incoming_edge);
@@ -241,7 +351,8 @@ int CassieSketchGraph::_next_edge_planar(int p_node_id, int p_incoming_edge,
 			continue;
 		}
 		const Vector3 t = e_it->value->get_tangent_away_from(p_node_id);
-		const Vector3 proj = project(t).normalized();
+		const Vector3 proj_unnorm = t - p_plane_normal * t.dot(p_plane_normal);
+		const Vector3 proj = proj_unnorm.normalized();
 		if (proj.length_squared() < real_t(1e-10)) {
 			continue;
 		}
@@ -262,14 +373,29 @@ int CassieSketchGraph::_next_edge_planar(int p_node_id, int p_incoming_edge,
 	return best_eid;
 }
 
+// CycleDetection.cs port — see Assets/Scripts/Data/Graph/CycleDetection.cs
+// in upstream Unity CASSIE. Maintains a `current_normal` propagated by
+// parallel transport along each segment; selects the next edge at each
+// node via CCW (next) or CW (previous) angular ordering relative to that
+// transported normal; flips the `reversed` flag when the next node's
+// stored normal opposes the transported one.
+//
+// Adds an explicit manifold cycle counter per edge — caps cycles per
+// segment at 2 (one per side), which prevents the outer-face walk from
+// being enumerated and stops redundant re-walks of inner faces.
 Array CassieSketchGraph::find_cycles() const {
 	Array out;
 	const int edge_count = edges.size();
 	if (edge_count < 3) {
 		return out;
 	}
-	// Visited half-edges: keyed by (edge_id << 32) | start_node_id.
+	// Half-edge visit set: (edge_id << 32) | start_node_id.
 	HashSet<uint64_t> visited;
+	// Per-edge cycle count for the manifold constraint.
+	HashMap<int, int> cycle_count;
+	for (const KeyValue<int, Ref<CassieSketchGraphEdge>> &kv : edges) {
+		cycle_count[kv.key] = 0;
+	}
 	for (const KeyValue<int, Ref<CassieSketchGraphEdge>> &kv : edges) {
 		const int eid = kv.key;
 		const int starts[2] = { kv.value->get_node_a_id(),
@@ -281,19 +407,32 @@ Array CassieSketchGraph::find_cycles() const {
 			if (visited.has(key0)) {
 				continue;
 			}
+			// Manifold check at entry: segment already in 2 cycles → outer
+			// face / non-planar reuse; skip per upstream's
+			// `g.ExistingCyclesCount(currentSegment) >= 2` break.
+			if (cycle_count[eid] >= 2) {
+				continue;
+			}
 			Ref<CassieSketchGraphNode> seed_node = get_node(start_nid);
 			if (seed_node.is_null()) {
 				continue;
 			}
-			const Vector3 plane_n = seed_node->get_normal();
+			// Initial normal: stored seed-node normal. For raw_data input
+			// (no per-vertex normals) this is the default (0,1,0); for
+			// authored sketches it'll be the per-stroke normal acc.
+			Vector3 current_normal = seed_node->get_normal();
+			bool reversed = false;
 
 			LocalVector<int> path;
 			HashSet<int> path_set;
 			int current_eid = eid;
 			int current_nid = start_nid;
 			const int max_steps = edge_count + 2;
-			bool found = false;
+			bool closed = false;
 			for (int step = 0; step < max_steps; ++step) {
+				if (cycle_count[current_eid] >= 2) {
+					break;
+				}
 				const uint64_t kvis =
 						(uint64_t(uint32_t(current_eid)) << 32) |
 						uint64_t(uint32_t(current_nid));
@@ -306,12 +445,33 @@ Array CassieSketchGraph::find_cycles() const {
 					break;
 				}
 				const int next_nid = cur_edge->get_opposite(current_nid);
-				const int next_eid = _next_edge_planar(next_nid, current_eid, plane_n);
+				// Parallel transport the normal along this segment.
+				current_normal = cur_edge->parallel_transport(
+						current_normal, current_nid);
+				if (current_normal.length_squared() > real_t(1e-10)) {
+					current_normal = current_normal.normalized();
+				}
+				// Angular pick at the next node — CCW (want_next=true if
+				// !reversed, equivalent to "previous" in upstream's
+				// convention). Sharp-node GetInPlane path not implemented;
+				// non-sharp ordering covers the common case.
+				const int next_eid = _next_edge_at(next_nid, current_eid,
+						current_normal, /*p_want_next=*/!reversed);
 				if (next_eid < 0) {
 					break;
 				}
-				if (next_eid == eid) {
-					// Cycle closed.
+				// Normal-consistency check at next node: if the stored node
+				// normal opposes our transported one, flip reversed flag.
+				Ref<CassieSketchGraphNode> next_node = get_node(next_nid);
+				if (next_node.is_valid()) {
+					const Vector3 nn = next_node->get_normal();
+					if (nn.length_squared() > real_t(1e-10) &&
+							current_normal.length_squared() > real_t(1e-10) &&
+							current_normal.dot(nn) < 0) {
+						reversed = !reversed;
+					}
+				}
+				if (next_eid == eid && next_nid == start_nid) {
 					if (path.size() >= 3) {
 						PackedInt32Array cycle;
 						cycle.resize(int(path.size()));
@@ -320,7 +480,10 @@ Array CassieSketchGraph::find_cycles() const {
 							w[i] = path[i];
 						}
 						out.push_back(cycle);
-						found = true;
+						for (uint32_t i = 0; i < path.size(); ++i) {
+							cycle_count[path[i]]++;
+						}
+						closed = true;
 					}
 					break;
 				}
@@ -330,7 +493,7 @@ Array CassieSketchGraph::find_cycles() const {
 				current_eid = next_eid;
 				current_nid = next_nid;
 			}
-			(void)found;
+			(void)closed;
 		}
 	}
 	return out;

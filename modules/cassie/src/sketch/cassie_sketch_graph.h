@@ -79,6 +79,14 @@ public:
 
 	int get_opposite(int node_id) const;
 	Vector3 get_tangent_away_from(int node_id) const;
+
+	// Discrete parallel transport of a vector along this edge's polyline,
+	// from one endpoint node to the other. Mirror of upstream
+	// Segment.Transport(v, to). Caller passes the FROM node; we walk the
+	// polyline and rotate v by the smallest rotation between successive
+	// tangents at each polyline vertex. Returns v unchanged if the edge
+	// is too short for meaningful transport.
+	Vector3 parallel_transport(const Vector3 &p_v, int p_from_node_id) const;
 };
 
 class CassieSketchGraph : public Resource {
@@ -95,6 +103,14 @@ class CassieSketchGraph : public Resource {
 	void _update_node_sharpness(int p_node_id);
 	void _update_node_normal(int p_node_id);
 	int _find_or_create_node(const Vector3 &p_pos, const Vector3 &p_normal);
+
+	// CycleDetection.cs port: angular ordering at a node. Projects all
+	// incident edge tangents into the plane perpendicular to `normal`, picks
+	// the edge whose projected tangent is the immediate CCW (want_next=true)
+	// or CW (want_next=false) neighbor of the incoming-reversed tangent.
+	// Returns -1 if no suitable next edge.
+	int _next_edge_at(int p_node_id, int p_incoming_edge,
+			const Vector3 &p_normal, bool p_want_next) const;
 
 	// Planar cycle helpers — pick the next edge at a node by angular
 	// sweep in the plane perpendicular to the node's normal. CCW pick
