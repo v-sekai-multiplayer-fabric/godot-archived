@@ -1,7 +1,16 @@
 import CassieAvbd.CycleDetect.Vec
 
 /-!
-# `CassieInverse.Mesh` — mesh data + adjacency for the inversion student
+# `CassieInverse.Mesh` — mesh data + adjacency (EXPERIMENTAL / DEAD END)
+
+**Status (2026-06-02)**: the inversion direction (mesh → CASSIE-shaped
+strokes → patches) was retreated from. Smooth meshes have no
+extractable boundary-stroke set, so CASSIE patches can't cover the
+interior. Kept here as a documented dead-end; not on the forward
+build path. See the plan file at
+`C:/Users/ernest.lee/.claude/plans/playful-marinating-harp.md` (the
+"Retreat from inversion" section) for the reasoning. Do not extend
+without revisiting that decision.
 
 First leaf of the Phase B student pipeline. Holds the mesh in
 struct-of-arrays form (positions / faces as flat indices) and computes

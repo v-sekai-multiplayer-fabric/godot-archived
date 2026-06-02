@@ -159,9 +159,11 @@ lean_exe «mesh_smoke» where
     "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc.a",
     "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc_eh.a" ]
 
--- Phase B step 4 — end-to-end inversion student. Loads an OBJ, runs
--- the full pipeline (Mesh → AdaptiveK → ChainWalk → Fit), emits both
--- the cassie-raw JSON and the polylines JSON.
+-- EXPERIMENTAL / DEAD-END — see plan retreat note. The mesh →
+-- CASSIE-shaped strokes direction can't cover smooth interiors that
+-- have no boundary strokes; kept available for reference. Loads an
+-- OBJ, runs the inversion pipeline (Mesh → AdaptiveK → ChainWalk →
+-- Fit), emits both the cassie-raw JSON and the polylines JSON.
 lean_exe «inverse_extract» where
   root := `InverseExtract
   supportInterpreter := true

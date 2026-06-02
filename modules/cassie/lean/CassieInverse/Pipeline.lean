@@ -5,7 +5,12 @@ import CassieInverse.ChainWalk
 import CassieInverse.Fit
 
 /-!
-# `CassieInverse.Pipeline` — top-level mesh → curvenet extraction
+# `CassieInverse.Pipeline` — top-level mesh → curvenet (EXPERIMENTAL)
+
+See `CassieInverse/Mesh.lean` header for the retreat note. The
+extraction itself works; CASSIE's downstream forward pipeline just
+can't cover the regions a smooth mesh has no strokes for. Kept as a
+documented dead-end.
 
 End-to-end wire: mesh → edges + dihedrals → top-K mask (AdaptiveK) →
 chains (ChainWalk) → cubic Bezier per chain (Fit). The output mirrors
