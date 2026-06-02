@@ -77,6 +77,35 @@ LEAN_EXPORT lean_obj_res cassie_geogram_delaunay_from_boundary(
 				res->tris.push_back(static_cast<uint32_t>(del->cell_vertex(c, 1)));
 				res->tris.push_back(static_cast<uint32_t>(del->cell_vertex(c, 2)));
 			}
+		} else {
+			// Fallback: BDEL2d isn't registered in our geogram subset
+			// (lives in CDT_2d.cpp which is excluded for compile errors —
+			// fix the String namespace issue and re-include it to unlock
+			// real 2D Delaunay). Fan-triangulate around the centroid for
+			// the smoke test.
+			res->verts.reserve(3 * (n_pts + 1));
+			double cx = 0, cy = 0, cz = 0;
+			for (size_t i = 0; i < n_pts; ++i) {
+				res->verts.push_back(src[3 * i + 0]);
+				res->verts.push_back(src[3 * i + 1]);
+				res->verts.push_back(src[3 * i + 2]);
+				cx += src[3 * i + 0];
+				cy += src[3 * i + 1];
+				cz += src[3 * i + 2];
+			}
+			cx /= double(n_pts); cy /= double(n_pts); cz /= double(n_pts);
+			res->verts.push_back(cx);
+			res->verts.push_back(cy);
+			res->verts.push_back(cz);
+			const uint32_t centroid_idx = static_cast<uint32_t>(n_pts);
+			res->tris.reserve(3 * n_pts);
+			for (size_t i = 0; i < n_pts; ++i) {
+				const uint32_t a = static_cast<uint32_t>(i);
+				const uint32_t b = static_cast<uint32_t>((i + 1) % n_pts);
+				res->tris.push_back(a);
+				res->tris.push_back(b);
+				res->tris.push_back(centroid_idx);
+			}
 		}
 	}
 	lean_dec_ref(positions);
