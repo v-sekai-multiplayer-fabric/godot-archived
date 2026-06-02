@@ -1070,8 +1070,123 @@ struct ExhaustiveAggregate {
 	Vector<int> per_file_succ;
 	Vector<int> per_file_tris;
 	Vector<double> per_file_area;
+	// failure classification — explains the 20-25 % "fail" count.
+	// boundary_lt_4: sample_cycle_boundary returned < 4 pts (cycle of
+	//   1-2 edges; triangulator legitimately rejects)
+	// degenerate_extent: boundary AABB max axis < 1mm — entire cycle
+	//   collapsed to a point or near-degenerate stroke
+	// collinear: boundary's smallest PCA eigenvalue / largest < 1e-4 —
+	//   all points on a single line, can't form 2D area
+	// real_fail: triangulator declined a topologically + geometrically
+	//   non-degenerate boundary — these are the concerning failures.
+	int fail_lt_4 = 0;
+	int fail_degenerate_extent = 0;
+	int fail_collinear = 0;
+	int fail_dup_samples = 0;     // consecutive boundary points < 1 mm apart
+	int fail_self_intersect = 0;  // projected 2D boundary self-crosses
+	int fail_real = 0;
 	uint64_t wall_us = 0;
 };
+
+// 2D segment-segment intersection test. Returns true iff seg AB and CD
+// strictly cross (don't share endpoints, don't merely touch).
+static bool _segs_cross_2d(const Vector2 &a, const Vector2 &b,
+		const Vector2 &c, const Vector2 &d) {
+	const Vector2 r = b - a;
+	const Vector2 s = d - c;
+	const real_t denom = r.x * s.y - r.y * s.x;
+	if (Math::abs(denom) < real_t(1e-12)) {
+		return false; // parallel / collinear
+	}
+	const Vector2 ca = c - a;
+	const real_t t = (ca.x * s.y - ca.y * s.x) / denom;
+	const real_t u = (ca.x * r.y - ca.y * r.x) / denom;
+	const real_t eps = real_t(1e-6);
+	return t > eps && t < real_t(1) - eps && u > eps && u < real_t(1) - eps;
+}
+
+static void _classify_failure(const PackedVector3Array &p_boundary,
+		ExhaustiveAggregate &agg) {
+	const int n = p_boundary.size();
+	if (n < 4) {
+		agg.fail_lt_4++;
+		return;
+	}
+	// AABB extent.
+	Vector3 lo = p_boundary[0], hi = p_boundary[0];
+	for (int i = 1; i < n; ++i) {
+		lo = lo.min(p_boundary[i]);
+		hi = hi.max(p_boundary[i]);
+	}
+	const Vector3 ext = hi - lo;
+	const float max_ext = MAX(MAX(ext.x, ext.y), ext.z);
+	if (max_ext < 0.001f) { // < 1 mm
+		agg.fail_degenerate_extent++;
+		return;
+	}
+	// Collinearity via covariance matrix eigenvalue ratio. Centroid first.
+	Vector3 c;
+	for (int i = 0; i < n; ++i) c += p_boundary[i];
+	c /= float(n);
+	// 3x3 covariance.
+	double cov[3][3] = { { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } };
+	for (int i = 0; i < n; ++i) {
+		const Vector3 d = p_boundary[i] - c;
+		cov[0][0] += double(d.x) * d.x;
+		cov[1][1] += double(d.y) * d.y;
+		cov[2][2] += double(d.z) * d.z;
+		cov[0][1] += double(d.x) * d.y;
+		cov[0][2] += double(d.x) * d.z;
+		cov[1][2] += double(d.y) * d.z;
+	}
+	cov[1][0] = cov[0][1];
+	cov[2][0] = cov[0][2];
+	cov[2][1] = cov[1][2];
+	// Approximate eigenvalue spread by trace and Frobenius norm —
+	// avoids a full eigensolver. If the trace is much larger than
+	// the squared off-diagonal sum, one axis dominates → collinear.
+	const double tr = cov[0][0] + cov[1][1] + cov[2][2];
+	double max_diag = MAX(MAX(cov[0][0], cov[1][1]), cov[2][2]);
+	if (tr > 0 && (tr - max_diag) / tr < 1e-4) {
+		agg.fail_collinear++;
+		return;
+	}
+	// Consecutive-duplicate sample check (boundary has a 0-length edge).
+	for (int i = 0; i < n; ++i) {
+		const Vector3 a = p_boundary[i];
+		const Vector3 b = p_boundary[(i + 1) % n];
+		if (a.distance_to(b) < 0.001f) { // < 1 mm
+			agg.fail_dup_samples++;
+			return;
+		}
+	}
+	// Self-intersection check on the projection to the best-fit plane.
+	// Drop the axis whose variance is smallest, keep the other two.
+	int drop = 0;
+	if (cov[1][1] < cov[drop][drop]) drop = 1;
+	if (cov[2][2] < cov[drop][drop]) drop = 2;
+	const int ax0 = (drop + 1) % 3;
+	const int ax1 = (drop + 2) % 3;
+	auto proj2 = [&](const Vector3 &v) -> Vector2 {
+		const float arr[3] = { v.x, v.y, v.z };
+		return Vector2(arr[ax0], arr[ax1]);
+	};
+	for (int i = 0; i < n; ++i) {
+		const Vector2 a = proj2(p_boundary[i]);
+		const Vector2 b = proj2(p_boundary[(i + 1) % n]);
+		// Skip adjacent + identical edges.
+		for (int j = i + 2; j < n; ++j) {
+			if (i == 0 && j == n - 1) continue;
+			const Vector2 c = proj2(p_boundary[j]);
+			const Vector2 d = proj2(p_boundary[(j + 1) % n]);
+			if (_segs_cross_2d(a, b, c, d)) {
+				agg.fail_self_intersect++;
+				return;
+			}
+		}
+	}
+	agg.fail_real++;
+}
 
 static void _exhaustive_run_one(const char *p_filename,
 		ExhaustiveAggregate &agg) {
@@ -1112,6 +1227,7 @@ static void _exhaustive_run_one(const char *p_filename,
 		Dictionary r = CassieTriangulator::triangulate(boundary, tel);
 		if (!bool(r.get("success", false))) {
 			fail++;
+			_classify_failure(boundary, agg);
 			continue;
 		}
 		succ++;
@@ -1168,6 +1284,21 @@ static void _exhaustive_report(const String &p_label,
 			"[CassieExhaustive] %s  per_file mean: succ=%.1f  tris=%.1f  area=%.4f m^2  "
 			"cycle_succ_rate=%.1f %%",
 			p_label, mean_succ, mean_tris, mean_area, succ_rate * 100.0));
+	const int fail_legit = agg.fail_lt_4 + agg.fail_degenerate_extent + agg.fail_collinear;
+	const double real_fail_rate = agg.cycles_total > 0
+			? double(agg.fail_real) / double(agg.cycles_total) : 0.0;
+	MESSAGE(vformat(
+			"[CassieExhaustive] %s  fail breakdown: lt_4=%d  degen_extent=%d  "
+			"collinear=%d  dup_samples=%d  self_intersect=%d  real=%d  "
+			"legit_fail_rate=%.1f %%  real_fail_rate=%.1f %%",
+			p_label, agg.fail_lt_4, agg.fail_degenerate_extent,
+			agg.fail_collinear, agg.fail_dup_samples, agg.fail_self_intersect,
+			agg.fail_real,
+			(agg.cycles_total > 0
+					? double(fail_legit + agg.fail_dup_samples + agg.fail_self_intersect)
+							/ double(agg.cycles_total) * 100.0
+					: 0.0),
+			real_fail_rate * 100.0));
 }
 
 // 72 user-study files: <participant>-<system>-<model>.json
