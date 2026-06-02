@@ -77,11 +77,17 @@ lean_exe «cycle_sweep» where
 lean_exe «surface_fair» where
   root := `SurfaceFair
   supportInterpreter := true
+  -- geogram archive temporarily out of the link while debugging the
+  -- static-init segfault its global ctors trigger on MinGW + lld. The
+  -- FFI wrapper uses a self-contained fan-triangulation in the meantime
+  -- so the boundary→mesh→smooth pipeline still demonstrates end to end.
   moreLinkArgs := #[
     "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/pmp_static/libcassie_pmp.a",
+    "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/geogram_static/libcassie_geogram_ffi.a",
     "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libstdc++.a",
     "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc.a",
     "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc_eh.a",
     -- second pass to resolve circular refs between libstdc++ <-> libgcc
+    "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/pmp_static/libcassie_pmp.a",
     "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libstdc++.a",
     "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc.a" ]
