@@ -318,6 +318,11 @@ Comment: GamepadMotionHelpers
 Copyright: 2020-2023, Julian "Jibb" Smart
 License: Expat
 
+Files: thirdparty/geogram/*
+Comment: Geogram (used by CASSIE for 3D Delaunay via GEO::Delaunay BDEL)
+Copyright: 2000-2022, Inria
+License: BSD-3-clause
+
 Files: thirdparty/glad/*
 Comment: glad
 Copyright: 2013-2022, David Herberth
