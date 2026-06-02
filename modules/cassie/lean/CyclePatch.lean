@@ -6,6 +6,8 @@ CyclePatch — close the cycle-detect → triangulate → fair loop.
 
 import CassieAvbd.CycleDetect
 import CassieAvbd.CycleDetect.Fixtures.HatStrokes
+import CassieAvbd.CycleDetect.Fixtures.HatStrokesT16
+import CassieAvbd.CycleDetect.Fixtures.HatStrokesT6
 import CassiePmp.Mesh
 import CassieGeogram.Delaunay
 
@@ -167,39 +169,85 @@ def patchOne (g : Graph) (cycle : Array EdgeId) :
   delaunayFree dh
   return some { boundary := n, verts := nv.toNat, tris := nt.toNat }
 
-/-- Worker mode: process a single cycle, print result on stdout, exit.
-    Driver mode invokes this via subprocess so a CDT2d abort on one bad
-    cycle doesn't crash the whole run. -/
-def runOneCycle (idx : Nat) : IO Unit := do
-  let strokes := CassieAvbd.CycleDetect.Fixtures.hatStrokes
+/-- Resolve mode name to (strokes, strokeIds). Modes mirror the
+    fixtures we have generated for the hat: spp=8 (default), spp=16,
+    and tess(6,1°). -/
+def modeData (mode : String) :
+    Array (Array Vec3) × Array Nat :=
+  match mode with
+  | "16" => (CassieAvbd.CycleDetect.FixturesT16.hatStrokes,
+             CassieAvbd.CycleDetect.FixturesT16.hatStrokeIds)
+  | "6"  => (CassieAvbd.CycleDetect.FixturesT6.hatStrokes,
+             CassieAvbd.CycleDetect.FixturesT6.hatStrokeIds)
+  | _    => (CassieAvbd.CycleDetect.Fixtures.hatStrokes,
+             CassieAvbd.CycleDetect.Fixtures.hatStrokeIds)
+
+/-- Build the unique sorted stroke-id set for a cycle. -/
+def cycleStrokeIds (strokeIds : Array Nat) (g : Graph)
+    (cycle : Array EdgeId) : Array Nat := Id.run do
+  let mut seen : Array Nat := #[]
+  for eid in cycle do
+    let pi := g.edges[eid]!.src
+    if pi < strokeIds.size then
+      let sid := strokeIds[pi]!
+      if ¬ seen.contains sid then
+        seen := seen.push sid
+  return seen.qsort (· < ·)
+
+/-- Worker mode: process a single cycle in a given fixture mode, print
+    `ok n v t sid0,sid1,...` or `none sid0,sid1,...` on stdout. Driver
+    invokes this via subprocess so a CDT2d abort isolates to one cycle. -/
+def runOneCycle (idx : Nat) (mode : String) : IO Unit := do
+  let (strokes, strokeIds) := modeData mode
   let g := buildArrangement strokes 0.0017 0.0017
   let cs := cyclesUnion g
   if idx >= cs.size then
     IO.println "missing"
     return
-  match (← patchOne g cs[idx]!) with
-  | none => IO.println "none"
-  | some p => IO.println s!"ok {p.boundary} {p.verts} {p.tris}"
+  let c := cs[idx]!
+  let sids := cycleStrokeIds strokeIds g c
+  let sidStr := ",".intercalate (sids.toList.map toString)
+  match (← patchOne g c) with
+  | none => IO.println s!"none {sidStr}"
+  | some p => IO.println s!"ok {p.boundary} {p.verts} {p.tris} {sidStr}"
 
-def driverMain : IO Unit := do
-  IO.eprintln "[cycle_patch] building hat arrangement (spp=8, prox=0.0017)..."
-  let strokes := CassieAvbd.CycleDetect.Fixtures.hatStrokes
+/-- Parse "sid0,sid1,..." back into an Array Nat. Empty string → #[]. -/
+def parseSidList (s : String) : Array Nat := Id.run do
+  if s.isEmpty then return #[]
+  let parts := s.splitOn ","
+  let mut out : Array Nat := #[]
+  for p in parts do
+    if !p.isEmpty then out := out.push p.toNat!
+  return out
+
+structure ModeStats where
+  mode      : String
+  cycles    : Nat
+  patches   : Nat
+  noPatch   : Nat
+  skipped   : Nat
+  totalTris : Nat
+
+/-- Drive one fixture mode: build arrangement, find cycles, spawn one
+    worker per cycle. Accumulates unique patch stroke-id sets into the
+    cross-mode union and returns per-mode counts. -/
+def runMode (mode : String) (exe : String)
+    (union : Array (Array Nat)) :
+    IO (ModeStats × Array (Array Nat)) := do
+  IO.eprintln s!"=== mode {mode} (prox=0.0017) ==="
+  let (strokes, strokeIds) := modeData mode
   let g := buildArrangement strokes 0.0017 0.0017
-  IO.eprintln s!"[cycle_patch]   nodes={g.nodes.size}  edges={g.edges.size}"
+  IO.eprintln s!"  nodes={g.nodes.size} edges={g.edges.size}"
   let cs := cyclesUnion g
-  IO.eprintln s!"[cycle_patch]   cycles found: {cs.size}"
+  IO.eprintln s!"  cycles found: {cs.size}"
   let mut ok := 0
   let mut tooSmall := 0
   let mut skipped := 0
   let mut totalTris := 0
+  let mut u := union
   for i in [:cs.size] do
     let c := cs[i]!
-    -- Skip cycles that traverse the same edge more than once — degenerate
-    -- "lollipop" walks from the cycle-finder that self-intersect and
-    -- crash CDT2d's exact predicates.
-    -- Collect the visited node sequence; skip cycles that revisit a
-    -- node (figure-8 / lollipop topology). Reconstruct nodes by walking
-    -- the edge list and pivoting through shared endpoints.
+    -- Skip lollipop topology (cycle revisits a node mid-walk).
     let mut hasDup := false
     if c.size >= 2 then
       let e0 := g.edges[c[0]!]!
@@ -211,56 +259,75 @@ def driverMain : IO Unit := do
       for k in [1 : c.size] do
         let e := g.edges[c[k]!]!
         let nxt : NodeId := if e.na == prev then e.nb else e.na
-        -- The last node of the cycle wraps to start — that's expected
-        -- and shouldn't count as a revisit.
         if k + 1 < c.size && visited.any (· == nxt) then hasDup := true
         visited := visited.push nxt
         prev := nxt
     if hasDup then
       skipped := skipped + 1
       continue
-    -- Spawn ourselves with --cycle=i so a CDT2d abort in CDT2d's exact
-    -- predicates doesn't kill the driver. Pattern: validate upstream by
-    -- isolating each call; the abort then surfaces as a non-zero exit
-    -- code that the driver treats as "skip this cycle, keep going."
-    let exe := (← IO.appPath).toString
+    -- Spawn ourselves to isolate the CDT2d abort path per cycle.
     let out ← IO.Process.output {
-      cmd := exe, args := #[s!"--cycle={i}"], stdin := .null }
+      cmd := exe,
+      args := #[s!"--cycle={i}", s!"--mode={mode}"], stdin := .null }
     if out.exitCode ≠ 0 then
       skipped := skipped + 1
-      IO.eprintln s!"  [{i}] {c.size}e -> aborted (exit={out.exitCode})"
       continue
     let line := out.stdout.trim
-    if line == "none" then
+    let sids := cycleStrokeIds strokeIds g c
+    if line.startsWith "none" then
       tooSmall := tooSmall + 1
     else if line.startsWith "ok " then
       let parts := ((line.drop 3).toString).splitOn " "
       match parts with
-      | [n, v, t] =>
+      | n :: _v :: t :: _rest =>
         let nN := n.toNat!
-        let vN := v.toNat!
         let tN := t.toNat!
         ok := ok + 1
         totalTris := totalTris + tN
-        IO.eprintln s!"  [{i}] {c.size}e {nN}s -> {vN}v {tN}t"
+        if !u.contains sids then u := u.push sids
+        IO.eprintln s!"  [{i}] {c.size}e {nN}s -> {tN}t  sids={sids.toList}"
       | _ =>
         skipped := skipped + 1
     else
       skipped := skipped + 1
+  let stats : ModeStats :=
+    { mode, cycles := cs.size, patches := ok,
+      noPatch := tooSmall, skipped, totalTris }
+  return (stats, u)
+
+def driverMain : IO Unit := do
+  let exe := (← IO.appPath).toString
+  let mut union : Array (Array Nat) := #[]
+  let mut allStats : Array ModeStats := #[]
+  for mode in ["8", "16", "6"] do
+    let (stats, u) ← runMode mode exe union
+    union := u
+    allStats := allStats.push stats
+  -- Compare against upstream's hatPatches set (same across modes, derived
+  -- from the same source JSON), counting exact matches.
+  let upstream := CassieAvbd.CycleDetect.Fixtures.hatPatches
+  let mut grandExact := 0
+  for p in upstream do
+    if union.contains p then grandExact := grandExact + 1
   IO.eprintln ""
-  IO.eprintln s!"[cycle_patch] patches    {ok}/{cs.size}"
-  IO.eprintln s!"[cycle_patch] no patch   {tooSmall}/{cs.size}  (too-small / XZ-degenerate / empty Delaunay)"
-  IO.eprintln s!"[cycle_patch] skipped    {skipped}/{cs.size}  (lollipop topology)"
-  IO.eprintln s!"[cycle_patch] total Delaunay triangles: {totalTris}"
+  IO.eprintln "[cycle_patch] === per-mode ==="
+  for s in allStats do
+    IO.eprintln s!"  mode {s.mode}: {s.patches}/{s.cycles}  noPatch={s.noPatch}  skipped={s.skipped}  tris={s.totalTris}"
+  IO.eprintln ""
+  IO.eprintln s!"[cycle_patch] GRAND-by-sid union: {union.size} unique patches"
+  IO.eprintln s!"[cycle_patch] exact-match vs upstream hatPatches: {grandExact}/{upstream.size}"
   IO.eprintln "[cycle_patch] done"
 
 /-- Dispatch: `lake exe cycle_patch` → driver; `lake exe cycle_patch
     --cycle=N` → worker on cycle N. -/
 def main (args : List String) : IO Unit := do
-  match args with
-  | [arg] =>
-    if arg.startsWith "--cycle=" then
-      runOneCycle ((arg.drop 8).toString).toNat!
-    else
-      driverMain
-  | _ => driverMain
+  let mut cycleIdx : Option Nat := none
+  let mut mode : String := "8"
+  for a in args do
+    if a.startsWith "--cycle=" then
+      cycleIdx := some ((a.drop 8).toString).toNat!
+    else if a.startsWith "--mode=" then
+      mode := (a.drop 7).toString
+  match cycleIdx with
+  | some i => runOneCycle i mode
+  | none => driverMain
