@@ -52,6 +52,11 @@ class CassieSurfacePatch : public Resource {
 	mutable DynamicBVH bvh;
 	mutable float initial_search_radius = 0.1f;
 
+	// Cycle edge IDs from CassieSketchGraph that produced this patch.
+	// Used by export_raw_data_dict to round-trip CASSIE upstream raw_data
+	// JSON. Empty when the patch wasn't created from a sketch-graph cycle.
+	PackedInt32Array source_cycle_edge_ids;
+
 	void _rebuild_bvh();
 
 protected:
@@ -65,6 +70,16 @@ public:
 
 	void set_patch_id(int p_id) { patch_id = p_id; }
 	int get_patch_id() const { return patch_id; }
+
+	// Source-cycle metadata for round-trip with CASSIE upstream raw_data
+	// JSON (see CassieSurfaceManager::export_raw_data_dict). Set by
+	// CassieSurfaceManager when the patch is materialized.
+	void set_source_cycle_edge_ids(const PackedInt32Array &p_ids) {
+		source_cycle_edge_ids = p_ids;
+	}
+	PackedInt32Array get_source_cycle_edge_ids() const {
+		return source_cycle_edge_ids;
+	}
 
 	void set_transform(const Transform3D &p_xform) { xform = p_xform; }
 	Transform3D get_transform() const { return xform; }

@@ -52,6 +52,7 @@ class CassieSurfaceManager : public Resource {
 	// Async infrastructure ----------------------------------------------------
 	struct AsyncPatchJob {
 		String signature;
+		PackedInt32Array cycle_edge_ids; // for round-trip export_raw_data_dict
 		PackedVector3Array boundary;
 		real_t target_edge_length = real_t(0.1);
 		Dictionary tri_result; // written by worker thread
@@ -97,6 +98,17 @@ public:
 	Dictionary update();
 
 	int get_patch_count() const { return active_patches.size(); }
+
+	// Export the current sketch state as a dictionary matching the upstream
+	// CASSIE raw_data/*.json schema (cassie-data/data/raw_data/README.md).
+	// Compatible enough to round-trip into the ground-truth diff bench:
+	// loaders pick out allSketchedStrokes[*].ctrlPts + allCreatedPatches.
+	// Strokes are emitted as 2-pt line ctrlPts (we don't keep beautified
+	// polybeziers in the graph today — the curve representation lives on
+	// CassieFinalStroke before it lands in the graph). When you need
+	// curve fidelity, upgrade the loader to pull from the FinalStroke
+	// resource rather than this fallback.
+	Dictionary export_raw_data_dict() const;
 	TypedArray<CassieSurfacePatch> get_patches() const;
 	void clear();
 };

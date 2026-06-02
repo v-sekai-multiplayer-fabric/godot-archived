@@ -19,9 +19,12 @@
 #include "../src/sketch/cassie_surface_patch.h"
 
 #include "core/io/file_access.h"
+#include "core/io/json.h"
 #include "core/math/vector3.h"
 #include "core/os/os.h"
 #include "core/os/time.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "core/variant/variant.h"
 #include "scene/resources/curve.h"
 #include "scene/resources/mesh.h"
@@ -676,6 +679,217 @@ static void _probe_curves_file(const String &p_label, const String &p_filename,
 			int(tri_total_us),
 			(attempted > 0 ? int(tri_total_us) / attempted : 0),
 			total_out_v, total_out_f));
+}
+
+// ── Ground-truth diff against raw_data ───────────────────────────────────
+//
+// The .curves dataset only has raw stroke samples — no graph topology,
+// no patches. raw_data/*.json is the full export from CASSIE's Unity
+// app: each stroke has beautified ctrlPts AND raw inputSamples AND
+// the appliedPositionConstraints that determined endpoint snapping,
+// plus allCreatedPatches as the researcher's ground truth.
+//
+// We can't compare meshes (the dataset never recorded them — only
+// strokesID per patch). But we CAN compare cycle topology: which
+// strokes form a patch boundary, set-equality. That's the right
+// validation surface for our CassieSketchGraph::find_cycles.
+//
+// Note: the raw_data was captured by an older Unity CASSIE; current
+// E:\cassie may produce a slightly different patch count. The diff is
+// a guide to whether we're in the right ballpark, not a literal
+// must-match target.
+
+static Vector3 _v3_from_json(const Dictionary &p_d) {
+	return Vector3(real_t(double(p_d.get("x", 0.0))),
+			real_t(double(p_d.get("y", 0.0))),
+			real_t(double(p_d.get("z", 0.0))));
+}
+
+// Flatten a polybezier ctrlPts list to a polyline. ctrlPts.size() == 2
+// is a line segment; otherwise it's a cubic polybezier with
+// (size - 1) / 3 segments (sharing endpoints), per the dataset README.
+static PackedVector3Array _flatten_ctrl_pts(const Array &p_ctrl_pts,
+		int p_samples_per_segment = 8) {
+	PackedVector3Array out;
+	const int n = p_ctrl_pts.size();
+	if (n < 2) {
+		return out;
+	}
+	if (n == 2) {
+		out.push_back(_v3_from_json(p_ctrl_pts[0]));
+		out.push_back(_v3_from_json(p_ctrl_pts[1]));
+		return out;
+	}
+	const int segments = (n - 1) / 3;
+	if (segments < 1) {
+		return out;
+	}
+	const int spp = MAX(2, p_samples_per_segment);
+	for (int s = 0; s < segments; ++s) {
+		const Vector3 p0 = _v3_from_json(p_ctrl_pts[3 * s]);
+		const Vector3 p1 = _v3_from_json(p_ctrl_pts[3 * s + 1]);
+		const Vector3 p2 = _v3_from_json(p_ctrl_pts[3 * s + 2]);
+		const Vector3 p3 = _v3_from_json(p_ctrl_pts[3 * s + 3]);
+		const int t_count = (s == segments - 1) ? spp + 1 : spp;
+		for (int i = 0; i < t_count; ++i) {
+			const real_t t = real_t(i) / real_t(spp);
+			const real_t mt = real_t(1) - t;
+			const Vector3 p = mt * mt * mt * p0 + real_t(3) * mt * mt * t * p1 +
+					real_t(3) * mt * t * t * p2 + t * t * t * p3;
+			out.push_back(p);
+		}
+	}
+	return out;
+}
+
+static Dictionary _load_raw_data_json(const String &p_path) {
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
+	if (f.is_null()) {
+		return Dictionary();
+	}
+	const String text = f->get_as_text();
+	const Variant v = JSON::parse_string(text);
+	if (v.get_type() != Variant::DICTIONARY) {
+		return Dictionary();
+	}
+	return Dictionary(v);
+}
+
+static String _raw_data_path(const String &p_filename) {
+	if (OS::get_singleton()->has_environment("CASSIE_RAW_DATA_PATH")) {
+		return OS::get_singleton()->get_environment("CASSIE_RAW_DATA_PATH").path_join(p_filename);
+	}
+	return String("thirdparty/cassie-data/raw_data").path_join(p_filename);
+}
+
+static String _stroke_set_signature(Vector<int> p_ids) {
+	p_ids.sort();
+	String sig;
+	for (int i = 0; i < p_ids.size(); ++i) {
+		if (i > 0) {
+			sig += ",";
+		}
+		sig += itos(p_ids[i]);
+	}
+	return sig;
+}
+
+static void _ground_truth_diff(const String &p_label, const String &p_filename) {
+	const String path = _raw_data_path(p_filename);
+	const Dictionary j = _load_raw_data_json(path);
+	if (j.is_empty()) {
+		MESSAGE(vformat(
+				"[CassieGroundTruth] %s skipped: %s not found / parse failure",
+				p_label, path));
+		return;
+	}
+	const Array strokes = j.get("allSketchedStrokes", Array());
+	const Array patches = j.get("allCreatedPatches", Array());
+
+	// Load strokes into the graph. Build stroke_id ↔ edge_id map.
+	Ref<CassieSketchGraph> graph;
+	graph.instantiate();
+	HashMap<int, int> sid_to_eid;
+	HashMap<int, int> eid_to_sid;
+	const PackedVector3Array empty_normals;
+	const Time *time = Time::get_singleton();
+	const uint64_t t_pop0 = time->get_ticks_usec();
+	int loaded = 0;
+	for (int i = 0; i < strokes.size(); ++i) {
+		const Dictionary s = strokes[i];
+		const int sid = int(s.get("id", -1));
+		if (sid < 0) {
+			continue;
+		}
+		const Array ctrl = s.get("ctrlPts", Array());
+		const PackedVector3Array poly = _flatten_ctrl_pts(ctrl, 8);
+		if (poly.size() < 2) {
+			continue;
+		}
+		const int eid = graph->add_stroke(poly, empty_normals);
+		if (eid >= 0) {
+			sid_to_eid[sid] = eid;
+			eid_to_sid[eid] = sid;
+			loaded++;
+		}
+	}
+	const uint64_t pop_us = time->get_ticks_usec() - t_pop0;
+
+	const uint64_t t_fc0 = time->get_ticks_usec();
+	const Array cycles = graph->find_cycles();
+	const uint64_t fc_us = time->get_ticks_usec() - t_fc0;
+
+	// Ground-truth set-of-sets.
+	HashSet<String> gt_sigs;
+	int gt_auto = 0;
+	int gt_manual = 0;
+	for (int i = 0; i < patches.size(); ++i) {
+		const Dictionary p = patches[i];
+		const bool auto_found = bool(p.get("foundByAlgo", false));
+		if (auto_found) {
+			gt_auto++;
+		} else {
+			gt_manual++;
+		}
+		const Array sids = p.get("strokesID", Array());
+		Vector<int> ids;
+		for (int k = 0; k < sids.size(); ++k) {
+			ids.push_back(int(sids[k]));
+		}
+		gt_sigs.insert(_stroke_set_signature(ids));
+	}
+
+	// Detected set-of-sets — map each cycle's edge list back to stroke ids.
+	HashSet<String> det_sigs;
+	int det_with_unknown_edge = 0;
+	for (int i = 0; i < cycles.size(); ++i) {
+		const PackedInt32Array cycle = cycles[i];
+		Vector<int> ids;
+		bool any_unknown = false;
+		for (int k = 0; k < cycle.size(); ++k) {
+			const int eid = cycle[k];
+			HashMap<int, int>::Iterator it = eid_to_sid.find(eid);
+			if (it == eid_to_sid.end()) {
+				any_unknown = true;
+				continue;
+			}
+			ids.push_back(it->value);
+		}
+		if (any_unknown) {
+			det_with_unknown_edge++;
+		}
+		det_sigs.insert(_stroke_set_signature(ids));
+	}
+
+	int matched = 0;
+	for (const String &s : det_sigs) {
+		if (gt_sigs.has(s)) {
+			matched++;
+		}
+	}
+	const int gt_total = int(gt_sigs.size());
+	const int det_total = int(det_sigs.size());
+	const int false_pos = det_total - matched;
+	const int false_neg = gt_total - matched;
+
+	MESSAGE(vformat(
+			"[CassieGroundTruth] %s  strokes_in_json=%d  loaded=%d  "
+			"graph_nodes=%d  graph_edges=%d  populate=%d us  find_cycles=%d us",
+			p_label, int(strokes.size()), loaded,
+			graph->get_node_count(), graph->get_edge_count(),
+			int(pop_us), int(fc_us)));
+	MESSAGE(vformat(
+			"[CassieGroundTruth] %s  gt_patches=%d (auto=%d manual=%d)  "
+			"detected_cycles=%d  matched=%d  false_pos=%d  false_neg=%d  "
+			"cycles_w_unknown_edges=%d",
+			p_label, gt_total, gt_auto, gt_manual,
+			det_total, matched, false_pos, false_neg, det_with_unknown_edge));
+}
+
+TEST_CASE_PENDING("[Cassie][PipelineBench] Ground-truth diff: hat / flower / vintage_car") {
+	_ground_truth_diff("hat", "hat.json");
+	_ground_truth_diff("flower", "flower.json");
+	_ground_truth_diff("vintage_car", "vintage_car.json");
 }
 
 TEST_CASE_PENDING("[Cassie][PipelineBench] Cassie-data: hat (common case)") {

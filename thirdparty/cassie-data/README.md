@@ -22,12 +22,21 @@ fixtures for the CASSIE editing pipeline perf benches.
   sketches; others (`hat.curves`, `vintage_car.curves`, …) are
   demo sketches.
 
-## Why only `curves/`
+## What's vendored
 
-Upstream also ships `sketch_history/` (6.8 MB), `sketch_graph/` (2.6 MB),
-and `raw_data/` (27 MB). We import `curves/` only (1.6 MB) — the
-simplest format and the only one our benches consume. Pull more from
-upstream if needed.
+* `curves/` (1.6 MB, 89 files) — raw input strokes. Used by the
+  per-stroke / per-cycle perf benches.
+* `raw_data/` (4.6 MB, 3 files: `hat.json`, `flower.json`,
+  `vintage_car.json`) — full CASSIE Unity exports with beautified
+  `ctrlPts`, raw `inputSamples`, `appliedPositionConstraints`, and
+  `allCreatedPatches.strokesID` (the researcher's ground-truth patch
+  boundary specification). Used by the cycle-finder ground-truth diff
+  bench. Just the three fixtures the bench exercises; upstream has
+  89 files totalling 27 MB. Pull more from upstream if needed.
+
+Upstream also ships `sketch_history/` (6.8 MB) and `sketch_graph/`
+(2.6 MB). Not imported — the per-cycle pipeline benches don't read
+them.
 
 ## Common-vs-wow case
 

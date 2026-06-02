@@ -91,7 +91,11 @@ Ref<CassieSurfacePatch> CassieSurfaceManager::_materialize_patch_sync(
 		return Ref<CassieSurfacePatch>();
 	}
 	Dictionary tri = CassieTriangulator::triangulate(boundary, target_edge_length);
-	return _patch_from_tri_result(tri);
+	Ref<CassieSurfacePatch> patch = _patch_from_tri_result(tri);
+	if (patch.is_valid()) {
+		patch->set_source_cycle_edge_ids(p_cycle);
+	}
+	return patch;
 }
 
 // ------------------------------------------------------------------
@@ -123,6 +127,7 @@ void CassieSurfaceManager::_drain_completed_jobs(
 
 		Ref<CassieSurfacePatch> patch = _patch_from_tri_result(job->tri_result);
 		if (patch.is_valid()) {
+			patch->set_source_cycle_edge_ids(job->cycle_edge_ids);
 			active_patches.insert(job->signature, patch);
 			r_new_patches.push_back(patch);
 		}
@@ -203,6 +208,7 @@ Dictionary CassieSurfaceManager::update() {
 			}
 			AsyncPatchJob *job = memnew(AsyncPatchJob);
 			job->signature = sig;
+			job->cycle_edge_ids = cycle;
 			job->boundary = boundary;
 			job->target_edge_length = target_edge_length;
 			WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
@@ -218,6 +224,7 @@ Dictionary CassieSurfaceManager::update() {
 				Ref<CassieSurfacePatch> patch =
 						_patch_from_tri_result(job->tri_result);
 				if (patch.is_valid()) {
+					patch->set_source_cycle_edge_ids(cycle);
 					active_patches.insert(sig, patch);
 					new_patches.push_back(patch);
 				}
@@ -281,6 +288,87 @@ void CassieSurfaceManager::clear() {
 	active_patches.clear();
 }
 
+// Helper: serialize a Vector3 as the upstream {"x","y","z"} dict shape.
+static Dictionary _v3_to_xyz_dict(const Vector3 &p_v) {
+	Dictionary d;
+	d["x"] = double(p_v.x);
+	d["y"] = double(p_v.y);
+	d["z"] = double(p_v.z);
+	return d;
+}
+
+Dictionary CassieSurfaceManager::export_raw_data_dict() const {
+	Dictionary out;
+	// Mirror the upstream Unity export's top-level metadata. sketchSystem=2
+	// (Patch mode) is our pipeline equivalent — automatic structuring +
+	// surface inference is what CassieSurfaceManager does.
+	out["sketchSystem"] = 2;
+	out["sketchModel"] = 0;
+	out["interactionMode"] = 2;
+	out["systemStates"] = Array();
+
+	Array strokes;
+	if (graph.is_valid()) {
+		const int edge_count = graph->get_edge_count();
+		for (int i = 0; i < edge_count; ++i) {
+			Ref<CassieSketchGraphEdge> e = graph->get_edge(i);
+			if (e.is_null()) {
+				continue;
+			}
+			Dictionary s;
+			s["id"] = e->get_id();
+
+			// ctrlPts: minimum-fidelity export — 2-pt line ctrlPts from the
+			// edge endpoints. Schema explicitly allows 2-pt lines.
+			// inputSamples: the polyline samples themselves.
+			Array ctrl;
+			const PackedVector3Array pts = e->get_points();
+			if (pts.size() >= 2) {
+				ctrl.push_back(_v3_to_xyz_dict(pts[0]));
+				ctrl.push_back(_v3_to_xyz_dict(pts[pts.size() - 1]));
+			}
+			s["ctrlPts"] = ctrl;
+
+			Array input_samples;
+			for (int k = 0; k < pts.size(); ++k) {
+				const Vector3 p = pts[k];
+				Array xyz;
+				xyz.push_back(double(p.x));
+				xyz.push_back(double(p.y));
+				xyz.push_back(double(p.z));
+				input_samples.push_back(xyz);
+			}
+			s["inputSamples"] = input_samples;
+
+			s["appliedPositionConstraints"] = Array();
+			s["rejectedPositionConstraints"] = Array();
+			strokes.push_back(s);
+		}
+	}
+	out["allSketchedStrokes"] = strokes;
+
+	Array patches;
+	int patch_id = 0;
+	for (const KeyValue<String, Ref<CassieSurfacePatch>> &kv : active_patches) {
+		if (kv.value.is_null()) {
+			continue;
+		}
+		Dictionary p;
+		p["id"] = patch_id++;
+		p["foundByAlgo"] = true;
+		PackedInt32Array stroke_ids = kv.value->get_source_cycle_edge_ids();
+		Array sids;
+		for (int i = 0; i < stroke_ids.size(); ++i) {
+			sids.push_back(int(stroke_ids[i]));
+		}
+		p["strokesID"] = sids;
+		patches.push_back(p);
+	}
+	out["allCreatedPatches"] = patches;
+
+	return out;
+}
+
 void CassieSurfaceManager::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_graph", "graph"),
 			&CassieSurfaceManager::set_graph);
@@ -294,6 +382,8 @@ void CassieSurfaceManager::_bind_methods() {
 			&CassieSurfaceManager::set_async_triangulation);
 	ClassDB::bind_method(D_METHOD("get_async_triangulation"),
 			&CassieSurfaceManager::get_async_triangulation);
+	ClassDB::bind_method(D_METHOD("export_raw_data_dict"),
+			&CassieSurfaceManager::export_raw_data_dict);
 	ClassDB::bind_method(D_METHOD("update"), &CassieSurfaceManager::update);
 	ClassDB::bind_method(D_METHOD("get_patch_count"),
 			&CassieSurfaceManager::get_patch_count);
