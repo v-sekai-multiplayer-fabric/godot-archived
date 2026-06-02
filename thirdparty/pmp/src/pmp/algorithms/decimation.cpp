@@ -460,8 +460,10 @@ private:
 
 Decimation::Decimation(SurfaceMesh& mesh) : mesh_(mesh)
 {
-    if (!mesh_.is_triangle_mesh())
-        throw InvalidInputException("Input is not a triangle mesh!");
+    if (!mesh_.is_triangle_mesh()) {
+        // -fno-exceptions patch: see thirdparty/pmp/patches/.
+        ::std::abort();
+    }
 
     aspect_ratio_ = 0;
     edge_length_ = 0;

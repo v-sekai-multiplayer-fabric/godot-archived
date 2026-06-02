@@ -128,9 +128,9 @@ Scalar voronoi_area_mixed(const SurfaceMesh& mesh, Vertex v)
 
 Scalar volume(const SurfaceMesh& mesh)
 {
-    if (!mesh.is_triangle_mesh())
-    {
-        throw InvalidInputException("Input is not a triangle mesh!");
+    if (!mesh.is_triangle_mesh()) {
+        // -fno-exceptions patch: see thirdparty/pmp/patches/.
+        ::std::abort();
     }
 
     Scalar volume(0);

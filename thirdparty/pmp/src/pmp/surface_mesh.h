@@ -6,6 +6,7 @@
 
 #include <vector>
 #include <filesystem>
+#include <cstdlib>  // -fno-exceptions patch: std::abort
 
 #include "pmp/types.h"
 #include "pmp/properties.h"
@@ -1901,7 +1902,8 @@ public:
         {
             auto what =
                 "SurfaceMesh: cannot allocate vertex, max. index reached";
-            throw AllocationException(what);
+            // -fno-exceptions patch: see thirdparty/pmp/patches/.
+            (void)what; ::std::abort();
         }
         vprops_.push_back();
         return Vertex(static_cast<IndexType>(vertices_size()) - 1);
@@ -1914,7 +1916,8 @@ public:
         if (halfedges_size() == PMP_MAX_INDEX - 1)
         {
             auto what = "SurfaceMesh: cannot allocate edge, max. index reached";
-            throw AllocationException(what);
+            // -fno-exceptions patch: see thirdparty/pmp/patches/.
+            (void)what; ::std::abort();
         }
 
         eprops_.push_back();
@@ -1938,7 +1941,8 @@ public:
         if (halfedges_size() == PMP_MAX_INDEX - 1)
         {
             auto what = "SurfaceMesh: cannot allocate edge, max. index reached";
-            throw AllocationException(what);
+            // -fno-exceptions patch: see thirdparty/pmp/patches/.
+            (void)what; ::std::abort();
         }
 
         eprops_.push_back();
@@ -1961,7 +1965,8 @@ public:
         if (faces_size() == PMP_MAX_INDEX - 1)
         {
             auto what = "SurfaceMesh: cannot allocate face, max. index reached";
-            throw AllocationException(what);
+            // -fno-exceptions patch: see thirdparty/pmp/patches/.
+            (void)what; ::std::abort();
         }
 
         fprops_.push_back();

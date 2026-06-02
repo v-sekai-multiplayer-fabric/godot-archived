@@ -13,14 +13,16 @@ DenseMatrix cholesky_solve(const SparseMatrix& A, const DenseMatrix& b)
     {
         auto what =
             std::string{__func__} + ": Failed to factorize linear system.";
-        throw SolverException(what);
+        // -fno-exceptions patch: see thirdparty/pmp/patches/.
+        (void)what; ::std::abort();
     }
 
     const DenseMatrix x = solver.solve(b);
     if (solver.info() != Eigen::Success)
     {
         auto what = std::string{__func__} + ": Failed to solve linear system.";
-        throw SolverException(what);
+        // -fno-exceptions patch: see thirdparty/pmp/patches/.
+        (void)what; ::std::abort();
     }
 
     return x;
@@ -85,7 +87,8 @@ DenseMatrix cholesky_solve(const SparseMatrix& A, const DenseMatrix& B,
     {
         auto what =
             std::string{__func__} + ": Failed to factorize linear system.";
-        throw SolverException(what);
+        // -fno-exceptions patch: see thirdparty/pmp/patches/.
+        (void)what; ::std::abort();
     }
 
     // solve system
@@ -93,7 +96,8 @@ DenseMatrix cholesky_solve(const SparseMatrix& A, const DenseMatrix& B,
     if (solver.info() != Eigen::Success)
     {
         auto what = std::string{__func__} + ": Failed to solve linear system.";
-        throw SolverException(what);
+        // -fno-exceptions patch: see thirdparty/pmp/patches/.
+        (void)what; ::std::abort();
     }
 
     // build full-size result vector from solver result (X) and constraints (C)

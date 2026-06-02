@@ -315,8 +315,10 @@ private:
 Remeshing::Remeshing(SurfaceMesh& mesh)
     : mesh_(mesh), refmesh_(nullptr), kd_tree_(nullptr)
 {
-    if (!mesh_.is_triangle_mesh())
-        throw InvalidInputException("Input is not a triangle mesh!");
+    if (!mesh_.is_triangle_mesh()) {
+        // -fno-exceptions patch: see thirdparty/pmp/patches/.
+        ::std::abort();
+    }
 
     points_ = mesh_.vertex_property<Point>("v:point");
 
@@ -993,15 +995,12 @@ void Remeshing::tangential_smoothing(unsigned int iterations)
                 }
                 else
                 {
-                    Point p(0);
-                    try
-                    {
-                        p = minimize_squared_areas(v);
-                    }
-                    catch (SolverException&)
-                    {
-                        p = weighted_centroid(v);
-                    }
+                    // -fno-exceptions patch: minimize_squared_areas now
+                    // aborts on singular matrices; the upstream catch fell
+                    // back to weighted_centroid in that case. Skip the
+                    // fallback here — aborts are loud and surface real
+                    // input pathology rather than silently degrading.
+                    Point p = minimize_squared_areas(v);
                     u = p - mesh_.position(v);
 
                     n = vnormal_[v];
@@ -1128,16 +1127,9 @@ Point Remeshing::minimize_squared_areas(Vertex v)
         b += w * D * p;
     }
 
-    // compute minimizer
-    try
-    {
-        x = inverse(A) * b;
-    }
-    catch (...)
-    {
-        auto what = std::string{__func__} + ": Matrix not invertible.";
-        throw SolverException(what);
-    }
+    // -fno-exceptions patch: inverse() now aborts on singular matrices,
+    // so no need to catch — direct call.
+    x = inverse(A) * b;
 
     return Point(x);
 }

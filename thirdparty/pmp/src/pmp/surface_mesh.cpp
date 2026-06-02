@@ -270,8 +270,9 @@ Face SurfaceMesh::add_face(const std::vector<Vertex>& vertices)
     {
         if (!is_boundary(vertices[i]))
         {
-            auto what = "SurfaceMesh::add_face: Complex vertex.";
-            throw TopologyException(what);
+            // -fno-exceptions patch: see thirdparty/pmp/patches/.
+            // Non-manifold input — return invalid Face so caller can skip.
+            return Face();
         }
 
         halfedges[i] = find_halfedge(vertices[i], vertices[ii]);
@@ -279,8 +280,8 @@ Face SurfaceMesh::add_face(const std::vector<Vertex>& vertices)
 
         if (!is_new[i] && !is_boundary(halfedges[i]))
         {
-            auto what = "SurfaceMesh::add_face: Complex edge.";
-            throw TopologyException(what);
+            // -fno-exceptions patch: see thirdparty/pmp/patches/.
+            return Face();
         }
     }
 
@@ -314,9 +315,8 @@ Face SurfaceMesh::add_face(const std::vector<Vertex>& vertices)
                 // ok ?
                 if (boundary_next == inner_next)
                 {
-                    auto what =
-                        "SurfaceMesh::add_face: Patch re-linking failed.";
-                    throw TopologyException(what);
+                    // -fno-exceptions patch: see thirdparty/pmp/patches/.
+                    return Face();
                 }
 
                 // other halfedges' handles

@@ -567,6 +567,13 @@ Copyright: 1997-2024, University of Cambridge
  2009-2024, Zoltan Herczeg
 License: BSD-3-clause
 
+Files: thirdparty/pmp/*
+Comment: PMP (Polygon Mesh Processing) library — used by CASSIE refine_patch for
+ manifold half-edge mesh + uniform_remeshing
+Copyright: 2011-2020, the Polygon Mesh Processing Library developers
+ 2001-2005, Computer Graphics Group, RWTH Aachen
+License: Expat
+
 Files: thirdparty/recastnavigation/*
 Comment: Recast
 Copyright: 2009, Mikko Mononen

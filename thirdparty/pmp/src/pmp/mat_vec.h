@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cassert>
+#include <cstdlib>  // -fno-exceptions patch: std::abort
 
 #include <array>
 #include <iostream>
@@ -967,7 +968,8 @@ Mat3<Scalar> inverse(const Mat3<Scalar>& m)
     const Scalar det = determinant(m);
     if (fabs(det) < 1.0e-10 || std::isnan(det))
     {
-        throw SolverException("3x3 matrix not invertible");
+        // -fno-exceptions patch: see thirdparty/pmp/patches/.
+        ::std::abort();
     }
 
     Mat3<Scalar> inv;

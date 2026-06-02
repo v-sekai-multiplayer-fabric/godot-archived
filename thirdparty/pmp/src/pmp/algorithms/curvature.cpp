@@ -437,7 +437,8 @@ void curvature(SurfaceMesh& mesh, Curvature c, int smoothing_steps,
             break;
         }
         default:
-            throw InvalidInputException("Unknown Curvature type");
+            // -fno-exceptions patch: see thirdparty/pmp/patches/.
+            ::std::abort();
     }
 }
 

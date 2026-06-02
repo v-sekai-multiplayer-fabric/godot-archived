@@ -54,8 +54,8 @@ void Triangulation::triangulate(Face f)
     {
         if (!mesh_.is_manifold(mesh_.to_vertex(h)))
         {
-            auto what = std::string{__func__} + ": Non-manifold polygon";
-            throw InvalidInputException(what);
+            // -fno-exceptions patch: see thirdparty/pmp/patches/.
+            ::std::abort();
         }
 
         halfedges_.emplace_back(h);
