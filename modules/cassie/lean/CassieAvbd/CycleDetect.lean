@@ -11,12 +11,18 @@ heavy part and will land in a follow-up). The cycle walk runs the same
 angular CCW pick we ship in C++, against a `Graph` value built up here.
 
 For rotation interpolation in the walking-normal parallel transport
-(future work), reuse Godot's `Quaternion.spherical_cubic_interpolate`
-(NOT plain slerp — spherical_cubic_interpolate is cubic through four
-control quaternions, the correct primitive). For translations use
-`Vector3.cubic_interpolate` (Catmull-Rom cubic). A "6 axes + 1
-original star" rotation encoding has also been mentioned; sourcing it
-when the parallel-transport step lands.
+(future work):
+ - Slerp-style interp: Godot's `Quaternion.spherical_cubic_interpolate`
+   (NOT plain slerp — cubic through four control quaternions).
+ - Translation interp: `Vector3.cubic_interpolate` (Catmull-Rom cubic).
+ - For computing the actual rotation that takes "frame at node A" to
+   "frame at node B", reuse the 7-point star encoding from
+   `many_bone_ik` (E:\many_bone_ik/src/ik_effector_3d.cpp
+   IKEffector3D::update_effector_tip_headings): 1 origin offset +
+   ±X/±Y/±Z = 6 axis tips with optional per-axis priority weights.
+   Solved via QCP (Quaternion Characteristic Polynomial) for the best
+   rigid rotation between two stars — more robust than axis-angle
+   when the two frames are close to anti-parallel.
 -/
 
 namespace CassieAvbd.CycleDetect
