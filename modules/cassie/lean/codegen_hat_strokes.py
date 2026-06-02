@@ -115,15 +115,136 @@ def lean_v3(p):
     return f"({lean_float(p[0])}, {lean_float(p[1])}, {lean_float(p[2])})"
 
 
-def emit_mode(mode_name, mode_fn, mode_desc, patches, strokes, suffix=""):
+def common_plane_x_values(strokes, mirror_origins):
+    # Mirror plane is "X = constant" in world; find which X-coords recur
+    # across mirror-mode stroke endpoints. Those repeats are the X
+    # positions where the user parked the mirror at different points in
+    # the session.
+    counts = {}
+    for s in strokes:
+        if int(s["id"]) not in mirror_origins: continue
+        cp = s.get("ctrlPts", [])
+        if not cp: continue
+        for q in (cp[0], cp[-1]):
+            x = round(q["x"], 4)
+            counts[x] = counts.get(x, 0) + 1
+    return [x for x, c in counts.items() if c >= 2]
+
+
+def per_stroke_mirror_plane(stroke_ctrl_pts, plane_x_values):
+    # CASSIE's hat session used vertical mirror planes (normal = world
+    # X axis) parked at one of a few X-coordinates the user picked. A
+    # stroke drawn under mirror mode has at least one endpoint on the
+    # active plane. Pick the X value from the recurring set that matches
+    # one of this stroke's endpoint X coords.
+    cp = stroke_ctrl_pts
+    if not cp: return None
+    eps = 1e-3
+    a_x = cp[0]["x"]; b_x = cp[-1]["x"]
+    for px in plane_x_values:
+        if abs(a_x - px) < eps or abs(b_x - px) < eps:
+            return ((px, 0.0, 0.0), (1.0, 0.0, 0.0))
+    return None
+
+
+def derive_mirror_plane(strokes, patches):
+    # The mirror plane is data-derivable: any stroke drawn while mirror
+    # was on must have its endpoints exactly on the plane (otherwise the
+    # original + twin can't close into the lens-shaped patches that
+    # reference both). Fit a plane through the endpoints of mirror-mode
+    # strokes using SVD; the smallest singular value's column is the
+    # normal, the mean point is on the plane.
+    #
+    # Mirror-mode strokes = those whose id appears paired with a "ghost"
+    # twin id in `allCreatedPatches.strokesID` but that twin id is NOT in
+    # `allSketchedStrokes` (the runtime drew the twin but didn't persist
+    # it).
+    drawn = {int(s["id"]) for s in strokes}
+    ref = set()
+    for p in patches:
+        sid = p.get("strokesID", [])
+        if not isinstance(sid, list): sid = [sid]
+        for s in sid: ref.add(int(s))
+    ghost_ids = ref - drawn
+    # Originals whose twin is a ghost: id N drawn, id N+1 ghost.
+    mirror_origins = [N for N in drawn if (N + 1) in ghost_ids]
+    if not mirror_origins:
+        return None, None, set()
+    # Endpoints from mirror-mode strokes. Some endpoints are ON the
+    # mirror plane (the stroke crosses the plane there); others are OFF.
+    # The ON-plane endpoints repeat across strokes (since many strokes
+    # start/end at the same anchor on the plane). Cluster by exact value
+    # — points repeated 3+ times across distinct strokes are the
+    # on-plane anchors; fit through those.
+    counts = {}
+    for s in strokes:
+        if int(s["id"]) not in mirror_origins: continue
+        cp = s.get("ctrlPts", [])
+        if not cp: continue
+        for q in (cp[0], cp[-1]):
+            key = (round(q["x"], 4), round(q["y"], 4), round(q["z"], 4))
+            counts[key] = counts.get(key, 0) + 1
+    anchors = [p for p, c in counts.items() if c >= 2]
+    if not anchors:
+        return None, None, set()
+    import numpy as np
+    pts = np.array(anchors)
+    centroid = pts.mean(axis=0)
+    _U, S, Vt = np.linalg.svd(pts - centroid)
+    # With anchors collinear on the plane, SVD's last basis vector is
+    # ambiguous (any direction perpendicular to the line works). Choose
+    # the world axis most-perpendicular to the line — gives the natural
+    # vertical mirror plane for a Y-up scene.
+    if len(anchors) >= 3 and S[1] > 1e-6:
+        normal = Vt[-1]
+    else:
+        # Anchors form a line. Take its direction, then pick the world
+        # axis with smallest projection along it as the normal proxy.
+        direction = Vt[0]
+        cand = [(1,0,0), (0,1,0), (0,0,1)]
+        normal = min(cand, key=lambda a: abs(a[0]*direction[0] +
+                                              a[1]*direction[1] +
+                                              a[2]*direction[2]))
+        normal = np.array(normal, dtype=float)
+    if normal[0] < 0: normal = -normal
+    return tuple(centroid), tuple(normal), set(mirror_origins)
+
+
+def reflect_across(p, origin, normal):
+    rel = (p[0]-origin[0], p[1]-origin[1], p[2]-origin[2])
+    d = rel[0]*normal[0] + rel[1]*normal[1] + rel[2]*normal[2]
+    return (p[0] - 2*d*normal[0],
+            p[1] - 2*d*normal[1],
+            p[2] - 2*d*normal[2])
+
+
+def emit_mode(mode_name, mode_fn, mode_desc, patches, strokes,
+              mirror_data, suffix=""):
+    plane_xs, mirror_origins = mirror_data
     poly_lines = []
     stroke_ids = []
+    MIRROR_ID_OFFSET = 1
+    mirror_added = 0
+    skipped = 0
     for s in strokes:
         poly = mode_fn(s.get("ctrlPts", []))
         if len(poly) < 2:
             continue
+        sid = int(s.get("id", -1))
         poly_lines.append(poly)
-        stroke_ids.append(int(s.get("id", -1)))
+        stroke_ids.append(sid)
+        if sid in mirror_origins:
+            plane = per_stroke_mirror_plane(s.get("ctrlPts", []), plane_xs)
+            if plane is None:
+                skipped += 1
+                continue
+            origin, normal = plane
+            twin = [reflect_across(p, origin, normal) for p in poly]
+            poly_lines.append(twin)
+            stroke_ids.append(sid + MIRROR_ID_OFFSET)
+            mirror_added += 1
+    print(f"    +{mirror_added} mirror twins (per-stroke anchor) "
+          f"+ {skipped} skipped (no anchor match)")
 
     patch_sids = [sorted(int(x) for x in p.get("strokesID", [])) for p in patches]
 
@@ -177,24 +298,38 @@ def main():
     data = json.loads(HAT.read_text())
     strokes = data["allSketchedStrokes"]
     patches = data["allCreatedPatches"]
-    print(f"hat: {len(strokes)} strokes / {len(patches)} patches; emitting modes:")
-    # No suffix for the spp=8 default (back-compat with existing imports)
+    # Find originals whose twin is referenced by a patch but absent
+    # from allSketchedStrokes (raw_data drops runtime-drawn mirrors).
+    drawn = {int(s["id"]) for s in strokes}
+    ref = set()
+    for p in patches:
+        sid = p.get("strokesID", [])
+        if not isinstance(sid, list): sid = [sid]
+        for s in sid: ref.add(int(s))
+    ghost = ref - drawn
+    mirror_origins = {N for N in drawn if (N + 1) in ghost}
+    plane_xs = common_plane_x_values(strokes, mirror_origins)
+    print(f"hat: {len(strokes)} strokes / {len(patches)} patches")
+    print(f"  {len(mirror_origins)} originals need a twin")
+    print(f"  mirror plane X-values (vertical planes through these X): {plane_xs}")
+    print("emitting modes:")
+    mirror_data = (plane_xs, mirror_origins)
     emit_mode("spp=8",
               lambda c: flatten_ctrl_pts(c, 8),
               "fixed 8 samples per Bézier segment",
-              patches, strokes, suffix="")
+              patches, strokes, mirror_data, suffix="")
     emit_mode("spp=16",
               lambda c: flatten_ctrl_pts(c, 16),
               "fixed 16 samples per Bézier segment",
-              patches, strokes, suffix="T16")
+              patches, strokes, mirror_data, suffix="T16")
     emit_mode("tess(6,1°)",
               lambda c: adaptive_tess(c, 6, 1.0),
               "adaptive tessellation, stages=6, tol=1.0°",
-              patches, strokes, suffix="T6")
+              patches, strokes, mirror_data, suffix="T6")
     emit_mode("tess(7,0.5°)",
               lambda c: adaptive_tess(c, 7, 0.5),
               "adaptive tessellation, stages=7, tol=0.5°",
-              patches, strokes, suffix="T7")
+              patches, strokes, mirror_data, suffix="T7")
 
 
 if __name__ == "__main__":
