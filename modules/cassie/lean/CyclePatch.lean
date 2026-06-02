@@ -194,12 +194,12 @@ def cycleStrokeIds (strokeIds : Array Nat) (g : Graph)
         seen := seen.push sid
   return seen.qsort (· < ·)
 
-/-- Worker mode: process a single cycle in a given fixture mode, print
+/-- Worker mode: process a single cycle in (mode, prox), print
     `ok n v t sid0,sid1,...` or `none sid0,sid1,...` on stdout. Driver
     invokes this via subprocess so a CDT2d abort isolates to one cycle. -/
-def runOneCycle (idx : Nat) (mode : String) : IO Unit := do
+def runOneCycle (idx : Nat) (mode : String) (prox : Float) : IO Unit := do
   let (strokes, strokeIds) := modeData mode
-  let g := buildArrangement strokes 0.0017 0.0017
+  let g := buildArrangement strokes prox prox
   let cs := cyclesUnion g
   if idx >= cs.size then
     IO.println "missing"
@@ -231,12 +231,13 @@ structure ModeStats where
 /-- Drive one fixture mode: build arrangement, find cycles, spawn one
     worker per cycle. Accumulates unique patch stroke-id sets into the
     cross-mode union and returns per-mode counts. -/
-def runMode (mode : String) (exe : String)
+def runMode (mode : String) (proxNum proxDen : Nat) (exe : String)
     (union : Array (Array Nat)) :
     IO (ModeStats × Array (Array Nat)) := do
-  IO.eprintln s!"=== mode {mode} (prox=0.0017) ==="
+  let prox : Float := proxNum.toFloat / proxDen.toFloat
+  IO.eprintln s!"=== mode {mode} prox={proxNum}/{proxDen} ({prox}) ==="
   let (strokes, strokeIds) := modeData mode
-  let g := buildArrangement strokes 0.0017 0.0017
+  let g := buildArrangement strokes prox prox
   IO.eprintln s!"  nodes={g.nodes.size} edges={g.edges.size}"
   let cs := cyclesUnion g
   IO.eprintln s!"  cycles found: {cs.size}"
@@ -268,7 +269,9 @@ def runMode (mode : String) (exe : String)
     -- Spawn ourselves to isolate the CDT2d abort path per cycle.
     let out ← IO.Process.output {
       cmd := exe,
-      args := #[s!"--cycle={i}", s!"--mode={mode}"], stdin := .null }
+      args := #[s!"--cycle={i}", s!"--mode={mode}",
+                s!"--prox={proxNum}/{proxDen}"],
+      stdin := .null }
     if out.exitCode ≠ 0 then
       skipped := skipped + 1
       continue
@@ -299,10 +302,16 @@ def driverMain : IO Unit := do
   let exe := (← IO.appPath).toString
   let mut union : Array (Array Nat) := #[]
   let mut allStats : Array ModeStats := #[]
+  -- Same prox sweep CycleSweep uses, as exact (num, den) rationals to
+  -- avoid Float-roundtrip drift on the CLI. Cross-mode × cross-prox
+  -- union is the grand patch set.
+  let proxes : List (Nat × Nat) :=
+    [(6, 10000), (1, 1000), (14, 10000), (17, 10000), (2, 1000), (25, 10000)]
   for mode in ["8", "16", "6"] do
-    let (stats, u) ← runMode mode exe union
-    union := u
-    allStats := allStats.push stats
+    for (proxNum, proxDen) in proxes do
+      let (stats, u) ← runMode mode proxNum proxDen exe union
+      union := u
+      allStats := allStats.push stats
   -- Compare against upstream's hatPatches set (same across modes, derived
   -- from the same source JSON), counting exact matches.
   let upstream := CassieAvbd.CycleDetect.Fixtures.hatPatches
@@ -323,11 +332,21 @@ def driverMain : IO Unit := do
 def main (args : List String) : IO Unit := do
   let mut cycleIdx : Option Nat := none
   let mut mode : String := "8"
+  let mut prox : Float := 0.0017
   for a in args do
     if a.startsWith "--cycle=" then
       cycleIdx := some ((a.drop 8).toString).toNat!
     else if a.startsWith "--mode=" then
       mode := (a.drop 7).toString
+    else if a.startsWith "--prox=" then
+      -- Rational: `--prox=num/den` (e.g. `17/10000` = 0.0017). Lets us
+      -- pass arbitrary-precision values through the CLI without leaning
+      -- on a String→Float that the stdlib doesn't ship.
+      let body := (a.drop 7).toString
+      match body.splitOn "/" with
+      | [n, d] => prox := n.toNat!.toFloat / d.toNat!.toFloat
+      | [n]    => prox := n.toNat!.toFloat
+      | _      => prox := 0.0017
   match cycleIdx with
-  | some i => runOneCycle i mode
+  | some i => runOneCycle i mode prox
   | none => driverMain
