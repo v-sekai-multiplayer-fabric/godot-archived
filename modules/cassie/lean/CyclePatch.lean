@@ -167,11 +167,15 @@ structure Patch where
   tris     : Nat
 deriving Repr
 
-/-- Triangulate one cycle. `none` when no patch comes out — too-small
-    boundary, XZ-degenerate projection, or CDT2d produced no interior
-    triangles. These are expected outcomes, not errors. -/
-def patchOne (g : Graph) (cycle : Array EdgeId) :
-    IO (Option Patch) := do
+structure PatchMesh where
+  boundary : Nat
+  positions : FloatArray   -- flat xyz xyz ...
+  faces : Array UInt32     -- flat a b c a b c ...
+
+/-- Triangulate one cycle and keep the full mesh. `none` when no patch
+    comes out (too-small / XZ-degenerate / CDT2d empty). -/
+def patchOneMesh (g : Graph) (cycle : Array EdgeId) :
+    IO (Option PatchMesh) := do
   let bd ← cycleBoundary g cycle
   let n := bd.size / 3
   if n < 4 then return none
@@ -184,11 +188,29 @@ def patchOne (g : Graph) (cycle : Array EdgeId) :
     delaunayFree dh
     return none
   let posOut := FloatArray.mk (Array.replicate (nv.toNat * 3) 0.0)
-  let _pos ← CassieGeogram.getPositions dh posOut
+  let pos ← CassieGeogram.getPositions dh posOut
   let triOut := ByteArray.mk (Array.replicate (nt.toNat * 3 * 4) (0 : UInt8))
-  let _tris ← CassieGeogram.getTriangles dh triOut
+  let tris ← CassieGeogram.getTriangles dh triOut
   delaunayFree dh
-  return some { boundary := n, verts := nv.toNat, tris := nt.toNat }
+  -- Unpack little-endian uint32 face indices.
+  let mut faces : Array UInt32 := #[]
+  for i in [:nt.toNat * 3] do
+    let b0 := tris[4*i + 0]!.toUInt32
+    let b1 := tris[4*i + 1]!.toUInt32
+    let b2 := tris[4*i + 2]!.toUInt32
+    let b3 := tris[4*i + 3]!.toUInt32
+    faces := faces.push (b0 ||| (b1 <<< 8) ||| (b2 <<< 16) ||| (b3 <<< 24))
+  return some { boundary := n, positions := pos, faces := faces }
+
+def patchOne (g : Graph) (cycle : Array EdgeId) :
+    IO (Option Patch) := do
+  match (← patchOneMesh g cycle) with
+  | none => return none
+  | some m =>
+    return some {
+      boundary := m.boundary,
+      verts := m.positions.size / 3,
+      tris := m.faces.size / 3 }
 
 /-- Resolve mode name to (strokes, strokeIds). Modes mirror the
     fixtures we have generated for the hat: spp=8 (default), spp=16,
@@ -215,10 +237,29 @@ def cycleStrokeIds (strokeIds : Array Nat) (g : Graph)
         seen := seen.push sid
   return seen.qsort (· < ·)
 
-/-- Worker mode: process a single cycle in (mode, prox), print
-    `ok n v t sid0,sid1,...` or `none sid0,sid1,...` on stdout. Driver
-    invokes this via subprocess so a CDT2d abort isolates to one cycle. -/
-def runOneCycle (idx : Nat) (mode : String) (prox : Float) : IO Unit := do
+/-- Serialize one patch mesh to JSON matching the C++ side's
+    `_dump_our_patches_json` shape: `{verts: [[x,y,z], ...], faces:
+    [a,b,c, ...]}`. Same Blender importer works on both pipelines. -/
+def patchToJson (m : PatchMesh) (_sids : Array Nat) : String := Id.run do
+  let mut s := "{\"verts\":["
+  let nv := m.positions.size / 3
+  for v in [:nv] do
+    if v > 0 then s := s ++ ","
+    let x := m.positions[3*v]!
+    let y := m.positions[3*v + 1]!
+    let z := m.positions[3*v + 2]!
+    s := s ++ s!"[{x},{y},{z}]"
+  s := s ++ "],\"faces\":["
+  for i in [:m.faces.size] do
+    if i > 0 then s := s ++ ","
+    s := s ++ toString m.faces[i]!.toNat
+  s := s ++ "]}"
+  return s
+
+/-- Worker: process a single cycle. When `outPath` is `some p`, writes
+    a one-patch JSON to that file *and* prints status on stdout. -/
+def runOneCycle (idx : Nat) (mode : String) (prox : Float)
+    (outPath : Option String) : IO Unit := do
   let (strokes, strokeIds) := modeData mode
   let g := buildArrangement strokes prox prox
   let cs := cyclesUnion g
@@ -228,9 +269,12 @@ def runOneCycle (idx : Nat) (mode : String) (prox : Float) : IO Unit := do
   let c := cs[idx]!
   let sids := cycleStrokeIds strokeIds g c
   let sidStr := ",".intercalate (sids.toList.map toString)
-  match (← patchOne g c) with
+  match (← patchOneMesh g c) with
   | none => IO.println s!"none {sidStr}"
-  | some p => IO.println s!"ok {p.boundary} {p.verts} {p.tris} {sidStr}"
+  | some m =>
+    if let some p := outPath then
+      IO.FS.writeFile p (patchToJson m sids)
+    IO.println s!"ok {m.boundary} {m.positions.size / 3} {m.faces.size / 3} {sidStr}"
 
 /-- Parse "sid0,sid1,..." back into an Array Nat. Empty string → #[]. -/
 def parseSidList (s : String) : Array Nat := Id.run do
@@ -319,7 +363,38 @@ def runMode (mode : String) (proxQ : Nat) (exe : String)
       noPatch := tooSmall, skipped, totalTris }
   return (stats, u)
 
+/-- Single-mode, single-prox driver that aggregates worker JSON files
+    into one Blender-importable artifact. Matches the C++ side's
+    `_dump_our_patches_json` shape: `{"label":..., "patches":[{verts,
+    faces, sids}, ...]}`. -/
+def dumpDriver (mode : String) (proxQ : Nat) (outPath : String) : IO Unit := do
+  let exe := (← IO.appPath).toString
+  let prox := Q64.toFloat proxQ
+  let (strokes, _strokeIds) := modeData mode
+  let g := buildArrangement strokes prox prox
+  let cs := cyclesUnion g
+  let tmpDir := outPath ++ ".parts"
+  IO.FS.createDirAll tmpDir
+  IO.eprintln s!"[dump] mode={mode} prox={prox} cycles={cs.size}"
+  IO.eprintln s!"[dump] aggregating into {outPath}"
+  let mut kept : Array String := #[]
+  for i in [:cs.size] do
+    let part := s!"{tmpDir}/p{i}.json"
+    let out ← IO.Process.output {
+      cmd := exe,
+      args := #[s!"--cycle={i}", s!"--mode={mode}",
+                s!"--prox-q={proxQ}", s!"--out={part}"], stdin := .null }
+    if out.exitCode = 0 ∧ (← System.FilePath.pathExists part) then
+      kept := kept.push (← IO.FS.readFile part)
+  let body := ",".intercalate kept.toList
+  IO.FS.writeFile outPath
+    s!"\{\"label\":\"lean-cycle_patch mode={mode} prox={prox}\",\"patches\":[{body}]}"
+  IO.eprintln s!"[dump] wrote {kept.size} patches"
+
 def driverMain : IO Unit := do
+  if let some out ← IO.getEnv "CASSIE_DUMP_PATCHES_JSON" then
+    dumpDriver "8" (Q64.ofRat 17 10000) out
+    return
   let exe := (← IO.appPath).toString
   let mut union : Array (Array Nat) := #[]
   let mut allStats : Array ModeStats := #[]
@@ -372,5 +447,9 @@ def main (args : List String) : IO Unit := do
       let q := (a.drop 9).toString.toNat!
       prox := q.toFloat / Q64.scale.toFloat
   match cycleIdx with
-  | some i => runOneCycle i mode prox
+  | some i =>
+    let mut outPath : Option String := none
+    for a in args do
+      if a.startsWith "--out=" then outPath := some (a.drop 6).toString
+    runOneCycle i mode prox outPath
   | none => driverMain
