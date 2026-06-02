@@ -10,17 +10,26 @@
 /* the boundary samples; constrained-edge support lands in a follow-up.    */
 /**************************************************************************/
 
-// NOTE: geogram includes intentionally absent — we use fan-triangulation
-// here while debugging the geogram static-init crash. See build_geogram
-// _static.sh notes.
+#include <geogram/basic/common.h>
+#include <geogram/delaunay/delaunay.h>
 
 #include <lean/lean.h>
 
+#include <atomic>
 #include <cstring>
 #include <cstdint>
 #include <vector>
 
 namespace {
+
+std::atomic_bool geogram_initialized{false};
+
+void ensure_init() {
+	bool expected = false;
+	if (geogram_initialized.compare_exchange_strong(expected, true)) {
+		GEO::initialize();
+	}
+}
 
 struct DelaunayResult {
 	std::vector<double> verts; // flat x,y,z (z = 0 for our 2D path)
@@ -39,38 +48,35 @@ LEAN_EXPORT lean_obj_res cassie_geogram_delaunay_from_boundary(
 		size_t n_pts, lean_obj_arg positions, double target_edge_length,
 		lean_obj_arg /*world*/) {
 	(void)target_edge_length;
-	// MVP fan-triangulation around the centroid — bypasses geogram's
-	// global-ctor crash on static link while still exercising the
-	// "boundary → mesh → smooth" path end to end. The geogram delaunay
-	// entry lands once the static-init crash is sorted (see notes in
-	// build_geogram_static.sh).
+	ensure_init();
 	auto *res = new DelaunayResult();
 	if (n_pts >= 3) {
 		const double *src = lean_float_array_cptr(positions);
-		// Vertices: boundary samples + 1 centroid
-		res->verts.reserve(3 * (n_pts + 1));
-		double cx = 0, cy = 0, cz = 0;
+		// Geogram 2D Delaunay takes XY pairs; the boundary comes in as
+		// flat XYZ, so strip Y (CASSIE's "up") into a temporary buffer.
+		std::vector<double> xy(2 * n_pts);
 		for (size_t i = 0; i < n_pts; ++i) {
-			res->verts.push_back(src[3 * i + 0]);
-			res->verts.push_back(src[3 * i + 1]);
-			res->verts.push_back(src[3 * i + 2]);
-			cx += src[3 * i + 0];
-			cy += src[3 * i + 1];
-			cz += src[3 * i + 2];
+			xy[2 * i + 0] = src[3 * i + 0];
+			xy[2 * i + 1] = src[3 * i + 2];
 		}
-		cx /= double(n_pts); cy /= double(n_pts); cz /= double(n_pts);
-		res->verts.push_back(cx);
-		res->verts.push_back(cy);
-		res->verts.push_back(cz);
-		const uint32_t centroid_idx = static_cast<uint32_t>(n_pts);
-		// Triangles: fan around centroid.
-		res->tris.reserve(3 * n_pts);
-		for (size_t i = 0; i < n_pts; ++i) {
-			const uint32_t a = static_cast<uint32_t>(i);
-			const uint32_t b = static_cast<uint32_t>((i + 1) % n_pts);
-			res->tris.push_back(a);
-			res->tris.push_back(b);
-			res->tris.push_back(centroid_idx);
+		auto del = GEO::Delaunay::create(2, "BDEL2d");
+		if (del != nullptr) {
+			del->set_vertices(static_cast<GEO::index_t>(n_pts), xy.data());
+			const auto nb_v = del->nb_vertices();
+			const auto nb_c = del->nb_cells();
+			res->verts.resize(3 * nb_v);
+			for (GEO::index_t i = 0; i < nb_v; ++i) {
+				const double *p = del->vertex_ptr(i);
+				res->verts[3 * i + 0] = p[0];
+				res->verts[3 * i + 1] = (i < n_pts) ? src[3 * i + 1] : 0.0;
+				res->verts[3 * i + 2] = p[1];
+			}
+			res->tris.reserve(3 * nb_c);
+			for (GEO::index_t c = 0; c < nb_c; ++c) {
+				res->tris.push_back(static_cast<uint32_t>(del->cell_vertex(c, 0)));
+				res->tris.push_back(static_cast<uint32_t>(del->cell_vertex(c, 1)));
+				res->tris.push_back(static_cast<uint32_t>(del->cell_vertex(c, 2)));
+			}
 		}
 	}
 	lean_dec_ref(positions);

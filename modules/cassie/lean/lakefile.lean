@@ -84,6 +84,7 @@ lean_exe «surface_fair» where
   moreLinkArgs := #[
     "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/pmp_static/libcassie_pmp.a",
     "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/geogram_static/libcassie_geogram_ffi.a",
+    "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/geogram_static/libcassie_geogram_half.a",
     "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libstdc++.a",
     "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc.a",
     "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc_eh.a",
