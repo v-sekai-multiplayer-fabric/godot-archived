@@ -20,6 +20,7 @@
 
 #include "core/io/file_access.h"
 #include "core/io/json.h"
+#include <cfloat>
 #include "core/math/vector3.h"
 #include "core/os/os.h"
 #include "core/os/time.h"
@@ -890,6 +891,160 @@ TEST_CASE_PENDING("[Cassie][PipelineBench] Ground-truth diff: hat / flower / vin
 	_ground_truth_diff("hat", "hat.json");
 	_ground_truth_diff("flower", "flower.json");
 	_ground_truth_diff("vintage_car", "vintage_car.json");
+}
+
+// ── Quantitative invariants on the assembled sketch process ──────────────
+//
+// End-to-end pipeline run on each raw_data fixture: load strokes → build
+// graph → find_cycles → triangulate each cycle. Reports per-patch
+// triangle count + surface area + bounding-box extent + edge-length
+// stats, plus aggregates across all patches. Tells us at a glance
+// whether patches are dimensionally sensible (no zero-area degenerates,
+// no edge-length blowups) without needing a visual check.
+
+struct PatchInvariants {
+	int triangles = 0;
+	double area = 0.0;
+	Vector3 aabb_min = Vector3(FLT_MAX, FLT_MAX, FLT_MAX);
+	Vector3 aabb_max = Vector3(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+	double edge_len_min = 1e30;
+	double edge_len_max = 0.0;
+	double edge_len_sum = 0.0;
+	int edge_count = 0;
+};
+
+static PatchInvariants _measure_patch(const PackedVector3Array &p_verts,
+		const PackedInt32Array &p_faces) {
+	PatchInvariants inv;
+	inv.triangles = int(p_faces.size() / 3);
+	for (int t = 0; t < inv.triangles; ++t) {
+		const Vector3 p0 = p_verts[p_faces[t * 3 + 0]];
+		const Vector3 p1 = p_verts[p_faces[t * 3 + 1]];
+		const Vector3 p2 = p_verts[p_faces[t * 3 + 2]];
+		const Vector3 cross = (p1 - p0).cross(p2 - p0);
+		inv.area += 0.5 * double(cross.length());
+		// AABB and per-edge length on each triangle.
+		const Vector3 verts[3] = { p0, p1, p2 };
+		for (int k = 0; k < 3; ++k) {
+			inv.aabb_min = inv.aabb_min.min(verts[k]);
+			inv.aabb_max = inv.aabb_max.max(verts[k]);
+			const double len = double((verts[(k + 1) % 3] - verts[k]).length());
+			if (len < inv.edge_len_min) inv.edge_len_min = len;
+			if (len > inv.edge_len_max) inv.edge_len_max = len;
+			inv.edge_len_sum += len;
+			inv.edge_count++;
+		}
+	}
+	return inv;
+}
+
+static void _sketch_invariants(const String &p_label, const String &p_filename) {
+	const String path = _raw_data_path(p_filename);
+	const Dictionary j = _load_raw_data_json(path);
+	if (j.is_empty()) {
+		MESSAGE(vformat(
+				"[CassieInvariants] %s skipped: %s not found / parse failure",
+				p_label, path));
+		return;
+	}
+	const Array strokes = j.get("allSketchedStrokes", Array());
+
+	Ref<CassieSketchGraph> graph;
+	graph.instantiate();
+	const PackedVector3Array empty_normals;
+	for (int i = 0; i < strokes.size(); ++i) {
+		const Dictionary s = strokes[i];
+		const Array ctrl = s.get("ctrlPts", Array());
+		const PackedVector3Array poly = _flatten_ctrl_pts(ctrl, 8);
+		if (poly.size() >= 2) {
+			graph->add_stroke(poly, empty_normals);
+		}
+	}
+	const Array cycles = graph->find_cycles();
+	const real_t target_edge_length = real_t(0.05);
+
+	int succ = 0, fail = 0;
+	int empty_patches = 0;
+	int total_tris = 0;
+	double total_area = 0.0;
+	Vector3 agg_aabb_min(FLT_MAX, FLT_MAX, FLT_MAX);
+	Vector3 agg_aabb_max(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+	double agg_edge_min = 1e30;
+	double agg_edge_max = 0.0;
+	double agg_edge_sum = 0.0;
+	int agg_edge_count = 0;
+	int tris_min = INT32_MAX, tris_max = 0;
+	double area_min = 1e30, area_max = 0.0;
+	const Time *time = Time::get_singleton();
+	const uint64_t t0 = time->get_ticks_usec();
+	for (int i = 0; i < cycles.size(); ++i) {
+		const PackedInt32Array cycle = cycles[i];
+		if (cycle.size() < 3) {
+			continue;
+		}
+		const PackedVector3Array boundary =
+				graph->sample_cycle_boundary(cycle, target_edge_length);
+		if (boundary.size() < 3) {
+			continue;
+		}
+		Dictionary r = CassieTriangulator::triangulate(boundary, target_edge_length);
+		if (!bool(r.get("success", false))) {
+			fail++;
+			continue;
+		}
+		succ++;
+		const PackedVector3Array verts = r.get("vertices", PackedVector3Array());
+		const PackedInt32Array faces = r.get("faces", PackedInt32Array());
+		if (verts.size() == 0 || faces.size() == 0) {
+			empty_patches++;
+			continue;
+		}
+		const PatchInvariants pi = _measure_patch(verts, faces);
+		total_tris += pi.triangles;
+		total_area += pi.area;
+		agg_aabb_min = agg_aabb_min.min(pi.aabb_min);
+		agg_aabb_max = agg_aabb_max.max(pi.aabb_max);
+		if (pi.edge_len_min < agg_edge_min) agg_edge_min = pi.edge_len_min;
+		if (pi.edge_len_max > agg_edge_max) agg_edge_max = pi.edge_len_max;
+		agg_edge_sum += pi.edge_len_sum;
+		agg_edge_count += pi.edge_count;
+		if (pi.triangles < tris_min) tris_min = pi.triangles;
+		if (pi.triangles > tris_max) tris_max = pi.triangles;
+		if (pi.area < area_min) area_min = pi.area;
+		if (pi.area > area_max) area_max = pi.area;
+	}
+	const uint64_t total_us = time->get_ticks_usec() - t0;
+	const Vector3 ext = agg_aabb_max - agg_aabb_min;
+
+	MESSAGE(vformat(
+			"[CassieInvariants] %s  strokes=%d  cycles=%d  succ=%d  fail=%d  "
+			"empty=%d  triangulate_total=%d us",
+			p_label, int(strokes.size()), int(cycles.size()),
+			succ, fail, empty_patches, int(total_us)));
+	if (succ == 0) {
+		return;
+	}
+	MESSAGE(vformat(
+			"[CassieInvariants] %s  per_patch_tris min/avg/max=(%d,%d,%d)  "
+			"per_patch_area min/avg/max=(%.6f,%.6f,%.6f) m^2  total_tris=%d  total_area=%.4f m^2",
+			p_label,
+			tris_min, total_tris / succ, tris_max,
+			area_min, total_area / double(succ), area_max,
+			total_tris, total_area));
+	MESSAGE(vformat(
+			"[CassieInvariants] %s  edge_len min/avg/max=(%.4f,%.4f,%.4f) m  "
+			"aabb_extent=(%.3f,%.3f,%.3f) m",
+			p_label,
+			agg_edge_min,
+			(agg_edge_count > 0 ? (agg_edge_sum / double(agg_edge_count)) : 0.0),
+			agg_edge_max,
+			double(ext.x), double(ext.y), double(ext.z)));
+}
+
+TEST_CASE_PENDING("[Cassie][PipelineBench] Sketch invariants: hat / flower / vintage_car") {
+	_sketch_invariants("hat", "hat.json");
+	_sketch_invariants("flower", "flower.json");
+	_sketch_invariants("vintage_car", "vintage_car.json");
 }
 
 TEST_CASE_PENDING("[Cassie][PipelineBench] Cassie-data: hat (common case)") {
