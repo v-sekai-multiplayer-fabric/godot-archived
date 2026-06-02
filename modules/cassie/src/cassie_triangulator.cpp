@@ -18,6 +18,7 @@
 
 #include <cmath>
 #include <mutex>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -125,6 +126,85 @@ Dictionary arrays_to_dict(PackedVector3Array &p_verts, PackedInt32Array &p_idx) 
 	out["vertices"] = p_verts;
 	out["faces"] = p_idx;
 	return out;
+}
+
+// Make the triangle winding self-consistent. DMWT consumes Delaunay faces
+// whose vertex indices were sorted ascending in DelaunayFaces — the
+// dedupe step destroys orientation. Each triangle in the output is
+// therefore independently oriented; neighbours may face opposite
+// directions. BFS over edge-shared neighbours, flipping any that
+// orient the shared edge in the same direction as the current
+// triangle (consistent winding has the shared edge traversed in
+// opposite directions on each side).
+void _make_winding_consistent(PackedInt32Array &p_idx) {
+	const int nt = int(p_idx.size() / 3);
+	if (nt < 2) {
+		return;
+	}
+	std::unordered_map<uint64_t, std::vector<int>> edge_to_tris;
+	for (int t = 0; t < nt; ++t) {
+		for (int e = 0; e < 3; ++e) {
+			int a = p_idx[t * 3 + e];
+			int b = p_idx[t * 3 + (e + 1) % 3];
+			if (a > b) std::swap(a, b);
+			const uint64_t key = (uint64_t(uint32_t(a)) << 32) | uint64_t(uint32_t(b));
+			edge_to_tris[key].push_back(t);
+		}
+	}
+	std::vector<bool> visited(nt, false);
+	std::vector<int> queue;
+	queue.reserve(nt);
+	visited[0] = true;
+	queue.push_back(0);
+	while (!queue.empty()) {
+		const int t = queue.back();
+		queue.pop_back();
+		const int a = p_idx[t * 3 + 0];
+		const int b = p_idx[t * 3 + 1];
+		const int c = p_idx[t * 3 + 2];
+		const int verts[3] = { a, b, c };
+		for (int e = 0; e < 3; ++e) {
+			int ea = verts[e];
+			int eb = verts[(e + 1) % 3];
+			int key_a = ea, key_b = eb;
+			if (key_a > key_b) std::swap(key_a, key_b);
+			const uint64_t key =
+					(uint64_t(uint32_t(key_a)) << 32) | uint64_t(uint32_t(key_b));
+			const std::vector<int> &nbrs = edge_to_tris[key];
+			for (int kk = 0; kk < int(nbrs.size()); ++kk) {
+				const int nt2 = nbrs[kk];
+				if (nt2 == t || visited[nt2]) {
+					continue;
+				}
+				visited[nt2] = true;
+				// In nt2 find the same edge and check its direction.
+				const int na = p_idx[nt2 * 3 + 0];
+				const int nb = p_idx[nt2 * 3 + 1];
+				const int nc = p_idx[nt2 * 3 + 2];
+				const int nverts[3] = { na, nb, nc };
+				bool need_flip = false;
+				for (int ne = 0; ne < 3; ++ne) {
+					const int nea = nverts[ne];
+					const int neb = nverts[(ne + 1) % 3];
+					if (nea == ea && neb == eb) {
+						// Same direction → inconsistent → flip.
+						need_flip = true;
+						break;
+					}
+					if (nea == eb && neb == ea) {
+						// Opposite direction → consistent.
+						break;
+					}
+				}
+				if (need_flip) {
+					const int tmp = p_idx[nt2 * 3 + 1];
+					p_idx.set(nt2 * 3 + 1, p_idx[nt2 * 3 + 2]);
+					p_idx.set(nt2 * 3 + 2, tmp);
+				}
+				queue.push_back(nt2);
+			}
+		}
+	}
 }
 
 // Build Godot packed arrays from flat double/int vectors from DMWT.
@@ -326,6 +406,9 @@ Dictionary CassieTriangulator::triangulate(const PackedVector3Array &p_boundary,
 	PackedVector3Array packed_verts;
 	PackedInt32Array packed_idx;
 	dmwt_to_packed(verts, faces, packed_verts, packed_idx);
+	// DelaunayFaces' (a,b,d) ascending dedupe destroys orientation;
+	// make the triangle winding self-consistent before refine/export.
+	_make_winding_consistent(packed_idx);
 	if (verbose) {
 		t_pack = time->get_ticks_usec() - t_pk0;
 	}

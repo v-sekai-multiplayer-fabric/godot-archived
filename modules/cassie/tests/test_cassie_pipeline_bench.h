@@ -682,13 +682,18 @@ static void _probe_curves_file(const String &p_label, const String &p_filename,
 			total_out_v, total_out_f));
 }
 
-// ── Ground-truth diff against raw_data ───────────────────────────────────
+// ── Border-set diff against raw_data ─────────────────────────────────────
 //
 // The .curves dataset only has raw stroke samples — no graph topology,
 // no patches. raw_data/*.json is the full export from CASSIE's Unity
 // app: each stroke has beautified ctrlPts AND raw inputSamples AND
 // the appliedPositionConstraints that determined endpoint snapping,
-// plus allCreatedPatches as the researcher's ground truth.
+// plus allCreatedPatches[].strokesID — the SET of stroke IDs that
+// borders each surface patch the upstream algorithm created. This
+// is NOT a reference mesh — the dataset README is explicit: "the
+// mesh data for each patch was not recorded, only creation events
+// and manual deletion events". Calling it "ground truth output"
+// would be wrong; it's a border-stroke-set ground truth only.
 //
 // We can't compare meshes (the dataset never recorded them — only
 // strokesID per patch). But we CAN compare cycle topology: which
@@ -775,12 +780,12 @@ static String _stroke_set_signature(Vector<int> p_ids) {
 	return sig;
 }
 
-static void _ground_truth_diff(const String &p_label, const String &p_filename) {
+static void _border_set_diff(const String &p_label, const String &p_filename) {
 	const String path = _raw_data_path(p_filename);
 	const Dictionary j = _load_raw_data_json(path);
 	if (j.is_empty()) {
 		MESSAGE(vformat(
-				"[CassieGroundTruth] %s skipped: %s not found / parse failure",
+				"[CassieBorderDiff] %s skipped: %s not found / parse failure",
 				p_label, path));
 		return;
 	}
@@ -821,23 +826,23 @@ static void _ground_truth_diff(const String &p_label, const String &p_filename) 
 	const uint64_t fc_us = time->get_ticks_usec() - t_fc0;
 
 	// Ground-truth set-of-sets.
-	HashSet<String> gt_sigs;
-	int gt_auto = 0;
-	int gt_manual = 0;
+	HashSet<String> alg_border_sigs;
+	int alg_auto = 0;
+	int alg_manual = 0;
 	for (int i = 0; i < patches.size(); ++i) {
 		const Dictionary p = patches[i];
 		const bool auto_found = bool(p.get("foundByAlgo", false));
 		if (auto_found) {
-			gt_auto++;
+			alg_auto++;
 		} else {
-			gt_manual++;
+			alg_manual++;
 		}
 		const Array sids = p.get("strokesID", Array());
 		Vector<int> ids;
 		for (int k = 0; k < sids.size(); ++k) {
 			ids.push_back(int(sids[k]));
 		}
-		gt_sigs.insert(_stroke_set_signature(ids));
+		alg_border_sigs.insert(_stroke_set_signature(ids));
 	}
 
 	// Detected set-of-sets — map each cycle's edge list back to stroke ids.
@@ -864,33 +869,33 @@ static void _ground_truth_diff(const String &p_label, const String &p_filename) 
 
 	int matched = 0;
 	for (const String &s : det_sigs) {
-		if (gt_sigs.has(s)) {
+		if (alg_border_sigs.has(s)) {
 			matched++;
 		}
 	}
-	const int gt_total = int(gt_sigs.size());
+	const int alg_border_total = int(alg_border_sigs.size());
 	const int det_total = int(det_sigs.size());
 	const int false_pos = det_total - matched;
-	const int false_neg = gt_total - matched;
+	const int false_neg = alg_border_total - matched;
 
 	MESSAGE(vformat(
-			"[CassieGroundTruth] %s  strokes_in_json=%d  loaded=%d  "
+			"[CassieBorderDiff] %s  strokes_in_json=%d  loaded=%d  "
 			"graph_nodes=%d  graph_edges=%d  populate=%d us  find_cycles=%d us",
 			p_label, int(strokes.size()), loaded,
 			graph->get_node_count(), graph->get_edge_count(),
 			int(pop_us), int(fc_us)));
 	MESSAGE(vformat(
-			"[CassieGroundTruth] %s  gt_patches=%d (auto=%d manual=%d)  "
+			"[CassieBorderDiff] %s  alg_borders=%d (auto=%d manual=%d)  "
 			"detected_cycles=%d  matched=%d  false_pos=%d  false_neg=%d  "
 			"cycles_w_unknown_edges=%d",
-			p_label, gt_total, gt_auto, gt_manual,
+			p_label, alg_border_total, alg_auto, alg_manual,
 			det_total, matched, false_pos, false_neg, det_with_unknown_edge));
 }
 
-TEST_CASE_PENDING("[Cassie][PipelineBench] Ground-truth diff: hat / flower / vintage_car") {
-	_ground_truth_diff("hat", "hat.json");
-	_ground_truth_diff("flower", "flower.json");
-	_ground_truth_diff("vintage_car", "vintage_car.json");
+TEST_CASE_PENDING("[Cassie][PipelineBench] Border-set diff: hat / flower / vintage_car") {
+	_border_set_diff("hat", "hat.json");
+	_border_set_diff("flower", "flower.json");
+	_border_set_diff("vintage_car", "vintage_car.json");
 }
 
 // ── Quantitative invariants on the assembled sketch process ──────────────
