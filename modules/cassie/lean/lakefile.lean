@@ -110,6 +110,11 @@ lean_exe «transport_smoke» where
   root := `TransportSmoke
   supportInterpreter := true
 
+-- Phase B.0 step 3 — NodeAugment.augment smoke test on hat polylines.
+lean_exe «node_augment_smoke» where
+  root := `NodeAugmentSmoke
+  supportInterpreter := true
+
 -- Critic — wraps modules/cassie/tools/inverse_render/critic.py.
 -- Chamfer + silhouette IOU between an original OBJ and either a
 -- reconstructed OBJ or a cycle_patch JSON dump.

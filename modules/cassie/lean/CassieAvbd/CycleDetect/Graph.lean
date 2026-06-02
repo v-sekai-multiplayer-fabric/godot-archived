@@ -29,9 +29,32 @@ structure Edge where
   src : Nat
 deriving Repr, Inhabited
 
+/-- Per-node augmented data — Unity's `Internal.Node` fields the cycle
+    walk needs at every step. Populated by `NodeAugment.augment` after
+    the arrangement is built. Defaults are safe stand-ins so a `Graph`
+    that skips the augmentation pass still type-checks (the legacy
+    pre-Phase-B.0 walk path continues to work). -/
+structure NodeMeta where
+  /-- Fitted plane normal through the unit tangents of incident edges
+      at this node. `(0,1,0)` when not populated. -/
+  normal : Vec3 := (0.0, 1.0, 0.0)
+  /-- `true` when the fit residual exceeds Unity's `0.5 = cos 60°`
+      threshold (= node tangents disagree with their best plane). -/
+  isSharp : Bool := false
+  /-- Incident edges sorted CCW around `normal`, mirroring Unity's
+      `Internal.Node.Neighbors` linked list. Empty when not populated;
+      `Walk` falls back to `nodeEdges` order in that case. -/
+  neighborsCcw : Array EdgeId := #[]
+deriving Repr, Inhabited
+
 structure Graph where
   nodes : Array Vec3
   edges : Array Edge
+  /-- Parallel to `nodes`; same length, populated by
+      `NodeAugment.augment`. Empty in the pre-Phase-B.0 build path —
+      callers should test `nodeMeta.size = nodes.size` before reading
+      and fall back to defaults otherwise. -/
+  nodeMeta : Array NodeMeta := #[]
 deriving Repr, Inhabited
 
 /-- Tangent unit vector leaving node `n` along edge `e`. Picks the
