@@ -1,5 +1,6 @@
 import CassieAvbd.CycleDetect.Vec
 import CassieAvbd.CycleDetect.Graph
+import CassieAvbd.CycleDetect.NodeAugment
 
 /-!
 # `CassieAvbd.CycleDetect.Arrangement` — planar arrangement build
@@ -180,5 +181,13 @@ def buildArrangement (polys : Array (Array Vec3))
       nodes := n2
       edges := edges.push { pts := current, na, nb, src := i }
   return { nodes, edges }
+
+/-- Build the planar arrangement and populate `nodeMeta` (per-node
+    fitted normal, isSharp flag, CCW-sorted neighbors) in one call.
+    The Unity-parity walk (Phase B.0) uses this; the legacy path keeps
+    calling `buildArrangement` directly and ignores `nodeMeta`. -/
+def buildArrangementAugmented (polys : Array (Array Vec3))
+    (prox mergeEps : Float) : Graph :=
+  NodeAugment.augment (buildArrangement polys prox mergeEps)
 
 end CassieAvbd.CycleDetect

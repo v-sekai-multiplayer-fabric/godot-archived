@@ -115,6 +115,12 @@ lean_exe «node_augment_smoke» where
   root := `NodeAugmentSmoke
   supportInterpreter := true
 
+-- Phase B.0 step 7 — compare legacy findCycles vs the new Unity-port
+-- findCyclesPort on the hat polylines fixture.
+lean_exe «walk_probe» where
+  root := `WalkProbe
+  supportInterpreter := true
+
 -- Critic — wraps modules/cassie/tools/inverse_render/critic.py.
 -- Chamfer + silhouette IOU between an original OBJ and either a
 -- reconstructed OBJ or a cycle_patch JSON dump.

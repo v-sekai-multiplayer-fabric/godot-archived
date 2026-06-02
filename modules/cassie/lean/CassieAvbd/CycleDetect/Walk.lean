@@ -1,5 +1,7 @@
 import CassieAvbd.CycleDetect.Vec
 import CassieAvbd.CycleDetect.Graph
+import CassieAvbd.CycleDetect.Transport
+import CassieAvbd.CycleDetect.NodeAugment
 
 /-!
 # `CassieAvbd.CycleDetect.Walk` — face cycle traversal
@@ -135,5 +137,134 @@ def findCycles (g : Graph) (wantCcw : Bool := true)
             seen := seen.push sorted
             cycles := cycles.push path
     return cycles
+
+/-! ## Phase B.0 Unity-port walk
+
+Ports `VRSketch.CycleDetection.DetectCycle` from
+`modules/cassie/_unity_ref/CycleDetection.cs` (pulled via Unity MCP).
+The walk threads `(transportedNormal, reversed)` per step rather than
+the single-PCA-plane angular pick the original `findCycles` above
+uses. Sharp-node decisions go through `NodeAugment.getInPlane`;
+smooth-node decisions step the CCW-sorted neighbor list. Each
+transition applies `Transport.parallelTransport` (along the polyline
+samples — a Bishop-frame approximation since we don't have the
+underlying Bezier control points at this layer) plus
+`Transport.transportAcrossNode` to keep the normal coherent.
+-/
+
+/-- Bishop-frame parallel transport along a polyline. Approximates
+    `Stroke.ParallelTransport(v, fromParam, toParam)` by stepping
+    between consecutive polyline samples and rotating `v` to follow
+    each tangent transition. -/
+def parallelTransportAlongEdge (e : Edge) (v : Vec3) (fromNode : NodeId) :
+    Vec3 := Id.run do
+  let pts := e.pts
+  let n := pts.size
+  if n < 2 then return v
+  let forward := (e.na == fromNode)
+  let mut vCur := v
+  let mut tPrev :=
+    if forward then normalize (sub pts[1]! pts[0]!)
+    else normalize (sub pts[n - 2]! pts.back!)
+  for i in [1 : n] do
+    let (a, b) :=
+      if forward then (pts[i - 1]!, pts[i]!)
+      else (pts[n - i]!, pts[n - 1 - i]!)
+    let tNext := normalize (sub b a)
+    vCur := rotateBetween tPrev tNext vCur
+    tPrev := tNext
+  return vCur
+
+/-- `ShouldReverse` predicate — Unity's `dot < 0.5` (= cos 60°). -/
+@[inline] def shouldReverse (transportedNormalPrev normalAtNext : Vec3) :
+    Bool :=
+  dot transportedNormalPrev normalAtNext < 0.5
+
+/-- Find the index of `e` in `eids`. Returns the array's size when
+    not found, mirroring "not present" via out-of-range. -/
+@[inline] def indexOf (eids : Array EdgeId) (e : EdgeId) : Nat := Id.run do
+  for i in [:eids.size] do
+    if eids[i]! = e then return i
+  return eids.size
+
+/-- One Unity-port step: pick the next edge at `nid` after entering on
+    `incoming` with `(transportedNormal, reversed)` state. Sharp nodes
+    delegate to `NodeAugment.getInPlane`; smooth nodes step ±1 in the
+    CCW-sorted `neighborsCcw`. -/
+def nextEdgePort (g : Graph) (nid : NodeId) (incoming : EdgeId)
+    (transportedNormal : Vec3) (reversed : Bool) :
+    Option EdgeId := Id.run do
+  let hasMeta := g.nodeMeta.size > nid
+  let m : NodeMeta := if hasMeta then g.nodeMeta[nid]! else default
+  let eids :=
+    if m.neighborsCcw.size > 0 then m.neighborsCcw else nodeEdges g nid
+  if eids.size < 2 then return none
+  if m.isSharp ∧ vlen transportedNormal > 0.9 then
+    return NodeAugment.getInPlane g nid incoming transportedNormal
+      (¬ reversed) eids
+  -- Smooth-node CCW step: ±1 around neighborsCcw from incoming.
+  let idx := indexOf eids incoming
+  if idx ≥ eids.size then
+    -- incoming wasn't in the sorted list (shouldn't happen) — fall back.
+    return NodeAugment.getInPlane g nid incoming transportedNormal
+      (¬ reversed) eids
+  let step : Int := if reversed then -1 else 1
+  let nextIdx := (((idx : Int) + step) + (eids.size : Int)) % (eids.size : Int)
+  return some eids[nextIdx.toNat]!
+
+/-- Unity-port cycle walk. Same termination + edge-set dedupe as the
+    original `findCycles`, but the per-step pick uses
+    `nextEdgePort`. Falls back to the legacy walk when `g.nodeMeta` is
+    empty (no augmentation pass ran). -/
+def findCyclesPort (g : Graph) : Array (Array EdgeId) := Id.run do
+  if g.nodeMeta.size ≠ g.nodes.size then
+    return findCycles g
+  let mut cycles : Array (Array EdgeId) := #[]
+  let mut seen : Array (Array EdgeId) := #[]
+  for seedEid in [:g.edges.size] do
+    for startNid in [g.edges[seedEid]!.na, g.edges[seedEid]!.nb] do
+      let mut path : Array EdgeId := #[]
+      let mut pathArr : Array EdgeId := #[]
+      let mut curEid : EdgeId := seedEid
+      let mut curNid : NodeId := startNid
+      -- Initial normal: the start node's fitted normal, transported
+      -- along the seed edge to the OPPOSITE node before the loop body
+      -- consumes it. We keep `transportedNormal` updated as we step.
+      let mut transportedNormal : Vec3 := g.nodeMeta[startNid]!.normal
+      let mut reversed : Bool := false
+      let mut closed := false
+      let maxSteps := g.edges.size + 2
+      for _ in [:maxSteps] do
+        path := path.push curEid
+        pathArr := pathArr.push curEid
+        let nextNid := opposite g.edges[curEid]! curNid
+        -- Transport the normal along the current edge from curNid → nextNid.
+        transportedNormal :=
+          parallelTransportAlongEdge g.edges[curEid]! transportedNormal curNid
+        match nextEdgePort g nextNid curEid transportedNormal reversed with
+        | none => closed := false; break
+        | some nextEid =>
+          if nextEid = seedEid ∧ nextNid = startNid then
+            if path.size ≥ 3 then closed := true
+            break
+          if pathArr.contains nextEid then break
+          -- transportAcrossNode: rotate `transportedNormal` from the
+          -- outgoing direction of curEid at nextNid to the outgoing
+          -- direction of nextEid at nextNid.
+          let tPrev := tangentAwayFrom g.edges[curEid]! nextNid
+          let tNext := tangentAwayFrom g.edges[nextEid]! nextNid
+          transportedNormal := transportAcrossNode tPrev tNext transportedNormal
+          -- Update `reversed` if the transported-normal-at-nextNid
+          -- disagrees with the node's own fitted normal.
+          if shouldReverse transportedNormal g.nodeMeta[nextNid]!.normal then
+            reversed := ¬ reversed
+          curEid := nextEid
+          curNid := nextNid
+      if closed then
+        let sorted := path.qsort (· < ·)
+        if ¬ seen.contains sorted then
+          seen := seen.push sorted
+          cycles := cycles.push path
+  return cycles
 
 end CassieAvbd.CycleDetect

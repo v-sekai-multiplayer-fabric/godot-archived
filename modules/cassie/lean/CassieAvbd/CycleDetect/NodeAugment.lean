@@ -110,6 +110,65 @@ def sortNeighborsCcw (g : Graph) (nid : NodeId) (normal : Vec3)
   let sorted := keyed.qsort (fun a b => a.1 < b.1)
   return sorted.map (fun e => e.2)
 
+/-- Sharp-node next-segment picker — ports `Internal.Node.GetInPlane`.
+    Returns the incident edge that, when projected into the plane
+    perpendicular to `N`, lies immediately next/previous to the
+    incoming edge `incoming`'s in-plane tangent. Edges whose in-plane
+    projection magnitude < 0.7 are excluded (Unity's literal threshold)
+    but the best of them is kept as a fallback for when no edge
+    projects well. -/
+def getInPlane (g : Graph) (nid : NodeId) (incoming : EdgeId)
+    (N : Vec3) (wantNext : Bool) (eids : Array EdgeId) :
+    Option EdgeId := Id.run do
+  let incE := g.edges[incoming]!
+  let tIn := tangentAwayFrom incE nid
+  let x0Raw := sub tIn (scl N (dot tIn N))
+  let x0Len := vlen x0Raw
+  if x0Len < 1.0e-6 then return none
+  let x0 := scl x0Raw (1.0 / x0Len)
+  let y0 := cross x0 N
+  let mut chosen : Option EdgeId := none
+  let mut chosen_x : Float := 0.0
+  let mut chosen_y : Float := 0.0
+  let mut bestFallback : Option EdgeId := none
+  let mut bestFallbackMag : Float := 0.0
+  for eid in eids do
+    if eid == incoming then continue
+    let e := g.edges[eid]!
+    let t := tangentAwayFrom e nid
+    let pRaw := sub t (scl N (dot t N))
+    let pMag := vlen pRaw
+    if pMag < 0.7 then
+      if pMag > bestFallbackMag then
+        bestFallback := some eid
+        bestFallbackMag := pMag
+      continue
+    let p := scl pRaw (1.0 / pMag)
+    let xS := dot p x0
+    let yS := dot p y0
+    match chosen with
+    | none =>
+      chosen := some eid
+      chosen_x := xS
+      chosen_y := yS
+    | some _ =>
+      -- Unity's branched comparison: see Internal/Node.GetInPlane.
+      let chosenAbove := chosen_y >= 0.0
+      let candidateMatches : Bool :=
+        if chosenAbove then
+          if wantNext then yS > 0.0 ∧ chosen_x < xS
+          else yS ≤ 0.0 ∨ chosen_x > xS
+        else
+          if wantNext then yS ≥ 0.0 ∨ chosen_x > xS
+          else yS < 0.0 ∧ chosen_x < xS
+      if candidateMatches then
+        chosen := some eid
+        chosen_x := xS
+        chosen_y := yS
+  match chosen with
+  | some _ => return chosen
+  | none => return bestFallback
+
 /-- Compute the per-node meta for one node — extracted so the augment
     pass below is a thin map without nested for-loops (Lean's do-parser
     chokes on deeply nested mutable state inside if/else inside for). -/
