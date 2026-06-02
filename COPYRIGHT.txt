@@ -221,6 +221,12 @@ Comment: Brotli
 Copyright: 2009, 2010, 2013-2016 by the Brotli Authors.
 License: Expat
 
+Files: thirdparty/cassie-data/*
+Comment: CASSIE VR sketch dataset (test fixtures for the CASSIE editing pipeline benches)
+Copyright: 2021, Emilie Yu, Rahul Arora, Tibor Stanko, J. Andreas Baerentzen,
+ 2021, Karan Singh, Adrien Bousseau
+License: Expat
+
 Files: thirdparty/certs/ca-bundle.crt
 Comment: CA certificates
 Copyright: Mozilla Contributors
