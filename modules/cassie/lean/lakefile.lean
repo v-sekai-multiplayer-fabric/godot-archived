@@ -159,6 +159,18 @@ lean_exe «mesh_smoke» where
     "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc.a",
     "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc_eh.a" ]
 
+-- Phase B step 4 — end-to-end inversion student. Loads an OBJ, runs
+-- the full pipeline (Mesh → AdaptiveK → ChainWalk → Fit), emits both
+-- the cassie-raw JSON and the polylines JSON.
+lean_exe «inverse_extract» where
+  root := `InverseExtract
+  supportInterpreter := true
+  moreLinkArgs := #[
+    "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/obj_static/libcassie_obj.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libstdc++.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc_eh.a" ]
+
 -- Cycle → patch end-to-end. `lake exe cycle_patch` builds the hat
 -- arrangement, picks the longest cycle, walks its boundary as a flat
 -- polyline, runs geogram CDT2d, then PMP implicit smoothing. Closes the
