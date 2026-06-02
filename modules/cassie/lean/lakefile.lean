@@ -67,6 +67,13 @@ lean_exe «cycle_sweep» where
   root := `CycleSweep
   supportInterpreter := true
 
+-- Dumps HatRawData back to JSON for the roundtrip soundness check. The
+-- companion Python script reads this output and diffs it against
+-- thirdparty/cassie-data/raw_data/hat.json.
+lean_exe «hat_dump» where
+  root := `HatDump
+  supportInterpreter := true
+
 -- Cycle → patch end-to-end. `lake exe cycle_patch` builds the hat
 -- arrangement, picks the longest cycle, walks its boundary as a flat
 -- polyline, runs geogram CDT2d, then PMP implicit smoothing. Closes the
