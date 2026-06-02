@@ -102,6 +102,14 @@ lean_exe «stroke_diff» where
   root := `StrokeDiff
   supportInterpreter := true
 
+-- Phase B.0 — Transport.lean smoke tests (Bezier eval / tangent /
+-- parallel transport / crossNode). Not the Unity-derived native_decide
+-- fixtures yet (those need a Unity dump first); this just confirms the
+-- kernel itself doesn't blow up.
+lean_exe «transport_smoke» where
+  root := `TransportSmoke
+  supportInterpreter := true
+
 -- Critic — wraps modules/cassie/tools/inverse_render/critic.py.
 -- Chamfer + silhouette IOU between an original OBJ and either a
 -- reconstructed OBJ or a cycle_patch JSON dump.
