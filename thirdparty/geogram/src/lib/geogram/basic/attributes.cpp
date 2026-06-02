@@ -534,16 +534,20 @@ namespace GEO {
         index_t result = 0;
         size_t pos = name.find('[');
         if(pos != std::string::npos) {
-            try {
-                if(pos+2 > name.length()) {
-                    result = NO_INDEX;
-                } else {
-                    result = String::to_uint(
-                        name.substr(pos+1, name.length()-pos-2)
-                    );
-                }
-            } catch(...) {
+            // -fno-exceptions patch: see thirdparty/geogram/patches/.
+            // Replaced try/catch around String::to_uint (which now aborts on
+            // failure) with a no-throw from_string check that produces
+            // NO_INDEX on malformed input — preserves original semantics.
+            if(pos+2 > name.length()) {
                 result = NO_INDEX;
+            } else {
+                unsigned int parsed;
+                if(String::from_string(
+                        name.substr(pos+1, name.length()-pos-2), parsed)) {
+                    result = parsed;
+                } else {
+                    result = NO_INDEX;
+                }
             }
         }
         return result;

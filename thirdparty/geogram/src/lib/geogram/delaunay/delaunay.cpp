@@ -135,14 +135,10 @@ namespace GEO {
 #endif
 
         geo_register_Delaunay_creator(Delaunay3d, "BDEL");
-
-#ifdef GEOGRAM_WITH_PDEL
-        geo_register_Delaunay_creator(ParallelDelaunay3d, "PDEL");
-#endif
         geo_register_Delaunay_creator(RegularWeightedDelaunay3d, "BPOW");
-
-        geo_register_Delaunay_creator(Delaunay2d, "BDEL2d");
-        geo_register_Delaunay_creator(RegularWeightedDelaunay2d, "BPOW2d");
+        // -fno-exceptions patch: SCsub excludes parallel_delaunay_3d.cpp
+        // (PDEL needs OpenMP), delaunay_2d.cpp (we use 3D only), and the
+        // tetgen/triangle creators (license). Drop their factory registrations.
 
 #ifndef GEOGRAM_PSM
         geo_register_Delaunay_creator(Delaunay_NearestNeighbors, "NN");
@@ -156,7 +152,12 @@ namespace GEO {
             name = CmdLine::get_arg("algo:delaunay");
         }
 
-        try {
+        // -fno-exceptions patch: see thirdparty/geogram/patches/. The
+        // try/catch was around InvalidDimension throws from Delaunay3d
+        // ctor; those throws are now geo_assert_not_reached, so we can't
+        // recover. CASSIE always passes dim == 3 to the BDEL creator,
+        // so the assertion path is unreachable.
+        {
             Delaunay* d = DelaunayFactory::create_object(name, dim);
             if(d != nullptr) {
                 return d;
@@ -165,9 +166,6 @@ namespace GEO {
             Logger::warn("Delaunay")
                 << "Could not create Delaunay triangulation: " << name
                 << std::endl;
-        }
-        catch(InvalidDimension& ex) {
-            Logger::warn("Delaunay") << ex.what() << std::endl;
         }
 
 #ifdef GEOGRAM_PSM

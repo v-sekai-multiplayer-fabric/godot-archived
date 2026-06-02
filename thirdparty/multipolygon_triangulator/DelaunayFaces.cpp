@@ -78,18 +78,16 @@ bool DelaunayFaces::compute(const double *points, int npoints) {
 	// paths produce wildly varying tet counts.
 	GEO::Numeric::random_reset();
 
-	GEO::Delaunay_var delaunay;
-	try {
-		delaunay = GEO::Delaunay::create(3, "BDEL");
-		if (delaunay.get() == nullptr) {
-			return false;
-		}
-		delaunay->set_vertices(GEO::index_t(npoints), points);
-	} catch (const std::exception &) {
-		return false;
-	} catch (...) {
+	// -fno-exceptions: upstream wraps Delaunay::create + set_vertices in
+	// a try/catch to recover from InvalidInput on adversarial point sets.
+	// Under Godot's -fno-exceptions, Geogram's would-be throws have been
+	// patched to geo_abort in thirdparty/geogram/patches/. The fallback
+	// for adversarial input is MingCurve's 500-iter perturb-retry loop.
+	GEO::Delaunay_var delaunay = GEO::Delaunay::create(3, "BDEL");
+	if (delaunay.get() == nullptr) {
 		return false;
 	}
+	delaunay->set_vertices(GEO::index_t(npoints), points);
 
 	const GEO::index_t nb_cells = delaunay->nb_cells();
 	std::unordered_set<uint64_t, TriangleKeyHash> seen;

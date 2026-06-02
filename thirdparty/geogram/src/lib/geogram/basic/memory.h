@@ -602,7 +602,8 @@ namespace GEO {
 		    if(handler != nullptr) {
 			(*handler)();
 		    } else {
-			throw std::bad_alloc();
+			// -fno-exceptions patch: see thirdparty/geogram/patches/.
+			::std::abort();
 		    }
 		}
             }

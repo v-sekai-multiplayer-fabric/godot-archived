@@ -250,11 +250,15 @@ namespace GEO {
     /**************************/
 
     [[noreturn]] void error(const char* str) {
-	throw(std::logic_error(str));
+	// -fno-exceptions patch: see thirdparty/geogram/patches/.
+	GEO::Logger::err("CSG") << str << std::endl;
+	::std::abort();
     }
 
     [[noreturn]] void error(const std::string& str) {
-	throw(std::logic_error(str.c_str()));
+	// -fno-exceptions patch: see thirdparty/geogram/patches/.
+	GEO::Logger::err("CSG") << str << std::endl;
+	::std::abort();
     }
 
     double fn_;

@@ -106,12 +106,12 @@ namespace GEO {
         }
         Process::print_stack_trace();
 
-        if(assert_mode_ == ASSERT_THROW) {
-            throw std::runtime_error(os.str());
-        } else if(assert_mode_ == ASSERT_ABORT) {
-            geo_abort();
-        } else {
+        // -fno-exceptions patch: ASSERT_THROW collapses into ASSERT_ABORT.
+        // See thirdparty/geogram/patches/.
+        if(assert_mode_ == ASSERT_BREAKPOINT) {
             geo_breakpoint();
+        } else {
+            geo_abort();
         }
     }
 
@@ -125,16 +125,9 @@ namespace GEO {
         os << "File: " << file << ",\n";
         os << "Line: " << line;
 
-        if(assert_mode_ == ASSERT_THROW) {
-            if(Logger::instance()->is_quiet()) {
-                std::cerr << os.str()
-                          << std::endl;
-            }
-            throw std::runtime_error(os.str());
-        } else {
-            Logger::err("Assert") << os.str() << std::endl;
-            geo_abort();
-        }
+        // -fno-exceptions patch: see thirdparty/geogram/patches/.
+        Logger::err("Assert") << os.str() << std::endl;
+        geo_abort();
     }
 
     void geo_should_not_have_reached(
@@ -145,15 +138,8 @@ namespace GEO {
         os << "File: " << file << ",\n";
         os << "Line: " << line;
 
-        if(assert_mode_ == ASSERT_THROW) {
-            if(Logger::instance()->is_quiet()) {
-                std::cerr << os.str()
-                          << std::endl;
-            }
-            throw std::runtime_error(os.str());
-        } else {
-            Logger::err("Assert") << os.str() << std::endl;
-            geo_abort();
-        }
+        // -fno-exceptions patch: see thirdparty/geogram/patches/.
+        Logger::err("Assert") << os.str() << std::endl;
+        geo_abort();
     }
 }

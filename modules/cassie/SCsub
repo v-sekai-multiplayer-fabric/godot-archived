@@ -30,6 +30,9 @@ env_cassie.Append(CPPPATH=[
     "#thirdparty/multipolygon_triangulator",
     # ENG-88: Geogram (BSD-3) for the 3D Delaunay BDEL path.
     "#thirdparty/geogram/src/lib",
+    # OpenNL's .c files use `#include <OpenNL/nl.h>` — relative to the
+    # geogram third_party root.
+    "#thirdparty/geogram/src/lib/geogram/third_party",
 ])
 
 # --- Defines ---
@@ -39,8 +42,11 @@ env_cassie.Append(CPPDEFINES=[
     # PDEL = parallel Delaunay (works on Win + Unix per upstream notes).
     # NL_WITH_AMGCL keeps OpenNL's AMG path compilable. Version string
     # mirrors the subtree pin (1.9.9 / c40b4653).
-    ("GEOGRAM_WITH_PDEL", 1),
-    ("NL_WITH_AMGCL", 1),
+    # PDEL excluded — parallel_delaunay_3d.cpp not compiled. Single-thread
+    # BDEL is sufficient at the nB scale CASSIE produces.
+    # NL_WITH_AMGCL dropped — AMGCL is a multigrid solver OpenNL uses for
+    # large sparse systems; Delaunay doesn't go through it. Avoids pulling
+    # in nl_amgcl.cpp (which would need AMGCL headers + Boost).
     ("GEOGRAM_VERSION", r'\"1.9.9\"'),
 ])
 
@@ -107,21 +113,53 @@ def _without(globs, exclude_basenames):
 # basic/geofile.cpp uses zlib macros that collide with our zlib headers
 # on MinGW (z_off_t macro expands inside ssize_t(...) cast). We don't
 # need GeoFile serialization for the Delaunay path — drop it.
+# Throw-heavy files in code paths we never reach are excluded entirely
+# rather than patched. See thirdparty/geogram/patches/README.md for
+# the full inventory.
+basic_skip = {
+    "geofile.cpp",            # GeoFile bin serialization + zlib macro collision
+    "android_utils.cpp",      # JNI
+    "boolean_expression.cpp", # CSG expression parser
+    "line_stream.cpp",        # file-format line reader
+    "progress.cpp",           # progress UI callbacks
+}
+delaunay_skip = {
+    "delaunay_2d.cpp",            # we use 3D only
+    "delaunay_tetgen.cpp",        # TetGen AGPL
+    "delaunay_triangle.cpp",      # Triangle non-commercial
+    "parallel_delaunay_3d.cpp",   # PDEL needs OpenMP we don't enable
+}
+# Mesh allow-list: Delaunay only pulls in mesh_reorder for spatial sort
+# plus the base Mesh class. Everything else (CSG, frame_field, io,
+# minkowski, surface_intersection, tetrahedralize, remesh, …) is dead
+# weight for our path AND brings throws. Re-enable frame_field for the
+# Blender quad-meshing path when that lands (see patches/README.md).
+mesh_keep = {
+    "mesh.cpp",
+    "mesh_reorder.cpp",
+}
+
 geogram_sources = (
-    _without(Glob(geogram_root + "/basic/*.cpp"), {"geofile.cpp"})
+    _without(Glob(geogram_root + "/basic/*.cpp"), basic_skip)
     + Glob(geogram_root + "/numerics/*.cpp")
-    + Glob(geogram_root + "/mesh/*.cpp")
-    + Glob(geogram_root + "/delaunay/*.cpp")
-    + Glob(geogram_root + "/voronoi/*.cpp")
-    + Glob(geogram_root + "/points/*.cpp")
+    + [f for f in Glob(geogram_root + "/mesh/*.cpp")
+       if str(f).split(os.sep)[-1] in mesh_keep]
+    + _without(Glob(geogram_root + "/delaunay/*.cpp"), delaunay_skip)
+    # voronoi/RVD.cpp has throws and we don't need Voronoi for Delaunay;
+    # drop the entire directory.
+    + _without(Glob(geogram_root + "/points/*.cpp"), {"co3ne.cpp"})
     + Glob(geogram_root + "/api/*.cpp")
-    + Glob(geogram_root + "/parameterization/*.cpp")
+    # parameterization/ is UV-atlas work — not needed for Delaunay.
     + Glob(geogram_root + "/bibliography/*.cpp")
     # third_party/ has its own CMakeLists with conditional pieces; the
     # subset our delaunay path needs is the always-on bits (predicates,
     # libMeshb). Add more here as ENG-88 build errors surface.
     + Glob(geogram_root + "/third_party/predicate_generator/*.cpp")
-    + Glob(geogram_root + "/third_party/numerics/*.cpp"))
+    + Glob(geogram_root + "/third_party/numerics/*.cpp")
+    # OpenNL provides nlInitialize / nlPrintfFuncs referenced from
+    # basic/command_line.cpp. Add the .c sources directly (note: SCons
+    # add_source_files takes Globs of .c too).
+    + Glob(geogram_root + "/third_party/OpenNL/*.c"))
 
 # DelaunayFaces.cpp uses Geogram throw/catch, so it needs exceptions too.
 # Compile it as a Geogram TU instead of via env_cassie.

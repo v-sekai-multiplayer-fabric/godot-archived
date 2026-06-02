@@ -103,42 +103,22 @@ namespace GEO {
                 FileSystem::initialize();
                 Logger::initialize();
                 Process::initialize(flags);
-                Progress::initialize();
+                // -fno-exceptions patch: Progress, Biblio, mesh_io_initialize,
+                // ImageLibrary are in the SCsub exclude list. Skip their init.
                 CmdLine::initialize();
                 Stopwatch::initialize();
                 PCK::initialize();
                 Delaunay::initialize();
-
-#ifndef GEOGRAM_PSM
-                if (flags & GEOGRAM_INSTALL_BIBLIO) {
-                    Biblio::initialize();
-                }
-#endif
-
-#ifndef GEOGRAM_PSM
-                mesh_io_initialize();
-#endif
 
                 // Clear lastest system error
                 if (flags & GEOGRAM_INSTALL_ERRNO) {
                     errno = 0;
                 }
 
-#ifndef GEOGRAM_PSM
-                // Register attribute types that can be saved into files.
-                geo_register_attribute_type<Numeric::uint8>("bool");
-                geo_register_attribute_type<char>("char");
-		geo_register_attribute_type<unsigned char>("unsigned char");
-                geo_register_attribute_type<int>("int");
-                geo_register_attribute_type<unsigned int>("unsigned int");
-                geo_register_attribute_type<index_t>("index_t");
-                geo_register_attribute_type<signed_index_t>("signed_index_t");
-                geo_register_attribute_type<float>("float");
-                geo_register_attribute_type<double>("double");
-
-                geo_register_attribute_type<vec2>("vec2");
-                geo_register_attribute_type<vec3>("vec3");
-#endif
+                // -fno-exceptions patch: attribute type registration depends
+                // on GEO::GeoFile::register_ascii_attribute_serializer from
+                // basic/geofile.cpp, which we exclude. Delaunay doesn't need
+                // attribute serialization, so skip.
 
 #ifdef GEO_OS_EMSCRIPTEN
 
@@ -158,18 +138,7 @@ namespace GEO {
 
 #endif
 
-#ifndef GEOGRAM_PSM
-                ImageLibrary::initialize() ;
-
-                geo_declare_image_serializer<ImageSerializerSTBReadWrite>("png");
-                geo_declare_image_serializer<ImageSerializerSTBReadWrite>("jpg");
-                geo_declare_image_serializer<ImageSerializerSTBReadWrite>("jpeg");
-                geo_declare_image_serializer<ImageSerializerSTBReadWrite>("tga");
-                geo_declare_image_serializer<ImageSerializerSTBReadWrite>("bmp");
-
-                geo_declare_image_serializer<ImageSerializer_xpm>("xpm") ;
-                geo_declare_image_serializer<ImageSerializer_pgm>("pgm") ;
-#endif
+                // -fno-exceptions patch: ImageLibrary is excluded.
             }
 
             ~GeogramLibSingleton() {
@@ -184,13 +153,8 @@ namespace GEO {
                 }
 
                 PCK::terminate();
-
-#ifndef GEOGRAM_PSM
-                ImageLibrary::terminate() ;
-                Biblio::terminate();
-#endif
-
-                Progress::terminate();
+                // -fno-exceptions patch: ImageLibrary / Biblio / Progress
+                // are excluded; their terminate() calls are dropped.
                 Process::terminate();
                 CmdLine::terminate();
                 Logger::terminate();

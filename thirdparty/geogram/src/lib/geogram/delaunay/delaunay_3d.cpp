@@ -118,7 +118,9 @@ namespace GEO {
         );
 
         if(dimension != 3 && dimension != 4) {
-            throw InvalidDimension(dimension, "Delaunay3d", "3 or 4");
+            // -fno-exceptions patch: see thirdparty/geogram/patches/.
+            // CASSIE always passes dimension == 3 via GEO::Delaunay::create(3, "BDEL").
+            geo_assert_not_reached;
         }
         first_free_ = END_OF_LIST;
         weighted_ = (dimension == 4);
@@ -1199,7 +1201,8 @@ namespace GEO {
         Delaunay3d(4)
     {
         if(dimension != 4) {
-            throw InvalidDimension(dimension, "RegularWeightedDelaunay3d", "4");
+            // -fno-exceptions patch: see thirdparty/geogram/patches/.
+            geo_assert_not_reached;
         }
     }
 

@@ -2237,9 +2237,8 @@ namespace GEO {
                 pos2+1, attribute_name.length()-pos2-2
             );
             attribute_name = attribute_name.substr(0, pos2);
-            try {
-                component = String::to_uint(component_str);
-            } catch(...) {
+            // -fno-exceptions patch: see thirdparty/geogram/patches/.
+            if(!String::from_string(component_str, component)) {
                 return false;
             }
         }

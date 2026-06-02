@@ -80,3 +80,14 @@ Next-session inventory of remaining throws to convert:
 | `delaunay/delaunay_3d.h` | 1 |
 
 Total compile-blocker patch size: ~50 lines across ~8 files.
+
+## Future re-enables
+
+* `mesh/mesh_frame_field.cpp` — currently in the SCsub excludes for the
+  3D Delaunay path. Geogram's frame field implementation drives
+  tri↔quad conversion that would be useful for Blender export
+  workflows. Patch the two throw sites (one `try/catch`, one I/O
+  fallback) and re-enable when a quad-meshing path is wanted.
+* `delaunay/delaunay_2d.cpp` / `delaunay/parallel_delaunay_3d.cpp` —
+  also excluded today; PDEL requires OpenMP which Godot doesn't
+  bring in. Single-thread BDEL is fast enough at our nB scale.
