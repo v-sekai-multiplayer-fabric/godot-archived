@@ -522,6 +522,157 @@ static void _probe_planar(const String &p_label, const PackedVector3Array &p_loo
 			v.size(), int(f.size() / 3), int(us)));
 }
 
+// ── Real CASSIE-data input strokes ────────────────────────────────────────
+//
+// Loads from thirdparty/cassie-data/curves/<name>.curves and runs the
+// triangulator on each stroke (closed by appending the start sample).
+// Lets the perf benches measure against hand-jittered user data instead
+// of synthetic loops — see thirdparty/cassie-data/README.md for the
+// common-vs-wow case discussion.
+
+static std::vector<PackedVector3Array> _load_curves_file(const String &p_path) {
+	std::vector<PackedVector3Array> strokes;
+	Error err;
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ, &err);
+	if (f.is_null() || err != OK) {
+		return strokes;
+	}
+	PackedVector3Array cur;
+	int need = 0;
+	while (!f->eof_reached()) {
+		const String line = f->get_line().strip_edges();
+		if (line.is_empty()) {
+			continue;
+		}
+		if (line.begins_with("v ")) {
+			if (cur.size() > 0) {
+				strokes.push_back(cur);
+				cur = PackedVector3Array();
+			}
+			need = line.substr(2).to_int();
+			cur.reserve(need);
+			continue;
+		}
+		const PackedFloat64Array parts = line.split_floats(" ");
+		if (parts.size() < 3) {
+			continue;
+		}
+		cur.push_back(Vector3(float(parts[0]), float(parts[1]), float(parts[2])));
+	}
+	if (cur.size() > 0) {
+		strokes.push_back(cur);
+	}
+	return strokes;
+}
+
+static String _cassie_data_curve_path(const String &p_file) {
+	// Try CASSIE_DATA_PATH env override first (lets the bench run from
+	// arbitrary working directories on CI), otherwise resolve relative
+	// to the repo root.
+	if (OS::get_singleton()->has_environment("CASSIE_DATA_PATH")) {
+		return OS::get_singleton()->get_environment("CASSIE_DATA_PATH").path_join(p_file);
+	}
+	return String("thirdparty/cassie-data/curves").path_join(p_file);
+}
+
+// Runs the real editing pipeline on a .curves file:
+//   load strokes → CassieSketchGraph::add_stroke (auto-merges nearby
+//   endpoints into shared nodes) → find_cycles → for each cycle,
+//   sample_cycle_boundary → CassieTriangulator::triangulate.
+// Reports per-cycle wall time and aggregate refine sub-stage breakdown.
+static void _probe_curves_file(const String &p_label, const String &p_filename,
+		real_t p_target_edge_length, int p_max_cycles = 16) {
+	const String path = _cassie_data_curve_path(p_filename);
+	std::vector<PackedVector3Array> strokes = _load_curves_file(path);
+	if (strokes.empty()) {
+		MESSAGE(vformat(
+				"[CassieDataProbe] %s skipped: %s not found or empty", p_label, path));
+		return;
+	}
+	const Time *time = Time::get_singleton();
+	Ref<CassieSketchGraph> graph;
+	graph.instantiate();
+	const PackedVector3Array empty_normals;
+	const uint64_t t_pop0 = time->get_ticks_usec();
+	int added = 0;
+	for (size_t i = 0; i < strokes.size(); ++i) {
+		if (strokes[i].size() < 2) {
+			continue;
+		}
+		if (graph->add_stroke(strokes[i], empty_normals) >= 0) {
+			added++;
+		}
+	}
+	const uint64_t pop_us = time->get_ticks_usec() - t_pop0;
+
+	const uint64_t t_fc0 = time->get_ticks_usec();
+	const Array cycles = graph->find_cycles();
+	const uint64_t fc_us = time->get_ticks_usec() - t_fc0;
+
+	int succ = 0, fail = 0, attempted = 0;
+	uint64_t tri_total_us = 0;
+	int total_nB = 0, total_out_v = 0, total_out_f = 0;
+	int nB_min = INT32_MAX, nB_max = 0;
+	for (int i = 0; i < cycles.size() && attempted < p_max_cycles; ++i) {
+		const PackedInt32Array cycle = cycles[i];
+		if (cycle.size() < 3) {
+			continue;
+		}
+		const PackedVector3Array boundary =
+				graph->sample_cycle_boundary(cycle, p_target_edge_length);
+		if (boundary.size() < 3) {
+			continue;
+		}
+		attempted++;
+		const int nb = boundary.size();
+		if (nb < nB_min) nB_min = nb;
+		if (nb > nB_max) nB_max = nb;
+		const uint64_t t0 = time->get_ticks_usec();
+		Dictionary r = CassieTriangulator::triangulate(boundary, p_target_edge_length);
+		const uint64_t us = time->get_ticks_usec() - t0;
+		tri_total_us += us;
+		if (bool(r.get("success", false))) {
+			succ++;
+			PackedVector3Array v = r.get("vertices", PackedVector3Array());
+			PackedInt32Array fi = r.get("faces", PackedInt32Array());
+			total_nB += nb;
+			total_out_v += v.size();
+			total_out_f += int(fi.size() / 3);
+		} else {
+			fail++;
+		}
+	}
+	MESSAGE(vformat(
+			"[CassieDataProbe] %s  strokes_loaded=%d  added=%d  nodes=%d  edges=%d  "
+			"cycles_found=%d  populate=%d us  find_cycles=%d us",
+			p_label, int(strokes.size()), added,
+			graph->get_node_count(), graph->get_edge_count(),
+			int(cycles.size()), int(pop_us), int(fc_us)));
+	MESSAGE(vformat(
+			"[CassieDataProbe] %s  cycles_attempted=%d  succ=%d  fail=%d  "
+			"nB_min/avg/max=(%d,%d,%d)  triangulate_total=%d us  avg_per_cycle=%d us  "
+			"out_verts_sum=%d  out_faces_sum=%d",
+			p_label, attempted, succ, fail,
+			(attempted > 0 ? nB_min : 0),
+			(succ > 0 ? total_nB / succ : 0),
+			nB_max,
+			int(tri_total_us),
+			(attempted > 0 ? int(tri_total_us) / attempted : 0),
+			total_out_v, total_out_f));
+}
+
+TEST_CASE_PENDING("[Cassie][PipelineBench] Cassie-data: hat (common case)") {
+	_probe_curves_file("hat.curves", "hat.curves", real_t(0.05), /*max_strokes=*/16);
+}
+
+TEST_CASE_PENDING("[Cassie][PipelineBench] Cassie-data: vintage_car (wow case)") {
+	_probe_curves_file("vintage_car.curves", "vintage_car.curves", real_t(0.05), /*max_strokes=*/16);
+}
+
+TEST_CASE_PENDING("[Cassie][PipelineBench] Cassie-data: flower (small/sparse)") {
+	_probe_curves_file("flower.curves", "flower.curves", real_t(0.05), /*max_strokes=*/16);
+}
+
 TEST_CASE_PENDING("[Cassie][PipelineBench] Planar loop probe: square / circle / L") {
 	_probe_planar("square(4x6=20pt)", _make_planar_square(6), real_t(0.1));
 	_probe_planar("circle(20pt r=0.5)", _make_planar_circle(20, real_t(0.5)), real_t(0.1));
