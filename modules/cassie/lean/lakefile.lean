@@ -60,6 +60,14 @@ lean_lib «CassieObj» where
 lean_lib «CassiePolylinesJson» where
   roots := #[`CassiePolylinesJson]
 
+-- Phase B (Lean inversion student) — mesh → CASSIE-shaped strokes.
+-- Leaf modules: Mesh, EdgeFeature, AdaptiveK, ChainWalk, Fit,
+-- Pipeline, JsonEmit. Reuses the existing CurveRdp /
+-- CurveGenerateBezier / CurveNewton / CurveCasteljau kernels from
+-- CassieAvbd.
+lean_lib «CassieInverse» where
+  roots := #[`CassieInverse]
+
 -- DiffCloth's original shader-emit exe — kept available because its
 -- IO.FS.writeFile + slangc-invocation pattern is the reference the
 -- CASSIE avbd-codegen mirrors.
@@ -132,6 +140,18 @@ lean_exe «critic» where
 -- CLI). `bash build_obj_static.sh` must have run.
 lean_exe «obj_probe» where
   root := `ObjProbe
+  supportInterpreter := true
+  moreLinkArgs := #[
+    "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/obj_static/libcassie_obj.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libstdc++.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc_eh.a" ]
+
+-- Phase B step 1 — CassieInverse.Mesh smoke test on agenthat2.obj
+-- (loads OBJ via CassieObj FFI, prints edge / valence / dihedral
+-- stats).
+lean_exe «mesh_smoke» where
+  root := `MeshSmoke
   supportInterpreter := true
   moreLinkArgs := #[
     "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/obj_static/libcassie_obj.a",
