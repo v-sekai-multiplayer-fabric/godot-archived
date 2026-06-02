@@ -4,15 +4,26 @@
 #include "core/math/dynamic_bvh.h"
 #include "core/math/math_funcs.h"
 #include "core/math/vector2.h"
+#include "core/os/os.h"
+#include "core/templates/local_vector.h"
 
 #include <cfloat> // FLT_MAX
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+namespace {
+CassieRefineProfile g_refine_profile;
+}
+
+const CassieRefineProfile &cassie_refine_last_profile() {
+	return g_refine_profile;
+}
 
 namespace {
 
@@ -510,38 +521,87 @@ static bool in_circumcircle(Vector3 a, Vector3 b, Vector3 c, Vector3 p) {
 	return det > 0.0f;
 }
 
-static void flip_edges(CMMesh &m) {
-	bool flipped = true;
-	for (int guard = 0; flipped && guard < 20; ++guard) {
-		flipped = false;
-		m.rebuild_adjacency();
+// Out-parameters populated only when caller (cassie_remesh) is profiling.
+// Avoids touching g_refine_profile from inside the hot loop on the no-profile
+// path. The profile-on path pays a few atomic-style stores; the no-profile
+// path is unchanged.
+struct FlipCounters {
+	int guard_iters       = 0;
+	int flips_committed   = 0;
+	int circumcircle_calls = 0;
+};
+
+static void flip_edges(CMMesh &m, FlipCounters *p_counters = nullptr) {
+	// Caller has already rebuilt adjacency; skip the redundant first rebuild.
+	// Iterate a flat LocalVector snapshot of (key, t0, t1) instead of
+	// edge_tris directly — cache-friendly, no per-edge hash lookup. The
+	// snapshot is rebuilt at the top of each pass; m.tris mutations during
+	// the pass are tolerated by the existing opposite()/bounds checks.
+	// ENG-87: ~70 % of refine wall time was here; this kills the hash-map
+	// iteration cost and removes the redundant first/last rebuilds.
+	struct EdgeRec {
+		int va, vb, t0, t1;
+	};
+	LocalVector<EdgeRec> edges;
+	for (int guard = 0; guard < 20; ++guard) {
+		if (p_counters) {
+			p_counters->guard_iters++;
+		}
+		edges.clear();
+		edges.reserve(m.edge_tris.size());
 		for (auto &[key, ts] : m.edge_tris) {
 			if (ts.size() != 2) {
 				continue;
 			}
-			const int va = int(key >> 32), vb = int(key & 0xFFFFFFFFu);
-			if (va >= int(m.verts.size()) || vb >= int(m.verts.size())) {
+			EdgeRec r;
+			r.va = int(key >> 32);
+			r.vb = int(key & 0xFFFFFFFFu);
+			r.t0 = ts[0];
+			r.t1 = ts[1];
+			edges.push_back(r);
+		}
+		bool flipped = false;
+		const int nv = int(m.verts.size());
+		const int nt = int(m.tris.size());
+		for (uint32_t i = 0; i < edges.size(); ++i) {
+			const EdgeRec &e = edges[i];
+			if (e.va >= nv || e.vb >= nv || e.t0 >= nt || e.t1 >= nt) {
 				continue;
 			}
 			auto opposite = [&](int t) -> int {
 				for (int k = 0; k < 3; ++k) {
-					if (m.tris[t].v[k] != va && m.tris[t].v[k] != vb) {
+					if (m.tris[t].v[k] != e.va && m.tris[t].v[k] != e.vb) {
 						return m.tris[t].v[k];
 					}
 				}
 				return -1;
 			};
-			const int vc = opposite(ts[0]);
-			const int vd = opposite(ts[1]);
-			if (vc < 0 || vd < 0 || vc >= int(m.verts.size()) || vd >= int(m.verts.size())) {
+			const int vc = opposite(e.t0);
+			const int vd = opposite(e.t1);
+			if (vc < 0 || vd < 0 || vc >= nv || vd >= nv) {
 				continue;
 			}
-			if (in_circumcircle(m.verts[va].pos, m.verts[vb].pos,
-						m.verts[vc].pos, m.verts[vd].pos)) {
-				m.tris[ts[0]] = { { va, vc, vd }, true };
-				m.tris[ts[1]] = { { vb, vd, vc }, true };
-				flipped = true;
+			if (p_counters) {
+				p_counters->circumcircle_calls++;
 			}
+			if (in_circumcircle(m.verts[e.va].pos, m.verts[e.vb].pos,
+						m.verts[vc].pos, m.verts[vd].pos)) {
+				m.tris[e.t0] = { { e.va, vc, vd }, true };
+				m.tris[e.t1] = { { e.vb, vd, vc }, true };
+				flipped = true;
+				if (p_counters) {
+					p_counters->flips_committed++;
+				}
+			}
+		}
+		if (!flipped) {
+			break;
+		}
+		// Only rebuild when a subsequent pass might still happen. The final
+		// rebuild after the no-op pass is skipped — caller (cassie_remesh)
+		// rebuilds before the next sub-stage anyway.
+		if (guard + 1 < 20) {
+			m.rebuild_adjacency();
 		}
 	}
 }
@@ -649,9 +709,28 @@ void cassie_remesh(PackedVector3Array &p_verts, PackedInt32Array &p_indices,
 	if (p_verts.size() < 3 || p_indices.size() < 3) {
 		return;
 	}
+	// ENG-87 sub-stage probe — env-gated, zero overhead when unset.
+	const bool profile =
+			OS::get_singleton() != nullptr &&
+			OS::get_singleton()->has_environment("CASSIE_REFINE_PROFILE");
+	if (profile) {
+		g_refine_profile = CassieRefineProfile{};
+	}
+	auto stamp_us = [](const std::chrono::steady_clock::time_point &t0) {
+		const auto t1 = std::chrono::steady_clock::now();
+		return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+				t1 - t0).count());
+	};
+
 	CMMesh m = from_packed(p_verts, p_indices);
-	m.rebuild_adjacency();
-	m.detect_boundary();
+
+	{
+		const auto t0 = profile ? std::chrono::steady_clock::now()
+								: std::chrono::steady_clock::time_point{};
+		m.rebuild_adjacency();
+		m.detect_boundary();
+		if (profile) g_refine_profile.adjacency_us += stamp_us(t0);
+	}
 
 	// Build DynamicBVH over the reference DMWT surface (O(n log n) once).
 	// All per-vertex projection queries during split and smooth are then O(log n).
@@ -659,8 +738,11 @@ void cassie_remesh(PackedVector3Array &p_verts, PackedInt32Array &p_indices,
 	CMMesh ref;
 	RefMeshBVH ref_bvh;
 	if (has_ref) {
+		const auto t0 = profile ? std::chrono::steady_clock::now()
+								: std::chrono::steady_clock::time_point{};
 		ref = from_packed(p_ref_verts, p_ref_indices);
 		ref_bvh.build(ref.verts, ref.tris);
+		if (profile) g_refine_profile.bvh_build_us += stamp_us(t0);
 	}
 	const RefMeshBVH *bvh_ptr = has_ref ? &ref_bvh : nullptr;
 
@@ -668,16 +750,63 @@ void cassie_remesh(PackedVector3Array &p_verts, PackedInt32Array &p_indices,
 	const float lo = (4.0f / 5.0f) * p_target_edge_length;
 
 	for (int iter = 0; iter < p_iterations; ++iter) {
-		split_long_edges(m, hi, bvh_ptr);
-		m.rebuild_adjacency();
-		m.detect_boundary();
-		collapse_short_edges(m, lo);
-		m.rebuild_adjacency();
-		m.detect_boundary();
-		flip_edges(m);
-		m.rebuild_adjacency();
-		m.detect_boundary();
-		smooth_vertices(m, bvh_ptr);
+		if (profile) g_refine_profile.iterations++;
+		{
+			const auto t0 = profile ? std::chrono::steady_clock::now()
+									: std::chrono::steady_clock::time_point{};
+			split_long_edges(m, hi, bvh_ptr);
+			if (profile) g_refine_profile.split_us += stamp_us(t0);
+		}
+		{
+			const auto t0 = profile ? std::chrono::steady_clock::now()
+									: std::chrono::steady_clock::time_point{};
+			m.rebuild_adjacency();
+			m.detect_boundary();
+			if (profile) g_refine_profile.adjacency_us += stamp_us(t0);
+		}
+		{
+			const auto t0 = profile ? std::chrono::steady_clock::now()
+									: std::chrono::steady_clock::time_point{};
+			collapse_short_edges(m, lo);
+			if (profile) g_refine_profile.collapse_us += stamp_us(t0);
+		}
+		{
+			const auto t0 = profile ? std::chrono::steady_clock::now()
+									: std::chrono::steady_clock::time_point{};
+			m.rebuild_adjacency();
+			m.detect_boundary();
+			if (profile) g_refine_profile.adjacency_us += stamp_us(t0);
+		}
+		{
+			const auto t0 = profile ? std::chrono::steady_clock::now()
+									: std::chrono::steady_clock::time_point{};
+			FlipCounters fc;
+			flip_edges(m, profile ? &fc : nullptr);
+			const uint64_t flip_dt = profile ? stamp_us(t0) : 0;
+			if (profile) {
+				g_refine_profile.flip_us += flip_dt;
+				if (iter < 3) {
+					g_refine_profile.flip_us_iter[iter] += flip_dt;
+				}
+				g_refine_profile.flip_calls++;
+				g_refine_profile.flip_guard_iters += fc.guard_iters;
+				g_refine_profile.flips_committed += fc.flips_committed;
+				g_refine_profile.circumcircle_calls += fc.circumcircle_calls;
+			}
+		}
+		{
+			const auto t0 = profile ? std::chrono::steady_clock::now()
+									: std::chrono::steady_clock::time_point{};
+			m.rebuild_adjacency();
+			m.detect_boundary();
+			if (profile) g_refine_profile.adjacency_us += stamp_us(t0);
+		}
+		{
+			const auto t0 = profile ? std::chrono::steady_clock::now()
+									: std::chrono::steady_clock::time_point{};
+			smooth_vertices(m, bvh_ptr);
+			if (profile) g_refine_profile.smooth_us += stamp_us(t0);
+		}
 	}
 
 	to_packed(m, p_verts, p_indices);

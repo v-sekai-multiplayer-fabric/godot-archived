@@ -228,6 +228,11 @@ Dictionary CassieTriangulator::triangulate(const PackedVector3Array &p_boundary,
 			 t_ep_midpts = 0, t_ep_finalize = 0;
 	// dmwt_prep sub-stages (post-ENG-82 follow-up).
 	uint64_t t_dp_gentri = 0, t_dp_buildlist = 0, t_dp_delaunay = 0;
+	// refine sub-stages (ENG-87 probe). Populated by cassie_remesh under
+	// the CASSIE_REFINE_PROFILE env gate; readable via cassie_refine_last_profile().
+	uint64_t t_rf_bvh = 0, t_rf_split = 0, t_rf_collapse = 0,
+			 t_rf_flip = 0, t_rf_smooth = 0, t_rf_adj = 0;
+	int rf_iters = 0;
 	int ep_perturb_iters = 0;
 
 	const uint64_t t_mc0 = verbose ? time->get_ticks_usec() : 0;
@@ -333,6 +338,14 @@ Dictionary CassieTriangulator::triangulate(const PackedVector3Array &p_boundary,
 	refine_patch(packed_verts, packed_idx, p_target_edge_length, ref_verts, ref_idx);
 	if (verbose) {
 		t_refine = time->get_ticks_usec() - t_rf0;
+		const CassieRefineProfile &rp = cassie_refine_last_profile();
+		t_rf_bvh      = rp.bvh_build_us;
+		t_rf_split    = rp.split_us;
+		t_rf_collapse = rp.collapse_us;
+		t_rf_flip     = rp.flip_us;
+		t_rf_smooth   = rp.smooth_us;
+		t_rf_adj      = rp.adjacency_us;
+		rf_iters      = rp.iterations;
 	}
 
 	if (verbose) {
@@ -346,6 +359,19 @@ Dictionary CassieTriangulator::triangulate(const PackedVector3Array &p_boundary,
 				"[CassieTriangulator]   dmwt_prep: genTri=%d us (delaunay3d=%d us)  "
 				"buildList=%d us",
 				int(t_dp_gentri), int(t_dp_delaunay), int(t_dp_buildlist)));
+		print_line(vformat(
+				"[CassieTriangulator]   refine: bvh=%d us  split=%d us  collapse=%d us  "
+				"flip=%d us  smooth=%d us  adjacency=%d us  iters=%d",
+				int(t_rf_bvh), int(t_rf_split), int(t_rf_collapse),
+				int(t_rf_flip), int(t_rf_smooth), int(t_rf_adj), rf_iters));
+		const CassieRefineProfile &rp = cassie_refine_last_profile();
+		print_line(vformat(
+				"[CassieTriangulator]   refine.flip: per_iter=[%d,%d,%d] us  "
+				"calls=%d  guard_iters=%d  flips_committed=%d  circumcircle_calls=%d",
+				int(rp.flip_us_iter[0]), int(rp.flip_us_iter[1]),
+				int(rp.flip_us_iter[2]), rp.flip_calls,
+				rp.flip_guard_iters, rp.flips_committed,
+				rp.circumcircle_calls));
 		print_line(vformat(
 				"[CassieTriangulator]   edgeProtect: perturb=%d us (iters=%d)  "
 				"isprotected=%d us  protectCorner=%d us  insertMidPoints=%d us  "
