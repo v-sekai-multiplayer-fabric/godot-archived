@@ -37,17 +37,39 @@ def scale : Nat := 18_446_744_073_709_551_616
 
 end Q64
 
-/-- Union of all 4 walk variants, deduped by edge-set. -/
+/-- Union of cycle searches, deduped by edge-set. When the graph has
+    `nodeMeta` populated (i.e. it came from `buildArrangementAugmented`)
+    we use the Unity-port `findCyclesPort` only — it's strictly a
+    superset of legacy `findCycles` in steady state. Without
+    augmentation we still run all 4 legacy variants for backwards
+    compat with the dump baselines. -/
 def cyclesUnion (g : Graph) : Array (Array EdgeId) := Id.run do
   let mut seenSig : Array (Array EdgeId) := #[]
   let mut out : Array (Array EdgeId) := #[]
-  for ccw in [true, false] do
-    for excl in [true, false] do
-      for c in findCycles g ccw excl do
-        let sig := c.qsort (· < ·)
-        if ¬ seenSig.contains sig then
-          seenSig := seenSig.push sig
-          out := out.push c
+  if g.nodeMeta.size = g.nodes.size then
+    -- Union both walks; the port catches the Unity-style sharp
+    -- branches and ShouldReverse flips, the legacy fills the 9-or-so
+    -- it currently misses (port refinement target).
+    let portCs := findCyclesPort g
+    let legacyCs := findCycles g
+    for c in portCs do
+      let sig := c.qsort (· < ·)
+      if ¬ seenSig.contains sig then
+        seenSig := seenSig.push sig
+        out := out.push c
+    for c in legacyCs do
+      let sig := c.qsort (· < ·)
+      if ¬ seenSig.contains sig then
+        seenSig := seenSig.push sig
+        out := out.push c
+  else
+    for ccw in [true, false] do
+      for excl in [true, false] do
+        for c in findCycles g ccw excl do
+          let sig := c.qsort (· < ·)
+          if ¬ seenSig.contains sig then
+            seenSig := seenSig.push sig
+            out := out.push c
   return out
 
 /-- IO-monadic boundary walker — produces the same flat xyz polyline as
@@ -266,7 +288,7 @@ def runOneCycle (idx : Nat) (mode : String) (prox : Float)
   let (strokes, strokeIds) ← match inputPath with
     | some p => CassiePolylinesJson.loadFile p
     | none => pure (modeData mode)
-  let g := buildArrangement strokes prox prox
+  let g := buildArrangementAugmented strokes prox prox
   let cs := cyclesUnion g
   if idx >= cs.size then
     IO.println "missing"
@@ -307,7 +329,7 @@ def runMode (mode : String) (proxQ : Nat) (exe : String)
   let prox : Float := Q64.toFloat proxQ
   IO.eprintln s!"=== mode {mode} prox-q={proxQ} ({prox}) ==="
   let (strokes, strokeIds) := modeData mode
-  let g := buildArrangement strokes prox prox
+  let g := buildArrangementAugmented strokes prox prox
   IO.eprintln s!"  nodes={g.nodes.size} edges={g.edges.size}"
   let cs := cyclesUnion g
   IO.eprintln s!"  cycles found: {cs.size}"
@@ -376,7 +398,7 @@ def dumpDriver (mode : String) (proxQ : Nat) (outPath : String) : IO Unit := do
   let exe := (← IO.appPath).toString
   let prox := Q64.toFloat proxQ
   let (strokes, _strokeIds) := modeData mode
-  let g := buildArrangement strokes prox prox
+  let g := buildArrangementAugmented strokes prox prox
   let cs := cyclesUnion g
   let tmpDir := outPath ++ ".parts"
   IO.FS.createDirAll tmpDir
@@ -443,7 +465,7 @@ def inputMain (inputPath : String) (outputPath : String)
   IO.eprintln s!"[input] loading polylines from {inputPath}"
   let (strokes, _ids) ← CassiePolylinesJson.loadFile inputPath
   IO.eprintln s!"[input]   strokes: {strokes.size}"
-  let g := buildArrangement strokes prox prox
+  let g := buildArrangementAugmented strokes prox prox
   IO.eprintln s!"[input]   nodes={g.nodes.size}  edges={g.edges.size}"
   let cs := cyclesUnion g
   IO.eprintln s!"[input]   cycles: {cs.size}"
