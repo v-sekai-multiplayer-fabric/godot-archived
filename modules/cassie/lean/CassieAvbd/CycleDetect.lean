@@ -19,10 +19,12 @@ For rotation interpolation in the walking-normal parallel transport
    "frame at node B", reuse the 7-point star encoding from
    `many_bone_ik` (E:\many_bone_ik/src/ik_effector_3d.cpp
    IKEffector3D::update_effector_tip_headings): 1 origin offset +
-   ±X/±Y/±Z = 6 axis tips with optional per-axis priority weights.
-   Solved via QCP (Quaternion Characteristic Polynomial) for the best
-   rigid rotation between two stars — more robust than axis-angle
-   when the two frames are close to anti-parallel.
+   ±X/±Y/±Z = 6 axis tips with optional per-axis priority weights —
+   then solve via this project's polar decomposition
+   (`CassieAvbd.PolarDecomp` / `cassie_polar.cpp`), NOT QCP. The polar
+   path computes R = H · (HᵀH)^(-1/2) directly in 3×3 matrix-land, no
+   quaternion intermediate, no SO(3) double-cover ambiguity. Pinned in
+   Lean via `native_decide` against the C++ implementation.
 -/
 
 namespace CassieAvbd.CycleDetect
