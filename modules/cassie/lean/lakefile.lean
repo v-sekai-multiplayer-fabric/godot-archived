@@ -44,3 +44,11 @@ lean_exe «emit_shaders» where
 lean_exe «avbd-codegen» where
   root := `CassieAvbd.Codegen
   supportInterpreter := true
+
+-- CycleDetect parameter sweep — `lake exe cycle_sweep` runs the
+-- arrangement build + cycle finder over a small (proximity, mergeEps)
+-- grid against the hat fixture and prints exact-match counts. Iterates
+-- the algorithm in ~few-seconds without going through the C++ runtime.
+lean_exe «cycle_sweep» where
+  root := `CycleSweep
+  supportInterpreter := true

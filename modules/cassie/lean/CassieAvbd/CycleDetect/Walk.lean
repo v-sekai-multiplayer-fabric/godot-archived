@@ -23,7 +23,8 @@ namespace CassieAvbd.CycleDetect
     (least out-of-plane) edge if all in-plane candidates fail the
     0.7 magnitude threshold. -/
 def nextEdgeAt (g : Graph) (n : NodeId) (incoming : EdgeId)
-    (planeN : Vec3) (wantCcw : Bool) : Option EdgeId :=
+    (planeN : Vec3) (wantCcw : Bool) (excludeOop : Bool := true)
+    : Option EdgeId :=
   let eids := nodeEdges g n
   if eids.size < 2 then none
   else if eids.size = 2 then
@@ -45,7 +46,7 @@ def nextEdgeAt (g : Graph) (n : NodeId) (incoming : EdgeId)
       let t := tangentAwayFrom e n
       let pUn := sub t (scl planeN (dot t planeN))
       let pMag := vlen pUn
-      if pMag < 0.7 then
+      if excludeOop ∧ pMag < 0.7 then
         if pMag > fbMag then fbMag := pMag; fb := some eid
         continue
       if pMag < 1e-10 then continue
@@ -96,7 +97,8 @@ def graphPlaneNormal (g : Graph) : Vec3 := Id.run do
 /-- Walk every half-edge once. Returns the list of cycles found,
     each as an `Array EdgeId` in traversal order. Duplicates across
     starting half-edges are removed by edge-set signature. -/
-def findCycles (g : Graph) (wantCcw : Bool := true) : Array (Array EdgeId) :=
+def findCycles (g : Graph) (wantCcw : Bool := true)
+    (excludeOop : Bool := true) : Array (Array EdgeId) :=
   Id.run do
     let planeN := graphPlaneNormal g
     let mut cycles : Array (Array EdgeId) := #[]
@@ -116,7 +118,7 @@ def findCycles (g : Graph) (wantCcw : Bool := true) : Array (Array EdgeId) :=
           path := path.push curEid
           pathArr := pathArr.push curEid
           let nextNid := opposite g.edges[curEid]! curNid
-          match nextEdgeAt g nextNid curEid planeN wantCcw with
+          match nextEdgeAt g nextNid curEid planeN wantCcw excludeOop with
           | none => closed := false; break
           | some nextEid =>
             if nextEid = seedEid ∧ nextNid = startNid then
