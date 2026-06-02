@@ -136,12 +136,12 @@ def triangleGraph : Graph :=
       { pts := #[(0.5, 0.0, 1.0), (0.0, 0.0, 0.0)], na := 2, nb := 0, src := 2 }   -- CA
     ] }
 
-/-- Triangle: 3 nodes, 3 edges. Smoke test. -/
+-- Triangle: 3 nodes, 3 edges. Smoke test.
 #eval triangleGraph.nodes.size  -- expect 3
 #eval triangleGraph.edges.size  -- expect 3
 
-/-- Pick the next edge at B (=1) walking in from AB(=0) in the Y-up
-    plane, CCW direction. Expect BC (=1). -/
+-- Pick the next edge at B (= node 1) walking in from AB (= edge 0) in
+-- the Y-up plane, CCW direction. Expect BC (= edge 1).
 #eval nextEdgeAt triangleGraph 1 0 (0.0, 1.0, 0.0) true  -- expect some 1
 
 end CassieAvbd.CycleDetect
