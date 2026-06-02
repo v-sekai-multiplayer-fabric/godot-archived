@@ -90,24 +90,19 @@ namespace GEO {
         }
         CVT.compute_initial_sampling(nb_points, true); // true: for verbose
 
-        try {
+        // -fno-exceptions patch: see thirdparty/geogram/patches/.
+        // Upstream wrapped each solver in try{}/catch(TaskCanceled);
+        // no cancel UI in our usage.
+        {
             ProgressTask progress("Lloyd", 100);
             CVT.set_progress_logger(&progress);
             CVT.Lloyd_iterations(nb_Lloyd_iter);
         }
-        catch(const TaskCanceled&) {
-            // TODO_CANCEL
-        }
 
         if(nb_Newton_iter != 0) {
-            try {
-                ProgressTask progress("Newton", 100);
-                CVT.set_progress_logger(&progress);
-                CVT.Newton_iterations(nb_Newton_iter, Newton_m);
-            }
-            catch(const TaskCanceled&) {
-                // TODO_CANCEL
-            }
+            ProgressTask progress("Newton", 100);
+            CVT.set_progress_logger(&progress);
+            CVT.Newton_iterations(nb_Newton_iter, Newton_m);
         }
 
         if(M_in.vertices.dimension() == 6 &&

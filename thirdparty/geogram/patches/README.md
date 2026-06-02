@@ -101,9 +101,34 @@ flipping it on is one SCsub line:
 3. Build → iterate on the throw sites the parameterization pull-in
    surfaces — same pattern as ENG-88.
 
-The architectural shape is: triangulate (Geogram BDEL) → `refine_patch`
-remeshes tris (current pipeline) → **optional `frame_field` quad
-conversion at Blender export time**. Refine itself stays tri-only.
+**Architecture — quad-first, per-CASSIE-3D-patch.**
+
+The current `triangulate → refine_patch → done` is tri all the way
+through. The right shape is to emit each CASSIE 3D patch *as a quad
+mesh* — frame field and quad remesh run on each small per-cycle patch
+(~100–200 verts post-DMWT), not on a unified mesh at export time:
+
+1. `CassieSketchGraph::sample_cycle_boundary` → boundary polyline.
+2. `CassieTriangulator::triangulate` (Geogram BDEL, ENG-88, shipped)
+   → small tri patch.
+3. **Frame field on the patch** — 4-symmetric direction field. Cheap
+   at this size.
+4. **Quad remesh using the field** — replaces tri `refine_patch`.
+   Geogram's `mesh_remesh` (currently excluded — needs throw patches)
+   or PMP's `isotropic_remeshing` are the candidates.
+5. `CassieSurfaceManager::_materialize_patch_sync` returns a
+   `CassieSurfacePatch` whose mesh is already quad — ready for
+   Blender, subdivision surfaces (Catmull-Clark), or sculpting.
+
+Per-patch scope keeps the cost trivial (no giant frame-field solve)
+and matches `CassieSurfaceManager`'s existing one-patch-per-cycle
+flow — async via `ENG-86` still applies unchanged.
+
+The frame_field no-exceptions patches in this commit are the first
+prerequisite. Next patches:
+* `parameterization/mesh_atlas_maker.cpp` — single `catch(...)` site
+  (the PGP/global_param solvers it composes have no throws).
+* `mesh/mesh_remesh.cpp` — for the quad remesh step itself.
 * `delaunay/delaunay_2d.cpp` — excluded today. Re-enable if a 2D
   Delaunay user appears.
 

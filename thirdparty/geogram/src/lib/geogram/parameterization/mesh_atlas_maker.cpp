@@ -289,7 +289,10 @@ namespace {
                 }
             }
 
-            try {
+            // -fno-exceptions patch: see thirdparty/geogram/patches/.
+            // Upstream wrapped this loop in try{}/catch(TaskCanceled);
+            // no cancel UI in our usage, so the loop runs unconditionally.
+            {
                 while(!S.empty()) {
                     Mesh* M = S.top();
                     S.pop();
@@ -365,9 +368,10 @@ namespace {
                     }
                     delete M;
                 }
-            } catch(...) {
-                Logger::out("Atlas") << "Job canceled" << std::endl;
             }
+            // -fno-exceptions patch: see thirdparty/geogram/patches/.
+            // Upstream caught TaskCanceled from the ProgressTask UI; we
+            // don't have a cancel path, so the catch is unreachable.
         }
 
     protected:
