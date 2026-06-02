@@ -207,6 +207,72 @@ void _make_winding_consistent(PackedInt32Array &p_idx) {
 	}
 }
 
+// Strip triangles until the mesh is 2-manifold: every interior edge
+// shared by exactly 2 triangles, every boundary edge by exactly 1.
+// DMWT minimizes a weight sum and does NOT guarantee manifoldness —
+// it can output internal walls (edge shared by 3+ tris) and other
+// artefacts. Repeatedly: find an over-incident edge, drop the
+// smallest-area triangle from the offending set, rebuild adjacency.
+// O((non_manifold_count) · E) — non_manifold_count is small in practice.
+void _enforce_manifold(const PackedVector3Array &p_verts,
+		PackedInt32Array &p_idx) {
+	const int initial_nt = int(p_idx.size() / 3);
+	if (initial_nt < 2) {
+		return;
+	}
+	auto edge_key = [](int a, int b) -> uint64_t {
+		if (a > b) std::swap(a, b);
+		return (uint64_t(uint32_t(a)) << 32) | uint64_t(uint32_t(b));
+	};
+	std::vector<bool> alive(initial_nt, true);
+	bool any_dropped = true;
+	while (any_dropped) {
+		any_dropped = false;
+		std::unordered_map<uint64_t, std::vector<int>> edge_to_tris;
+		for (int t = 0; t < initial_nt; ++t) {
+			if (!alive[t]) continue;
+			for (int e = 0; e < 3; ++e) {
+				const int a = p_idx[t * 3 + e];
+				const int b = p_idx[t * 3 + (e + 1) % 3];
+				edge_to_tris[edge_key(a, b)].push_back(t);
+			}
+		}
+		for (const auto &kv : edge_to_tris) {
+			if (kv.second.size() <= 2) {
+				continue;
+			}
+			// Over-incident edge — drop the smallest-area triangle.
+			int worst = -1;
+			double worst_area = 1e30;
+			for (int tt : kv.second) {
+				const Vector3 v0 = p_verts[p_idx[tt * 3 + 0]];
+				const Vector3 v1 = p_verts[p_idx[tt * 3 + 1]];
+				const Vector3 v2 = p_verts[p_idx[tt * 3 + 2]];
+				const double area = 0.5 * double((v1 - v0).cross(v2 - v0).length());
+				if (area < worst_area) {
+					worst_area = area;
+					worst = tt;
+				}
+			}
+			if (worst >= 0) {
+				alive[worst] = false;
+				any_dropped = true;
+				break;
+			}
+		}
+	}
+	// Compact survivors back into p_idx.
+	PackedInt32Array out;
+	out.reserve(initial_nt * 3);
+	for (int t = 0; t < initial_nt; ++t) {
+		if (!alive[t]) continue;
+		out.push_back(p_idx[t * 3 + 0]);
+		out.push_back(p_idx[t * 3 + 1]);
+		out.push_back(p_idx[t * 3 + 2]);
+	}
+	p_idx = out;
+}
+
 // Build Godot packed arrays from flat double/int vectors from DMWT.
 void dmwt_to_packed(const std::vector<double> &verts, const std::vector<int> &faces,
 		PackedVector3Array &out_verts, PackedInt32Array &out_idx) {
@@ -406,8 +472,13 @@ Dictionary CassieTriangulator::triangulate(const PackedVector3Array &p_boundary,
 	PackedVector3Array packed_verts;
 	PackedInt32Array packed_idx;
 	dmwt_to_packed(verts, faces, packed_verts, packed_idx);
-	// DelaunayFaces' (a,b,d) ascending dedupe destroys orientation;
-	// make the triangle winding self-consistent before refine/export.
+	// DMWT's minimum-weight subset doesn't enforce 2-manifold. Upstream
+	// gets manifoldness for free from pmp::SurfaceMesh (its half-edge
+	// data structure rejects non-manifold add_triangle calls). We don't
+	// have PMP, so enforce explicitly: drop offending triangles until
+	// every interior edge has ≤2 incident faces.
+	_enforce_manifold(packed_verts, packed_idx);
+	// Then make winding self-consistent across the surviving triangles.
 	_make_winding_consistent(packed_idx);
 	if (verbose) {
 		t_pack = time->get_ticks_usec() - t_pk0;
