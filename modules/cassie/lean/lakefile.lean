@@ -31,6 +31,20 @@ lean_lib «Cloth» where
 lean_lib «CassieAvbd» where
   roots := #[`CassieAvbd]
 
+-- PMP FFI bindings: Lean side of `pmp::SurfaceMesh` +
+-- `uniform_remeshing` / `implicit_smoothing` for the surface-fairing
+-- step of the cycle-detect pipeline. C wrapper resolution lives at
+-- modules/cassie/src/lean_ffi/cassie_pmp_ffi.cpp (follow-up).
+lean_lib «CassiePmp» where
+  roots := #[`CassiePmp]
+
+-- geogram BDEL Delaunay bindings — boundary → Delaunay → vertices /
+-- triangles. Thin re-exposure of cassie_triangulator's existing C++
+-- entry point. C wrapper at
+-- modules/cassie/src/lean_ffi/cassie_geogram_ffi.cpp (follow-up).
+lean_lib «CassieGeogram» where
+  roots := #[`CassieGeogram]
+
 -- DiffCloth's original shader-emit exe — kept available because its
 -- IO.FS.writeFile + slangc-invocation pattern is the reference the
 -- CASSIE avbd-codegen mirrors.
