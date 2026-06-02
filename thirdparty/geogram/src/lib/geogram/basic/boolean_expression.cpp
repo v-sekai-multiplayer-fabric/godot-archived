@@ -38,6 +38,7 @@
  */
 
 #include <geogram/basic/boolean_expression.h>
+#include <cstdlib>
 
 namespace GEO {
 
@@ -89,9 +90,7 @@ namespace GEO {
             next_char();
             bool result = parse_or();
             if(cur_char() != ')') {
-                throw std::logic_error(
-                    std::string("Unmatched parenthesis: ")+cur_char()
-                );
+                std::abort(); // CASSIE -fno-exceptions: unreachable from CDT2d path
             }
             next_char();
             return result;
@@ -103,7 +102,7 @@ namespace GEO {
         if((cur_char() >= 'A' && cur_char() <= 'Z') || cur_char() == 'x') {
             return parse_variable();
         }
-        throw std::logic_error("Syntax error");
+        std::abort(); // CASSIE -fno-exceptions: unreachable from CDT2d path
     }
 
     bool BooleanExpression::parse_variable() {
@@ -113,7 +112,7 @@ namespace GEO {
             next_char();
         } else {
             if(cur_char() != 'x') {
-                throw std::logic_error("Syntax error in variable");
+                std::abort(); // CASSIE -fno-exceptions: unreachable from CDT2d path
             }
             next_char();
             while(cur_char() >= '0' && cur_char() <= '9') {
@@ -122,7 +121,7 @@ namespace GEO {
             }
         }
         if(bit > 31) {
-            throw std::logic_error("Bit larger than 31");
+            std::abort(); // CASSIE -fno-exceptions: unreachable from CDT2d path
         }
         return ((x_ & (index_t(1u) << bit)) != 0);
     }
@@ -133,7 +132,7 @@ namespace GEO {
 
     void BooleanExpression::next_char() {
         if(ptr_ == expr_.end()) {
-            throw std::logic_error("Unexpected end of string");
+            std::abort(); // CASSIE -fno-exceptions: unreachable from CDT2d path
         }
         ptr_++;
     }

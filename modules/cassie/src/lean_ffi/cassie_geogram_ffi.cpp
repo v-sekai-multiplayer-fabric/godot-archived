@@ -52,12 +52,35 @@ LEAN_EXPORT lean_obj_res cassie_geogram_delaunay_from_boundary(
 	auto *res = new DelaunayResult();
 	if (n_pts >= 3) {
 		const double *src = lean_float_array_cptr(positions);
-		// Geogram 2D Delaunay takes XY pairs; the boundary comes in as
-		// flat XYZ, so strip Y (CASSIE's "up") into a temporary buffer.
-		std::vector<double> xy(2 * n_pts);
+		// Geogram 2D Delaunay takes XY pairs; strip Y (CASSIE's "up").
+		// Dedup: drop consecutive identical samples *and* drop a
+		// trailing sample that equals the first (closed-loop redundancy).
+		// CDT2d aborts (not throws) on duplicate constraint endpoints —
+		// only the Lean side ever sees the post-dedup count.
+		std::vector<double> xy;
+		std::vector<size_t> kept;
+		xy.reserve(2 * n_pts);
+		kept.reserve(n_pts);
+		const double eps2 = 1e-20;
+		auto same = [&](size_t i, size_t j) -> bool {
+			const double dx = src[3*i+0] - src[3*j+0];
+			const double dz = src[3*i+2] - src[3*j+2];
+			return dx*dx + dz*dz < eps2;
+		};
 		for (size_t i = 0; i < n_pts; ++i) {
-			xy[2 * i + 0] = src[3 * i + 0];
-			xy[2 * i + 1] = src[3 * i + 2];
+			if (!kept.empty() && same(i, kept.back())) continue;
+			kept.push_back(i);
+			xy.push_back(src[3*i+0]);
+			xy.push_back(src[3*i+2]);
+		}
+		while (kept.size() >= 2 && same(kept.front(), kept.back())) {
+			kept.pop_back();
+			xy.pop_back(); xy.pop_back();
+		}
+		n_pts = kept.size();
+		if (n_pts < 3) {
+			lean_dec_ref(positions);
+			return lean_io_result_mk_ok(lean_box_usize(reinterpret_cast<size_t>(res)));
 		}
 		// CDT2d is *not* a Delaunay factory creator — it's a direct class
 		// (CDTBase2d subclass), so GEO::Delaunay::create(2, "BDEL2d")
@@ -106,7 +129,7 @@ LEAN_EXPORT lean_obj_res cassie_geogram_delaunay_from_boundary(
 					remap[v] = int32_t(inv.size());
 					int32_t input_idx = -1;
 					for (size_t i = 0; i < n_pts; ++i) {
-						if (user_idx[i] == v) { input_idx = int32_t(i); break; }
+						if (user_idx[i] == v) { input_idx = int32_t(kept[i]); break; }
 					}
 					inv.push_back(input_idx);
 				}

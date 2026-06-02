@@ -56,6 +56,13 @@ LEAN_EXPORT lean_obj_res cassie_pmp_mesh_new(
 		if (a >= n_verts || b >= n_verts || c >= n_verts) {
 			continue;
 		}
+		if (a == b || b == c || a == c) {
+			continue;
+		}
+		// Caller (Lean side) is expected to hand only manifold input.
+		// PMP's add_face throws on non-manifold; the FFI lets that abort
+		// the process so the offending cycle gets flagged at its source
+		// rather than silently producing a half-built mesh.
 		mesh->add_face({ vmap[a], vmap[b], vmap[c] });
 	}
 	lean_dec_ref(positions);

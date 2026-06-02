@@ -20,7 +20,7 @@ CXXFLAGS=(
   -std=c++17
   -O2
   -fPIC
-  -fexceptions
+  -fno-exceptions
   -DGEOGRAM_WITH_BUILTIN_DEPS
   -DGEOGRAM_USE_BUILTIN_DEPS
   -DGEO_OS_WINDOWS
