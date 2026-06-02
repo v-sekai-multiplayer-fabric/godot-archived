@@ -87,6 +87,43 @@ def pickLongestCycle (g : Graph) (cs : Array (Array EdgeId)) :
   | some i => return some cs[i]!
   | none => return none
 
+/-- 2D orientation (cross product sign) on the XZ plane. -/
+@[inline] def orient2D (ax az bx bz cx cz : Float) : Float :=
+  (bx - ax) * (cz - az) - (bz - az) * (cx - ax)
+
+/-- Strict 2D segment-segment crossing. Endpoints touching don't count
+    (the closed-loop sample emission has adjacent segments share an
+    endpoint by construction). -/
+def segsCross (ax az bx bz cx cz dx dz : Float) : Bool :=
+  let o1 := orient2D ax az bx bz cx cz
+  let o2 := orient2D ax az bx bz dx dz
+  let o3 := orient2D cx cz dx dz ax az
+  let o4 := orient2D cx cz dx dz bx bz
+  (o1 > 0 && o2 < 0 || o1 < 0 && o2 > 0)
+    && (o3 > 0 && o4 < 0 || o3 < 0 && o4 > 0)
+
+/-- True if the XZ-projected boundary polygon self-intersects — any two
+    non-adjacent edges cross. CDT2d's exact predicates abort on these,
+    so the cycle is unsuitable for triangulation regardless. -/
+def boundarySelfIntersects (bd : FloatArray) (n : Nat) : Bool := Id.run do
+  for i in [:n] do
+    let i' := (i + 1) % n
+    let ax := bd[3*i]!
+    let az := bd[3*i + 2]!
+    let bx := bd[3*i']!
+    let bz := bd[3*i' + 2]!
+    for j in [i + 2 : n] do
+      -- Skip the closing pair (last edge wraps to share endpoint with first).
+      if i = 0 && j = n - 1 then continue
+      let j' := (j + 1) % n
+      let cx := bd[3*j]!
+      let cz := bd[3*j + 2]!
+      let dx := bd[3*j']!
+      let dz := bd[3*j' + 2]!
+      if segsCross ax az bx bz cx cz dx dz then
+        return true
+  return false
+
 /-- Shoelace area of the XZ projection. If ~0 the polygon is degenerate
     (collinear / collapsed-vertical) and CDT2d will abort on it. -/
 def xzShoelaceArea (bd : FloatArray) (n : Nat) : Float := Id.run do
@@ -116,6 +153,7 @@ def patchOne (g : Graph) (cycle : Array EdgeId) :
   let n := bd.size / 3
   if n < 4 then return none
   if xzShoelaceArea bd n < 1.0e-8 then return none
+  if boundarySelfIntersects bd n then return none
   let dh ← delaunayFromBoundary n.toUSize bd 0.0
   let nv ← CassieGeogram.nVertices dh
   let nt ← CassieGeogram.nTriangles dh
@@ -129,7 +167,21 @@ def patchOne (g : Graph) (cycle : Array EdgeId) :
   delaunayFree dh
   return some { boundary := n, verts := nv.toNat, tris := nt.toNat }
 
-def main : IO Unit := do
+/-- Worker mode: process a single cycle, print result on stdout, exit.
+    Driver mode invokes this via subprocess so a CDT2d abort on one bad
+    cycle doesn't crash the whole run. -/
+def runOneCycle (idx : Nat) : IO Unit := do
+  let strokes := CassieAvbd.CycleDetect.Fixtures.hatStrokes
+  let g := buildArrangement strokes 0.0017 0.0017
+  let cs := cyclesUnion g
+  if idx >= cs.size then
+    IO.println "missing"
+    return
+  match (← patchOne g cs[idx]!) with
+  | none => IO.println "none"
+  | some p => IO.println s!"ok {p.boundary} {p.verts} {p.tris}"
+
+def driverMain : IO Unit := do
   IO.eprintln "[cycle_patch] building hat arrangement (spp=8, prox=0.0017)..."
   let strokes := CassieAvbd.CycleDetect.Fixtures.hatStrokes
   let g := buildArrangement strokes 0.0017 0.0017
@@ -167,16 +219,48 @@ def main : IO Unit := do
     if hasDup then
       skipped := skipped + 1
       continue
-    match (← patchOne g c) with
-    | none =>
+    -- Spawn ourselves with --cycle=i so a CDT2d abort in CDT2d's exact
+    -- predicates doesn't kill the driver. Pattern: validate upstream by
+    -- isolating each call; the abort then surfaces as a non-zero exit
+    -- code that the driver treats as "skip this cycle, keep going."
+    let exe := (← IO.appPath).toString
+    let out ← IO.Process.output {
+      cmd := exe, args := #[s!"--cycle={i}"], stdin := .null }
+    if out.exitCode ≠ 0 then
+      skipped := skipped + 1
+      IO.eprintln s!"  [{i}] {c.size}e -> aborted (exit={out.exitCode})"
+      continue
+    let line := out.stdout.trim
+    if line == "none" then
       tooSmall := tooSmall + 1
-    | some p =>
-      ok := ok + 1
-      totalTris := totalTris + p.tris
-      IO.eprintln s!"  [{i}] {c.size}e {p.boundary}s -> {p.verts}v {p.tris}t"
+    else if line.startsWith "ok " then
+      let parts := ((line.drop 3).toString).splitOn " "
+      match parts with
+      | [n, v, t] =>
+        let nN := n.toNat!
+        let vN := v.toNat!
+        let tN := t.toNat!
+        ok := ok + 1
+        totalTris := totalTris + tN
+        IO.eprintln s!"  [{i}] {c.size}e {nN}s -> {vN}v {tN}t"
+      | _ =>
+        skipped := skipped + 1
+    else
+      skipped := skipped + 1
   IO.eprintln ""
   IO.eprintln s!"[cycle_patch] patches    {ok}/{cs.size}"
   IO.eprintln s!"[cycle_patch] no patch   {tooSmall}/{cs.size}  (too-small / XZ-degenerate / empty Delaunay)"
   IO.eprintln s!"[cycle_patch] skipped    {skipped}/{cs.size}  (lollipop topology)"
   IO.eprintln s!"[cycle_patch] total Delaunay triangles: {totalTris}"
   IO.eprintln "[cycle_patch] done"
+
+/-- Dispatch: `lake exe cycle_patch` → driver; `lake exe cycle_patch
+    --cycle=N` → worker on cycle N. -/
+def main (args : List String) : IO Unit := do
+  match args with
+  | [arg] =>
+    if arg.startsWith "--cycle=" then
+      runOneCycle ((arg.drop 8).toString).toNat!
+    else
+      driverMain
+  | _ => driverMain
