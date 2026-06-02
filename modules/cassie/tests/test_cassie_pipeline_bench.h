@@ -1047,6 +1047,174 @@ TEST_CASE_PENDING("[Cassie][PipelineBench] Sketch invariants: hat / flower / vin
 	_sketch_invariants("vintage_car", "vintage_car.json");
 }
 
+// ── Exhaustive train/test sweep over the full upstream dataset ───────────
+//
+// Split mirrors the dataset README's own categorization:
+//   * Train (study set, 72 files): `<participant>-<system>-<model>.json`.
+//     Controlled conditions, 12 participants × 3 systems × 2 models.
+//   * Test (demo set, 16 files): varied free creations, more complex.
+//
+// Defaults to thirdparty/cassie-data/raw_data/ which only has 3 vendored
+// fixtures — for the full sweep set CASSIE_RAW_DATA_PATH to point at the
+// upstream E:/cassie-data/data/raw_data dir.
+
+struct ExhaustiveAggregate {
+	int files_total = 0;
+	int files_loaded = 0;
+	int cycles_total = 0;
+	int cycles_succ = 0;
+	int cycles_fail = 0;
+	int tris_total = 0;
+	double area_total = 0.0;
+	// per-file medians for compactness
+	Vector<int> per_file_succ;
+	Vector<int> per_file_tris;
+	Vector<double> per_file_area;
+	uint64_t wall_us = 0;
+};
+
+static void _exhaustive_run_one(const char *p_filename,
+		ExhaustiveAggregate &agg) {
+	agg.files_total++;
+	const String path = _raw_data_path(p_filename);
+	const Dictionary j = _load_raw_data_json(path);
+	if (j.is_empty()) {
+		return;
+	}
+	agg.files_loaded++;
+	const Array strokes = j.get("allSketchedStrokes", Array());
+
+	const Time *time = Time::get_singleton();
+	const uint64_t t0 = time->get_ticks_usec();
+
+	Ref<CassieSketchGraph> graph;
+	graph.instantiate();
+	const PackedVector3Array empty_normals;
+	for (int i = 0; i < strokes.size(); ++i) {
+		const Dictionary s = strokes[i];
+		const Array ctrl = s.get("ctrlPts", Array());
+		const PackedVector3Array poly = _flatten_ctrl_pts(ctrl, 8);
+		if (poly.size() >= 2) {
+			graph->add_stroke(poly, empty_normals);
+		}
+	}
+	const Array cycles = graph->find_cycles();
+	const real_t tel = real_t(0.05);
+
+	int succ = 0, fail = 0, tris = 0;
+	double area = 0.0;
+	for (int i = 0; i < cycles.size(); ++i) {
+		const PackedInt32Array cycle = cycles[i];
+		if (cycle.size() < 3) continue;
+		const PackedVector3Array boundary =
+				graph->sample_cycle_boundary(cycle, tel);
+		if (boundary.size() < 3) continue;
+		Dictionary r = CassieTriangulator::triangulate(boundary, tel);
+		if (!bool(r.get("success", false))) {
+			fail++;
+			continue;
+		}
+		succ++;
+		const PackedVector3Array verts = r.get("vertices", PackedVector3Array());
+		const PackedInt32Array faces = r.get("faces", PackedInt32Array());
+		if (verts.size() == 0 || faces.size() == 0) continue;
+		const PatchInvariants pi = _measure_patch(verts, faces);
+		tris += pi.triangles;
+		area += pi.area;
+	}
+	agg.wall_us += time->get_ticks_usec() - t0;
+	agg.cycles_total += int(cycles.size());
+	agg.cycles_succ += succ;
+	agg.cycles_fail += fail;
+	agg.tris_total += tris;
+	agg.area_total += area;
+	agg.per_file_succ.push_back(succ);
+	agg.per_file_tris.push_back(tris);
+	agg.per_file_area.push_back(area);
+}
+
+template <typename T>
+static T _median(Vector<T> p_v) {
+	p_v.sort();
+	const int n = p_v.size();
+	if (n == 0) return T(0);
+	return p_v[n / 2];
+}
+
+static void _exhaustive_report(const String &p_label,
+		const ExhaustiveAggregate &agg) {
+	MESSAGE(vformat(
+			"[CassieExhaustive] %s  files=%d  loaded=%d  cycles_total=%d  "
+			"succ=%d  fail=%d  tris_total=%d  area_total=%.3f m^2  wall=%d ms",
+			p_label, agg.files_total, agg.files_loaded,
+			agg.cycles_total, agg.cycles_succ, agg.cycles_fail,
+			agg.tris_total, agg.area_total,
+			int(agg.wall_us / 1000)));
+	if (agg.files_loaded == 0) {
+		return;
+	}
+	MESSAGE(vformat(
+			"[CassieExhaustive] %s  per_file median: succ=%d  tris=%d  area=%.4f m^2",
+			p_label,
+			_median(agg.per_file_succ),
+			_median(agg.per_file_tris),
+			_median(agg.per_file_area)));
+	const double mean_area = agg.area_total / double(agg.files_loaded);
+	const double mean_tris = double(agg.tris_total) / double(agg.files_loaded);
+	const double mean_succ = double(agg.cycles_succ) / double(agg.files_loaded);
+	const double succ_rate = agg.cycles_total > 0
+			? double(agg.cycles_succ) / double(agg.cycles_total) : 0.0;
+	MESSAGE(vformat(
+			"[CassieExhaustive] %s  per_file mean: succ=%.1f  tris=%.1f  area=%.4f m^2  "
+			"cycle_succ_rate=%.1f %%",
+			p_label, mean_succ, mean_tris, mean_area, succ_rate * 100.0));
+}
+
+// 72 user-study files: <participant>-<system>-<model>.json
+// participants 1-12 × systems {0,1,2} × models {1,2}.
+static const char *kTrainStudyFiles[] = {
+	"01-0-1.json", "01-0-2.json", "01-1-1.json", "01-1-2.json", "01-2-1.json", "01-2-2.json",
+	"02-0-1.json", "02-0-2.json", "02-1-1.json", "02-1-2.json", "02-2-1.json", "02-2-2.json",
+	"03-0-1.json", "03-0-2.json", "03-1-1.json", "03-1-2.json", "03-2-1.json", "03-2-2.json",
+	"04-0-1.json", "04-0-2.json", "04-1-1.json", "04-1-2.json", "04-2-1.json", "04-2-2.json",
+	"05-0-1.json", "05-0-2.json", "05-1-1.json", "05-1-2.json", "05-2-1.json", "05-2-2.json",
+	"06-0-1.json", "06-0-2.json", "06-1-1.json", "06-1-2.json", "06-2-1.json", "06-2-2.json",
+	"07-0-1.json", "07-0-2.json", "07-1-1.json", "07-1-2.json", "07-2-1.json", "07-2-2.json",
+	"08-0-1.json", "08-0-2.json", "08-1-1.json", "08-1-2.json", "08-2-1.json", "08-2-2.json",
+	"09-0-1.json", "09-0-2.json", "09-1-1.json", "09-1-2.json", "09-2-1.json", "09-2-2.json",
+	"10-0-1.json", "10-0-2.json", "10-1-1.json", "10-1-2.json", "10-2-1.json", "10-2-2.json",
+	"11-0-1.json", "11-0-2.json", "11-1-1.json", "11-1-2.json", "11-2-1.json", "11-2-2.json",
+	"12-0-1.json", "12-0-2.json", "12-1-1.json", "12-1-2.json", "12-2-1.json", "12-2-2.json",
+};
+
+// 16 demo files (varied, no naming-convention constraints).
+static const char *kTestDemoFiles[] = {
+	"architecture.json", "architecture-2.json", "chair.json",
+	"computer-mouse.json", "dress.json", "flower.json",
+	"guitar.json", "hat.json", "hmd_modern.json",
+	"hmd_sutherland.json", "large_hat.json", "monster_head.json",
+	"sewing-machine.json", "shield.json", "teapot.json",
+	"vacuum.json", "vintage_car.json",
+};
+
+TEST_CASE_PENDING("[Cassie][PipelineBench] Exhaustive sweep: train (study set)") {
+	ExhaustiveAggregate agg;
+	const int n = int(sizeof(kTrainStudyFiles) / sizeof(kTrainStudyFiles[0]));
+	for (int i = 0; i < n; ++i) {
+		_exhaustive_run_one(kTrainStudyFiles[i], agg);
+	}
+	_exhaustive_report("train(study,72)", agg);
+}
+
+TEST_CASE_PENDING("[Cassie][PipelineBench] Exhaustive sweep: test (demo set)") {
+	ExhaustiveAggregate agg;
+	const int n = int(sizeof(kTestDemoFiles) / sizeof(kTestDemoFiles[0]));
+	for (int i = 0; i < n; ++i) {
+		_exhaustive_run_one(kTestDemoFiles[i], agg);
+	}
+	_exhaustive_report("test(demo,17)", agg);
+}
+
 TEST_CASE_PENDING("[Cassie][PipelineBench] Cassie-data: hat (common case)") {
 	_probe_curves_file("hat-tel=0.05", "hat.curves", real_t(0.05), /*max_cycles=*/16);
 	_probe_curves_file("hat-tel=0.10", "hat.curves", real_t(0.10), /*max_cycles=*/16);
