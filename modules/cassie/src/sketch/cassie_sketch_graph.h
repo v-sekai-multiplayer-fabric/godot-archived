@@ -60,6 +60,10 @@ class CassieSketchGraphEdge : public Resource {
 	PackedVector3Array normals;
 	int node_a_id = -1;
 	int node_b_id = -1;
+	// Populated by build_from_polylines: index into the input polyline
+	// array. Lets callers map cycle → set-of-strokes for the border-set
+	// diff. -1 for edges added via the per-stroke add_stroke path.
+	int source_polyline_idx = -1;
 
 protected:
 	static void _bind_methods();
@@ -76,6 +80,8 @@ public:
 	int get_node_a_id() const { return node_a_id; }
 	void set_node_b_id(int n) { node_b_id = n; }
 	int get_node_b_id() const { return node_b_id; }
+	void set_source_polyline_idx(int n) { source_polyline_idx = n; }
+	int get_source_polyline_idx() const { return source_polyline_idx; }
 
 	int get_opposite(int node_id) const;
 	Vector3 get_tangent_away_from(int node_id) const;
@@ -132,9 +138,26 @@ public:
 	// Add a stroke as a single edge. Endpoints within merge_epsilon of
 	// an existing node merge into that node; otherwise new nodes are
 	// created. Returns the edge id, or -1 if the input has fewer than
-	// two points.
+	// two points. NOTE: this is the simple per-stroke commit path used
+	// for online drawing — it does NOT detect mid-stroke intersections
+	// with previously committed edges. Offline replay of a full sketch
+	// should call build_from_polylines (see below) instead, which
+	// computes the entire planar arrangement in one pass.
 	int add_stroke(const PackedVector3Array &p_points,
 			const PackedVector3Array &p_normals);
+
+	// One-shot planar-arrangement build for offline replay. Takes all
+	// strokes' flattened polylines at once, finds every pairwise
+	// segment-segment intersection within p_proximity, clusters
+	// crossings within merge_epsilon into unique node positions, then
+	// emits one edge per slice of each polyline between consecutive
+	// intersections. Equivalent to running the upstream draw-time
+	// intersection enforcement on every stroke in order, but without
+	// the incremental split-and-repair bookkeeping needed for VR
+	// interactivity. Clears the graph before building. Returns the
+	// number of edges added.
+	int build_from_polylines(const TypedArray<PackedVector3Array> &p_polylines,
+			real_t p_proximity);
 
 	int get_edge_count() const { return edges.size(); }
 	int get_node_count() const { return nodes.size(); }

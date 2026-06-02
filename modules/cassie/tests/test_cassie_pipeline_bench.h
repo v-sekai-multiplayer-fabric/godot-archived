@@ -842,14 +842,20 @@ static void _border_set_diff(const String &p_label, const String &p_filename) {
 	const Array strokes = j.get("allSketchedStrokes", Array());
 	const Array patches = j.get("allCreatedPatches", Array());
 
-	// Load strokes into the graph. Build stroke_id ↔ edge_id map.
+	// Load strokes into the graph using the offline planar-arrangement
+	// build (build_from_polylines), which finds all pairwise intersections
+	// at once rather than splitting edges incrementally per add_stroke.
+	// We track the source stroke id of each polyline via the polyline
+	// index → sid table, then after build, read each edge's
+	// source_polyline_idx to populate eid_to_sid.
 	Ref<CassieSketchGraph> graph;
 	graph.instantiate();
 	HashMap<int, int> sid_to_eid;
 	HashMap<int, int> eid_to_sid;
-	const PackedVector3Array empty_normals;
 	const Time *time = Time::get_singleton();
 	const uint64_t t_pop0 = time->get_ticks_usec();
+	TypedArray<PackedVector3Array> polylines;
+	Vector<int> poly_idx_to_sid;
 	int loaded = 0;
 	for (int i = 0; i < strokes.size(); ++i) {
 		const Dictionary s = strokes[i];
@@ -862,11 +868,29 @@ static void _border_set_diff(const String &p_label, const String &p_filename) {
 		if (poly.size() < 2) {
 			continue;
 		}
-		const int eid = graph->add_stroke(poly, empty_normals);
-		if (eid >= 0) {
-			sid_to_eid[sid] = eid;
-			eid_to_sid[eid] = sid;
-			loaded++;
+		polylines.push_back(poly);
+		poly_idx_to_sid.push_back(sid);
+		loaded++;
+	}
+	// Single planar-arrangement build replaces the per-stroke loop.
+	graph->build_from_polylines(polylines, graph->get_merge_epsilon());
+	// Populate eid_to_sid from each edge's source polyline index.
+	{
+		TypedArray<CassieSketchGraphEdge> all_e = graph->get_all_edges();
+		for (int k = 0; k < all_e.size(); ++k) {
+			Ref<CassieSketchGraphEdge> e = all_e[k];
+			if (e.is_null()) {
+				continue;
+			}
+			const int eid = e->get_id();
+			const int pi = e->get_source_polyline_idx();
+			if (pi >= 0 && pi < poly_idx_to_sid.size()) {
+				const int sid = poly_idx_to_sid[pi];
+				if (!sid_to_eid.has(sid)) {
+					sid_to_eid[sid] = eid;
+				}
+				eid_to_sid[eid] = sid;
+			}
 		}
 	}
 	const uint64_t pop_us = time->get_ticks_usec() - t_pop0;
@@ -1401,15 +1425,16 @@ TEST_CASE_PENDING("[Cassie][PipelineBench] Dump our patches as JSON (Blender)") 
 	const Array strokes = j.get("allSketchedStrokes", Array());
 	Ref<CassieSketchGraph> graph;
 	graph.instantiate();
-	const PackedVector3Array empty_normals;
+	TypedArray<PackedVector3Array> polylines;
 	for (int i = 0; i < strokes.size(); ++i) {
 		const Dictionary s = strokes[i];
 		const Array ctrl = s.get("ctrlPts", Array());
 		const PackedVector3Array poly = _flatten_ctrl_pts(ctrl, 8);
 		if (poly.size() >= 2) {
-			graph->add_stroke(poly, empty_normals);
+			polylines.push_back(poly);
 		}
 	}
+	graph->build_from_polylines(polylines, graph->get_merge_epsilon());
 	const Array cycles = graph->find_cycles();
 	_dump_our_patches_json(filename, graph, cycles, real_t(0.05));
 	MESSAGE(vformat("[CassieDumpPatches] %s  cycles=%d  written to %s",
