@@ -127,7 +127,7 @@ delaunay_skip = {
     "delaunay_2d.cpp",            # we use 3D only
     "delaunay_tetgen.cpp",        # TetGen AGPL
     "delaunay_triangle.cpp",      # Triangle non-commercial
-    "parallel_delaunay_3d.cpp",   # PDEL needs OpenMP we don't enable
+    "parallel_delaunay_3d.cpp",   # PDEL needs OpenMP — permanently excluded
 }
 # Mesh allow-list: Delaunay only pulls in mesh_reorder for spatial sort
 # plus the base Mesh class. Everything else (CSG, frame_field, io,

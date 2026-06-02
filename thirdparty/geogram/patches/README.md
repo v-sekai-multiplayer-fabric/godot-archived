@@ -88,6 +88,8 @@ Total compile-blocker patch size: ~50 lines across ~8 files.
   tri↔quad conversion that would be useful for Blender export
   workflows. Patch the two throw sites (one `try/catch`, one I/O
   fallback) and re-enable when a quad-meshing path is wanted.
-* `delaunay/delaunay_2d.cpp` / `delaunay/parallel_delaunay_3d.cpp` —
-  also excluded today; PDEL requires OpenMP which Godot doesn't
-  bring in. Single-thread BDEL is fast enough at our nB scale.
+* `delaunay/delaunay_2d.cpp` — excluded today. Re-enable if a 2D
+  Delaunay user appears.
+
+PDEL (parallel_delaunay_3d.cpp) is **permanently excluded** — we do
+not wire in OpenMP. Single-thread BDEL is fast enough at our nB scale.
