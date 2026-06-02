@@ -15,6 +15,27 @@ open CassieAvbd.CycleDetect
 open CassiePmp
 open CassieGeogram (delaunayFromBoundary delaunayFree)
 
+/-! ## Q64.64 fixed-point
+
+A Nat representing `value × 2⁶⁴`. Used to pass sub-Float-ulp-precise
+scalar values across the cycle_patch driver↔worker subprocess boundary
+without going through any `String.toFloat` (which Lean's stdlib
+doesn't ship). -/
+namespace Q64
+
+/-- 2⁶⁴ — the denominator implicit in Q64.64. -/
+def scale : Nat := 18_446_744_073_709_551_616
+
+/-- Encode an exact rational `num / den` as Q64.64. -/
+@[inline] def ofRat (num den : Nat) : Nat := (num * scale) / den
+
+/-- Decode Q64.64 to Float for use at compute sites. The 2⁻⁶⁴ ulp is
+    smaller than Float64's epsilon, so this conversion is exact for any
+    value Float can represent at all. -/
+@[inline] def toFloat (q : Nat) : Float := q.toFloat / scale.toFloat
+
+end Q64
+
 /-- Union of all 4 walk variants, deduped by edge-set. -/
 def cyclesUnion (g : Graph) : Array (Array EdgeId) := Id.run do
   let mut seenSig : Array (Array EdgeId) := #[]
@@ -231,11 +252,11 @@ structure ModeStats where
 /-- Drive one fixture mode: build arrangement, find cycles, spawn one
     worker per cycle. Accumulates unique patch stroke-id sets into the
     cross-mode union and returns per-mode counts. -/
-def runMode (mode : String) (proxNum proxDen : Nat) (exe : String)
+def runMode (mode : String) (proxQ : Nat) (exe : String)
     (union : Array (Array Nat)) :
     IO (ModeStats × Array (Array Nat)) := do
-  let prox : Float := proxNum.toFloat / proxDen.toFloat
-  IO.eprintln s!"=== mode {mode} prox={proxNum}/{proxDen} ({prox}) ==="
+  let prox : Float := Q64.toFloat proxQ
+  IO.eprintln s!"=== mode {mode} prox-q={proxQ} ({prox}) ==="
   let (strokes, strokeIds) := modeData mode
   let g := buildArrangement strokes prox prox
   IO.eprintln s!"  nodes={g.nodes.size} edges={g.edges.size}"
@@ -270,7 +291,7 @@ def runMode (mode : String) (proxNum proxDen : Nat) (exe : String)
     let out ← IO.Process.output {
       cmd := exe,
       args := #[s!"--cycle={i}", s!"--mode={mode}",
-                s!"--prox={proxNum}/{proxDen}"],
+                s!"--prox-q={proxQ}"],
       stdin := .null }
     if out.exitCode ≠ 0 then
       skipped := skipped + 1
@@ -302,14 +323,19 @@ def driverMain : IO Unit := do
   let exe := (← IO.appPath).toString
   let mut union : Array (Array Nat) := #[]
   let mut allStats : Array ModeStats := #[]
-  -- Same prox sweep CycleSweep uses, as exact (num, den) rationals to
-  -- avoid Float-roundtrip drift on the CLI. Cross-mode × cross-prox
-  -- union is the grand patch set.
-  let proxes : List (Nat × Nat) :=
-    [(6, 10000), (1, 1000), (14, 10000), (17, 10000), (2, 1000), (25, 10000)]
+  -- Same prox sweep CycleSweep uses, encoded as Q64.64 to avoid any
+  -- Float-roundtrip drift on the driver↔worker boundary.
+  let proxes : List Nat := [
+    Q64.ofRat 6  10000,  -- 0.0006
+    Q64.ofRat 1   1000,  -- 0.0010
+    Q64.ofRat 14 10000,  -- 0.0014
+    Q64.ofRat 17 10000,  -- 0.0017
+    Q64.ofRat 2   1000,  -- 0.0020
+    Q64.ofRat 25 10000   -- 0.0025
+  ]
   for mode in ["8", "16", "6"] do
-    for (proxNum, proxDen) in proxes do
-      let (stats, u) ← runMode mode proxNum proxDen exe union
+    for proxQ in proxes do
+      let (stats, u) ← runMode mode proxQ exe union
       union := u
       allStats := allStats.push stats
   -- Compare against upstream's hatPatches set (same across modes, derived
@@ -338,15 +364,13 @@ def main (args : List String) : IO Unit := do
       cycleIdx := some ((a.drop 8).toString).toNat!
     else if a.startsWith "--mode=" then
       mode := (a.drop 7).toString
-    else if a.startsWith "--prox=" then
-      -- Rational: `--prox=num/den` (e.g. `17/10000` = 0.0017). Lets us
-      -- pass arbitrary-precision values through the CLI without leaning
-      -- on a String→Float that the stdlib doesn't ship.
-      let body := (a.drop 7).toString
-      match body.splitOn "/" with
-      | [n, d] => prox := n.toNat!.toFloat / d.toNat!.toFloat
-      | [n]    => prox := n.toNat!.toFloat
-      | _      => prox := 0.0017
+    else if a.startsWith "--prox-q=" then
+      -- Q64.64 fixed-point: argument is the raw Nat storage (= value
+      -- × 2⁶⁴), so 0.0017 → 0.0017 × 2⁶⁴ ≈ 31_359_464_925_306_237.
+      -- Single arbitrary-precision Nat through the CLI; ulp ≈ 2⁻⁶⁴
+      -- (~5×10⁻²⁰), well below Float64 round-trip noise.
+      let q := (a.drop 9).toString.toNat!
+      prox := q.toFloat / Q64.scale.toFloat
   match cycleIdx with
   | some i => runOneCycle i mode prox
   | none => driverMain
