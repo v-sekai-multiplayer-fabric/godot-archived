@@ -19,6 +19,18 @@ Import("env")
 
 env_cassie = env.Clone()
 
+# --- Quad-mesh toggle ---
+# Default OFF. When True:
+#   * adds Geogram's frame_field + mesh_remesh + parameterization sources
+#     to the compile set (each has its no-exceptions patches already
+#     applied — see thirdparty/geogram/patches/README.md)
+#   * defines CASSIE_QUAD_MESHING so CassieSurfaceManager runs the per-
+#     CASSIE-3D-patch tri→quad conversion (frame field + isotropic
+#     remesh on the small per-cycle patch)
+# Flip to True when the Blender quad export work begins. No runtime
+# property — the toggle is compile-time so the unused code doesn't ship.
+BUILD_QUAD_MESHING = False
+
 # --- Include paths ---
 # Track 5 — Eigen is no longer a dependency. The Jacobi-PCG path in
 # solver/cassie_pcg, the DenseMatrix scaffolding in solver/dense_matrix,
@@ -49,6 +61,9 @@ env_cassie.Append(CPPDEFINES=[
     # in nl_amgcl.cpp (which would need AMGCL headers + Boost).
     ("GEOGRAM_VERSION", r'\"1.9.9\"'),
 ])
+
+if BUILD_QUAD_MESHING:
+    env_cassie.Append(CPPDEFINES=["CASSIE_QUAD_MESHING"])
 
 # --- SPIR-V → byte array headers ---
 # For each .spv under thirdparty/avbd/, emit a sibling .spv.gen.h with
@@ -138,6 +153,14 @@ mesh_keep = {
     "mesh.cpp",
     "mesh_reorder.cpp",
 }
+if BUILD_QUAD_MESHING:
+    # Quad path needs frame field (4-sym direction field) + remesh
+    # (Centroidal Voronoi tessellation for isotropic resampling).
+    mesh_keep |= {
+        "mesh_frame_field.cpp",
+        "mesh_remesh.cpp",
+        # mesh_remesh pulls in some helpers; add as build errors surface.
+    }
 
 geogram_sources = (
     _without(Glob(geogram_root + "/basic/*.cpp"), basic_skip)
@@ -149,7 +172,9 @@ geogram_sources = (
     # drop the entire directory.
     + _without(Glob(geogram_root + "/points/*.cpp"), {"co3ne.cpp"})
     + Glob(geogram_root + "/api/*.cpp")
-    # parameterization/ is UV-atlas work — not needed for Delaunay.
+    # parameterization/ is UV-atlas + PGP work — required for the quad
+    # path's frame field; otherwise unused.
+    + (Glob(geogram_root + "/parameterization/*.cpp") if BUILD_QUAD_MESHING else [])
     + Glob(geogram_root + "/bibliography/*.cpp")
     # third_party/ has its own CMakeLists with conditional pieces; the
     # subset our delaunay path needs is the always-on bits (predicates,

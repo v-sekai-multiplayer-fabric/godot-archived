@@ -37,16 +37,34 @@ String CassieSurfaceManager::_cycle_signature(const PackedInt32Array &p_cycle) {
 	return out;
 }
 
+#ifdef CASSIE_QUAD_MESHING
+// Defined out-of-line in cassie_quad_mesh.cpp (only compiled when the
+// SCsub BUILD_QUAD_MESHING toggle is on). Runs Geogram frame field +
+// mesh_remesh on the small per-CASSIE-3D-patch tri mesh and produces a
+// quad-dominant PackedVector3Array / PackedInt32Array, sized for an
+// ArrayMesh PRIMITIVE_TRIANGLE_STRIP or stored as PRIMITIVE_TRIANGLES
+// with the quads emitted as 2-tri pairs.
+extern bool cassie_quadrangulate_patch(PackedVector3Array &p_verts,
+		PackedInt32Array &p_faces);
+#endif
+
 Ref<CassieSurfacePatch> CassieSurfaceManager::_patch_from_tri_result(
 		const Dictionary &p_tri) const {
 	if (!bool(p_tri.get("success", false))) {
 		return Ref<CassieSurfacePatch>();
 	}
-	const PackedVector3Array verts = p_tri["vertices"];
-	const PackedInt32Array faces = p_tri["faces"];
+	PackedVector3Array verts = p_tri["vertices"];
+	PackedInt32Array faces = p_tri["faces"];
 	if (verts.size() < 3 || faces.size() < 3 || faces.size() % 3 != 0) {
 		return Ref<CassieSurfacePatch>();
 	}
+
+#ifdef CASSIE_QUAD_MESHING
+	// Convert this per-CASSIE-3D-patch from tri to quad-dominant in-place.
+	// The function leaves verts/faces tri-formatted on failure; the patch
+	// still ships, just as the original tri mesh.
+	cassie_quadrangulate_patch(verts, faces);
+#endif
 
 	Ref<ArrayMesh> mesh;
 	mesh.instantiate();

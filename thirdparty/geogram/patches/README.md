@@ -127,8 +127,25 @@ flow — async via `ENG-86` still applies unchanged.
 The frame_field no-exceptions patches in this commit are the first
 prerequisite. Next patches:
 * `parameterization/mesh_atlas_maker.cpp` — single `catch(...)` site
-  (the PGP/global_param solvers it composes have no throws).
-* `mesh/mesh_remesh.cpp` — for the quad remesh step itself.
+  (the PGP/global_param solvers it composes have no throws). **Done.**
+* `mesh/mesh_remesh.cpp` — for the quad remesh step itself. **Done.**
+
+### How to enable
+
+Flip `BUILD_QUAD_MESHING = True` in `modules/cassie/SCsub`. That:
+
+* defines `CASSIE_QUAD_MESHING` so
+  `CassieSurfaceManager::_patch_from_tri_result` calls
+  `cassie_quadrangulate_patch` on each per-cycle tri patch before it
+  becomes a `CassieSurfacePatch`;
+* adds `mesh_frame_field.cpp`, `mesh_remesh.cpp`, and
+  `parameterization/*.cpp` to the compiled Geogram set.
+
+`modules/cassie/src/sketch/cassie_quad_mesh.cpp` holds the
+implementation stub — `cassie_quadrangulate_patch` is currently a
+no-op that returns `false`, so even with the toggle on the tri mesh
+ships unchanged. Wire the real Geogram frame field + remesh calls
+into that function when the Blender quad export work begins.
 * `delaunay/delaunay_2d.cpp` — excluded today. Re-enable if a 2D
   Delaunay user appears.
 
