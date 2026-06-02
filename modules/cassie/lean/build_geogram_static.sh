@@ -131,5 +131,17 @@ if [ ! -f "$obj" ] || [ "$src" -nt "$obj" ]; then
 fi
 objs+=("$obj")
 
-ar rcs "$BUILD/libcassie_geogram.a" "${objs[@]}"
-echo "OK  $BUILD/libcassie_geogram.a  ($(du -h "$BUILD/libcassie_geogram.a" | cut -f1))  $(echo "${#objs[@]}") objects"
+# Archive members go in alphabetical (glob) order — this lines up with the
+# static-init order lld walks at startup. Building from objs[] in compile
+# order put one TU's ctor ahead of its required initializer and segfaulted
+# at startup. Sorted order is the known-good sequence; see commit
+# 575787071af for the bisection. Output is the "_half.a" name only because
+# the bisection started from a no-ctor subset; it's actually the full
+# 58-object archive.
+ar rcs "$BUILD/libcassie_geogram_half.a" $(printf '%s\n' "${objs[@]}" | sort)
+echo "OK  $BUILD/libcassie_geogram_half.a  ($(du -h "$BUILD/libcassie_geogram_half.a" | cut -f1))  $(echo "${#objs[@]}") objects"
+
+# Also produce the wrapper-only archive so lake's moreLinkArgs can pull
+# the FFI symbols without needing -Wl,--whole-archive.
+ar rcs "$BUILD/libcassie_geogram_ffi.a" "$BUILD/cassie_geogram_ffi.o"
+echo "OK  $BUILD/libcassie_geogram_ffi.a  (wrapper-only)"
