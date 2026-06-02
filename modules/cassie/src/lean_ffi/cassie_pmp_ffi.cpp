@@ -47,7 +47,7 @@ LEAN_EXPORT lean_obj_res cassie_pmp_mesh_new(
 		vmap.push_back(mesh->add_vertex(
 				pmp::Point(pos[3 * i + 0], pos[3 * i + 1], pos[3 * i + 2])));
 	}
-	const uint8_t *tris_bytes = lean_byte_array_cptr(tris);
+	const uint8_t *tris_bytes = lean_sarray_cptr(tris);
 	const auto *idx = reinterpret_cast<const uint32_t *>(tris_bytes);
 	for (size_t i = 0; i < n_tris; ++i) {
 		const uint32_t a = idx[3 * i + 0];
@@ -117,7 +117,8 @@ LEAN_EXPORT lean_obj_res cassie_pmp_n_faces(size_t handle, lean_obj_arg /*world*
 LEAN_EXPORT lean_obj_res cassie_pmp_get_positions(
 		size_t handle, lean_obj_arg out, lean_obj_arg /*world*/) {
 	auto *mesh = as_mesh(handle);
-	out = lean_ensure_exclusive_float_array(out);
+	// Caller owns refcount; Lean's FloatArray bytecode emits a copy
+	// when needed before invoking us, so we can write in-place.
 	double *dst = lean_float_array_cptr(out);
 	size_t i = 0;
 	for (auto v : mesh->vertices()) {
@@ -133,8 +134,7 @@ LEAN_EXPORT lean_obj_res cassie_pmp_get_positions(
 LEAN_EXPORT lean_obj_res cassie_pmp_get_triangles(
 		size_t handle, lean_obj_arg out, lean_obj_arg /*world*/) {
 	auto *mesh = as_mesh(handle);
-	out = lean_ensure_exclusive_byte_array(out);
-	auto *dst = reinterpret_cast<uint32_t *>(lean_byte_array_cptr(out));
+	auto *dst = reinterpret_cast<uint32_t *>(lean_sarray_cptr(out));
 	size_t i = 0;
 	for (auto f : mesh->faces()) {
 		int k = 0;

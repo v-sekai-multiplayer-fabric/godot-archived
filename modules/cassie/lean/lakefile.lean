@@ -66,3 +66,22 @@ lean_exe «avbd-codegen» where
 lean_exe «cycle_sweep» where
   root := `CycleSweep
   supportInterpreter := true
+
+-- Surface-fairing smoke test — `lake exe surface_fair` builds a small
+-- mesh in Lean, hands it to PMP via the CassiePmp FFI, runs implicit
+-- smoothing, prints counts. Links against
+--   modules/cassie/lean/.lake/build/pmp_static/libcassie_pmp.a
+-- which is produced by `bash modules/cassie/lean/build_pmp_static.sh`
+-- — MinGW g++ compiles the PMP subset + cassie_pmp_ffi.cpp into a
+-- self-contained static archive.
+lean_exe «surface_fair» where
+  root := `SurfaceFair
+  supportInterpreter := true
+  moreLinkArgs := #[
+    "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/pmp_static/libcassie_pmp.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libstdc++.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc_eh.a",
+    -- second pass to resolve circular refs between libstdc++ <-> libgcc
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libstdc++.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc.a" ]
