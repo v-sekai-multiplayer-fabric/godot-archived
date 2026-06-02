@@ -578,7 +578,14 @@ namespace GEO {
         centers_.clear();
         bool result = true;
         bool with_centers = false;
-        try {
+        // -fno-exceptions patch: see thirdparty/geogram/patches/.
+        // The try/catch around LineInput::get_line and field parsing was
+        // there to recover from std::exception on malformed input. Under
+        // -fno-exceptions Geogram's parse helpers now abort() on bad input
+        // instead — caller should validate the file first. For our usage
+        // (in-engine quad export, not user file load), this code path isn't
+        // hit.
+        {
             LineInput in(filename);
             if(!in.OK()) {
                 return false;
@@ -626,9 +633,6 @@ namespace GEO {
                 }
             }
         }
-        catch(const std::exception& ex) {
-            Logger::err("I/O") << ex.what() << std::endl;
-            result = false;
         }
         if(!result) {
             Logger::err("I/O")
@@ -752,13 +756,15 @@ namespace GEO {
 
         // Step 2: solve for sines and cosines
         // (Periodic Global Parameterization)
-        try {
+        // -fno-exceptions patch: ProgressTask::progress threw TaskCanceled
+        // on user cancellation. In-engine usage has no cancel UI; just run
+        // the smoothing pass directly.
+        {
             ProgressTask progress("Frames Smth.",4);
             for(index_t k=0; k<5; ++k) {
                 solve_PGP(M,alpha_sincos,locked,1.0,certainty);
                 progress.progress(k);
             }
-        } catch(const TaskCanceled&) {
         }
 
 

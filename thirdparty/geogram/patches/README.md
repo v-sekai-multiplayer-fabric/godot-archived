@@ -83,11 +83,27 @@ Total compile-blocker patch size: ~50 lines across ~8 files.
 
 ## Future re-enables
 
-* `mesh/mesh_frame_field.cpp` — currently in the SCsub excludes for the
-  3D Delaunay path. Geogram's frame field implementation drives
-  tri↔quad conversion that would be useful for Blender export
-  workflows. Patch the two throw sites (one `try/catch`, one I/O
-  fallback) and re-enable when a quad-meshing path is wanted.
+### Frame field for Blender quad export
+
+`mesh/mesh_frame_field.cpp` — Geogram's 4-symmetric direction field that
+underpins tri→quad conversion. **No-exceptions patches are already
+applied** (the two `try/catch` sites at the `LineInput` file load and the
+`ProgressTask`-wrapped smoothing loop both flattened to direct code per
+the no-exceptions convention). The file is *patched but not built* —
+flipping it on is one SCsub line:
+
+1. Remove `"mesh_frame_field.cpp"` from `mesh_skip` in `modules/cassie/SCsub`.
+2. Likely also re-add `parameterization/mesh_PGP_2d.cpp`,
+   `parameterization/mesh_global_param.cpp`, and possibly
+   `parameterization/mesh_atlas_maker.cpp` — frame field depends on the
+   PGP (Periodic Global Parameterization) solver. Each of those has
+   its own throw inventory to convert.
+3. Build → iterate on the throw sites the parameterization pull-in
+   surfaces — same pattern as ENG-88.
+
+The architectural shape is: triangulate (Geogram BDEL) → `refine_patch`
+remeshes tris (current pipeline) → **optional `frame_field` quad
+conversion at Blender export time**. Refine itself stays tri-only.
 * `delaunay/delaunay_2d.cpp` — excluded today. Re-enable if a 2D
   Delaunay user appears.
 
