@@ -202,8 +202,12 @@ def patchOneMesh (g : Graph) (cycle : Array EdgeId) :
   let bd ← cycleBoundary g cycle
   let n := bd.size / 3
   if n < 4 then return none
-  if xzShoelaceArea bd n < 1.0e-8 then return none
-  if boundarySelfIntersects bd n then return none
+  -- Filters tuned for the CASSIE hat: boundary near-flat in XZ, area
+  -- positive. For meshes whose patch boundaries aren't XZ-flat (most
+  -- non-hat geometry) these reject viable cycles; subprocess
+  -- isolation already catches CDT2d aborts, so let the geometry
+  -- decide whether the patch survives triangulation.
+  if xzShoelaceArea bd n < 1.0e-12 then return none
   let dh ← delaunayFromBoundary n.toUSize bd 0.0
   let nv ← CassieGeogram.nVertices dh
   let nt ← CassieGeogram.nTriangles dh

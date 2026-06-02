@@ -52,24 +52,18 @@ def emit (cv : Curvenet) : String := Id.run do
     ++ ", \"allSketchedStrokes\": [" ++ strokesStr ++ "]"
     ++ ", \"allCreatedPatches\": []}"
 
-/-- Emit the Curvenet as the simplified polylines shape that
-    `cycle_patch --input` consumes. Each stroke renders the cubic at
-    `samples` evenly-spaced parameter values along [0,1]. -/
-def emitPolylines (cv : Curvenet) (samples : Nat := 8) : String := Id.run do
-  let bezier (cp : Array Vec3) (t : Float) : Vec3 :=
-    let p0 := cp[0]!; let p1 := cp[1]!; let p2 := cp[2]!; let p3 := cp[3]!
-    let mt := 1.0 - t
-    let mt2 := mt * mt; let t2 := t * t
-    add (add (scl p0 (mt2 * mt)) (scl p1 (3.0 * mt2 * t)))
-        (add (scl p2 (3.0 * mt * t2)) (scl p3 (t2 * t)))
+/-- Emit the Curvenet's chain polylines directly as the simplified
+    polylines shape that `cycle_patch --input` consumes. Bypasses the
+    cubic-Bezier approximation entirely so the cycle_patch arrangement
+    build sees the actual chain geometry. -/
+def emitPolylines (cv : Curvenet) : String := Id.run do
   let mut entries : Array String := #[]
-  for i in [:cv.strokes.size] do
-    let cp := cv.strokes[i]!
-    if cp.size < 4 then continue
+  for i in [:cv.chainPolylines.size] do
+    let poly := cv.chainPolylines[i]!
+    if poly.size < 2 then continue
     let mut ptStrs : Array String := #[]
-    for s in [:samples + 1] do
-      let t : Float := s.toFloat / samples.toFloat
-      let p := bezier cp t
+    for j in [:poly.size] do
+      let p := poly[j]!
       ptStrs := ptStrs.push s!"[{p.1}, {p.2.1}, {p.2.2}]"
     let pts := ",".intercalate ptStrs.toList
     entries := entries.push s!"\{\"id\": {i}, \"pts\": [{pts}]}"

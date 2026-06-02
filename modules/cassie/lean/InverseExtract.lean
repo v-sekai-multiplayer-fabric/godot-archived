@@ -61,6 +61,10 @@ def main (args : List String) : IO Unit := do
   IO.eprintln s!"[inverse_extract] loading {path}"
   let m ← meshFromObj path
   IO.eprintln s!"[inverse_extract]   verts: {m.nVertices}  faces: {m.nFaces}"
+  let diag := Pipeline.bboxDiag m
+  -- Hat session prox = 0.0017 on a ~0.5-unit bbox = 0.34 %.
+  let recommendedProx := diag * 0.0017 / 0.5
+  IO.eprintln s!"[inverse_extract]   bbox diag = {diag}, recommended prox = {recommendedProx}"
   let (cv, k, count) := Pipeline.extractCurvenet m { targetCurveCount := targetCurves }
   IO.eprintln s!"[inverse_extract]   AdaptiveK: K={k} chains={count}"
   IO.eprintln s!"[inverse_extract]   strokes: {cv.strokes.size}"
@@ -68,5 +72,5 @@ def main (args : List String) : IO Unit := do
     IO.FS.writeFile p (JsonEmit.emit cv)
     IO.eprintln s!"[inverse_extract]   wrote raw → {p}"
   if let some p := polylinesPath then
-    IO.FS.writeFile p (JsonEmit.emitPolylines cv 8)
+    IO.FS.writeFile p (JsonEmit.emitPolylines cv)
     IO.eprintln s!"[inverse_extract]   wrote polylines → {p}"
