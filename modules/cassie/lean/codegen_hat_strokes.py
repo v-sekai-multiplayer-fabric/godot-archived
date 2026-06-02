@@ -263,6 +263,24 @@ def emit_mode(mode_name, mode_fn, mode_desc, patches, strokes,
 
     patch_sids = [sorted(int(x) for x in p.get("strokesID", [])) for p in patches]
 
+    # Also emit the polylines as JSON — same data, served via
+    # CassiePolylinesJson at runtime. Lets `cycle_patch --input
+    # hat_polylines{suffix}.json` reproduce the baked-fixture output
+    # byte-for-byte, serving as the Phase A.2 parity test.
+    if suffix == "":
+        polylines_path = OUT_DIR / f"hat_polylines{suffix}.json"
+        with open(polylines_path, "w") as pf:
+            pf.write('{"strokes":[')
+            for i, poly in enumerate(poly_lines):
+                if i > 0: pf.write(',')
+                pf.write(f'{{"id":{stroke_ids[i]},"pts":[')
+                for k, p in enumerate(poly):
+                    if k > 0: pf.write(',')
+                    pf.write(f'[{p[0]},{p[1]},{p[2]}]')
+                pf.write(']}')
+            pf.write(']}')
+        print(f"    -> {polylines_path.name} ({polylines_path.stat().st_size//1024} KB)")
+
     ns = f"CassieAvbd.CycleDetect.Fixtures{suffix}"
     out_path = OUT_DIR / f"HatStrokes{suffix}.lean"
 

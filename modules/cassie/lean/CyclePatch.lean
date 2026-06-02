@@ -10,6 +10,7 @@ import CassieAvbd.CycleDetect.Fixtures.HatStrokesT16
 import CassieAvbd.CycleDetect.Fixtures.HatStrokesT6
 import CassiePmp.Mesh
 import CassieGeogram.Delaunay
+import CassiePolylinesJson
 
 open CassieAvbd.CycleDetect
 open CassiePmp
@@ -257,10 +258,14 @@ def patchToJson (m : PatchMesh) (_sids : Array Nat) : String := Id.run do
   return s
 
 /-- Worker: process a single cycle. When `outPath` is `some p`, writes
-    a one-patch JSON to that file *and* prints status on stdout. -/
+    a one-patch JSON to that file *and* prints status on stdout.
+    `inputPath` overrides `mode` to load polylines from JSON. -/
 def runOneCycle (idx : Nat) (mode : String) (prox : Float)
-    (outPath : Option String) : IO Unit := do
-  let (strokes, strokeIds) := modeData mode
+    (outPath : Option String) (inputPath : Option String := none) :
+    IO Unit := do
+  let (strokes, strokeIds) ← match inputPath with
+    | some p => CassiePolylinesJson.loadFile p
+    | none => pure (modeData mode)
   let g := buildArrangement strokes prox prox
   let cs := cyclesUnion g
   if idx >= cs.size then
@@ -428,14 +433,53 @@ def driverMain : IO Unit := do
   IO.eprintln s!"[cycle_patch] exact-match vs upstream hatPatches: {grandExact}/{upstream.size}"
   IO.eprintln "[cycle_patch] done"
 
+/-- Single-pass driver for `--input X.json`. Spawns workers per cycle
+    (same subprocess isolation as `driverMain`) so a CDT2d abort on
+    one bad cycle doesn't take down the run. -/
+def inputMain (inputPath : String) (outputPath : String)
+    (proxQ : Nat) : IO Unit := do
+  let prox : Float := Q64.toFloat proxQ
+  let exe := (← IO.appPath).toString
+  IO.eprintln s!"[input] loading polylines from {inputPath}"
+  let (strokes, _ids) ← CassiePolylinesJson.loadFile inputPath
+  IO.eprintln s!"[input]   strokes: {strokes.size}"
+  let g := buildArrangement strokes prox prox
+  IO.eprintln s!"[input]   nodes={g.nodes.size}  edges={g.edges.size}"
+  let cs := cyclesUnion g
+  IO.eprintln s!"[input]   cycles: {cs.size}"
+  let tmpDir := outputPath ++ ".parts"
+  IO.FS.createDirAll tmpDir
+  let mut bodies : Array String := #[]
+  for i in [:cs.size] do
+    let part := s!"{tmpDir}/p{i}.json"
+    let res ← IO.Process.output {
+      cmd := exe,
+      args := #[s!"--input={inputPath}", s!"--cycle={i}",
+                s!"--prox-q={proxQ}", s!"--out={part}"], stdin := .null }
+    if res.exitCode = 0 ∧ (← System.FilePath.pathExists part) then
+      bodies := bodies.push (← IO.FS.readFile part)
+  let label := s!"cycle_patch --input {inputPath} prox={prox}"
+  let body := ",".intercalate bodies.toList
+  IO.FS.writeFile outputPath
+    s!"\{\"label\":\"{label}\",\"patches\":[{body}]}"
+  IO.eprintln s!"[input] wrote {bodies.size} patches → {outputPath}"
+
 /-- Dispatch: `lake exe cycle_patch` → driver; `lake exe cycle_patch
-    --cycle=N` → worker on cycle N. -/
+    --cycle=N` → worker on cycle N; `lake exe cycle_patch --input
+    X.json --out Y.json` → runtime polylines loader (Phase A.2). -/
 def main (args : List String) : IO Unit := do
   let mut cycleIdx : Option Nat := none
   let mut mode : String := "8"
   let mut prox : Float := 0.0017
+  let mut inputPath : Option String := none
+  let mut outputPath : String := "patches.json"
+  let mut proxQ : Nat := Q64.ofRat 17 10000
   for a in args do
-    if a.startsWith "--cycle=" then
+    if a.startsWith "--input=" then
+      inputPath := some (a.drop 8).toString
+    else if a.startsWith "--out=" then
+      outputPath := (a.drop 6).toString
+    else if a.startsWith "--cycle=" then
       cycleIdx := some ((a.drop 8).toString).toNat!
     else if a.startsWith "--mode=" then
       mode := (a.drop 7).toString
@@ -446,10 +490,15 @@ def main (args : List String) : IO Unit := do
       -- (~5×10⁻²⁰), well below Float64 round-trip noise.
       let q := (a.drop 9).toString.toNat!
       prox := q.toFloat / Q64.scale.toFloat
+      proxQ := q
+  -- Worker mode (--cycle=N) is the most specific; honor --input there.
   match cycleIdx with
   | some i =>
-    let mut outPath : Option String := none
+    let mut workerOutPath : Option String := none
     for a in args do
-      if a.startsWith "--out=" then outPath := some (a.drop 6).toString
-    runOneCycle i mode prox outPath
-  | none => driverMain
+      if a.startsWith "--out=" then workerOutPath := some (a.drop 6).toString
+    runOneCycle i mode prox workerOutPath inputPath
+  | none =>
+    match inputPath with
+    | some ip => inputMain ip outputPath proxQ
+    | none => driverMain

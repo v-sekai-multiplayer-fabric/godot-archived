@@ -45,6 +45,21 @@ lean_lib «CassiePmp» where
 lean_lib «CassieGeogram» where
   roots := #[`CassieGeogram]
 
+-- OBJ loader bindings — a heap-allocated handle around vertex
+-- positions + triangle indices, used by the inverse-rendering student
+-- to load Sketchfab meshes. C wrapper at
+-- modules/cassie/src/lean_ffi/cassie_obj_ffi.cpp; backing archive
+-- built by build_obj_static.sh.
+lean_lib «CassieObj» where
+  roots := #[`CassieObj]
+
+-- Polylines JSON loader (pure Lean.Data.Json) — gives cycle_patch a
+-- runtime path (`cycle_patch --input X.json`) so inversion-produced
+-- stroke sets don't need codegen + Lean recompile to drive the
+-- forward pipeline.
+lean_lib «CassiePolylinesJson» where
+  roots := #[`CassiePolylinesJson]
+
 -- DiffCloth's original shader-emit exe — kept available because its
 -- IO.FS.writeFile + slangc-invocation pattern is the reference the
 -- CASSIE avbd-codegen mirrors.
@@ -73,6 +88,37 @@ lean_exe «cycle_sweep» where
 lean_exe «hat_dump» where
   root := `HatDump
   supportInterpreter := true
+
+-- Smoke test for Lean.Data.Json availability in our toolchain.
+lean_exe «json_test» where
+  root := `JsonTest
+  supportInterpreter := true
+
+lean_exe «json_float_test» where
+  root := `JsonFloatTest
+  supportInterpreter := true
+
+lean_exe «stroke_diff» where
+  root := `StrokeDiff
+  supportInterpreter := true
+
+-- Critic — wraps modules/cassie/tools/inverse_render/critic.py.
+-- Chamfer + silhouette IOU between an original OBJ and either a
+-- reconstructed OBJ or a cycle_patch JSON dump.
+lean_exe «critic» where
+  root := `CassieCritic
+  supportInterpreter := true
+
+-- Smoke test the CassieObj FFI loader on agenthat2.obj (or any OBJ via
+-- CLI). `bash build_obj_static.sh` must have run.
+lean_exe «obj_probe» where
+  root := `ObjProbe
+  supportInterpreter := true
+  moreLinkArgs := #[
+    "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/obj_static/libcassie_obj.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libstdc++.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc_eh.a" ]
 
 -- Cycle → patch end-to-end. `lake exe cycle_patch` builds the hat
 -- arrangement, picks the longest cycle, walks its boundary as a flat
