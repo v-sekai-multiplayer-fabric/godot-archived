@@ -20,7 +20,7 @@ CXXFLAGS=(
   -std=c++17
   -O2
   -fPIC
-  -fno-exceptions
+  -fexceptions
   -DGEOGRAM_WITH_BUILTIN_DEPS
   -DGEOGRAM_USE_BUILTIN_DEPS
   -DGEO_OS_WINDOWS
@@ -47,9 +47,9 @@ CFLAGS=(
 )
 
 # basic_skip
-basic_skip=(geofile.cpp android_utils.cpp boolean_expression.cpp line_stream.cpp progress.cpp)
+basic_skip=(geofile.cpp android_utils.cpp line_stream.cpp progress.cpp)
 # delaunay_skip
-delaunay_skip=(delaunay_2d.cpp delaunay_tetgen.cpp delaunay_triangle.cpp parallel_delaunay_3d.cpp CDT_2d.cpp)
+delaunay_skip=(delaunay_2d.cpp delaunay_tetgen.cpp delaunay_triangle.cpp parallel_delaunay_3d.cpp)
 # mesh_keep
 mesh_keep=(mesh.cpp mesh_reorder.cpp)
 # points_skip

@@ -67,6 +67,25 @@ lean_exe «cycle_sweep» where
   root := `CycleSweep
   supportInterpreter := true
 
+-- Cycle → patch end-to-end. `lake exe cycle_patch` builds the hat
+-- arrangement, picks the longest cycle, walks its boundary as a flat
+-- polyline, runs geogram CDT2d, then PMP implicit smoothing. Closes the
+-- detect → triangulate → fair loop with real input data. Links against
+-- the same PMP + geogram archives as surface_fair.
+lean_exe «cycle_patch» where
+  root := `CyclePatch
+  supportInterpreter := true
+  moreLinkArgs := #[
+    "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/pmp_static/libcassie_pmp.a",
+    "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/geogram_static/libcassie_geogram_ffi.a",
+    "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/geogram_static/libcassie_geogram_half.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libstdc++.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc_eh.a",
+    "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/pmp_static/libcassie_pmp.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libstdc++.a",
+    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc.a" ]
+
 -- Surface-fairing smoke test — `lake exe surface_fair` builds a small
 -- mesh in Lean, hands it to PMP via the CassiePmp FFI, runs implicit
 -- smoothing, prints counts. Links against

@@ -1450,6 +1450,12 @@ namespace GEO {
     }
 
     void CDT2d::save(const std::string& filename) const {
+        // PSM patch: save() is a debug-only OBJ dumper. CASSIE never calls
+        // it, and the PSM branch references String::string_ends_with which
+        // isn't on the static-lib include path. Stub via `#if 0` so the
+        // compiler doesn't parse the broken branch.
+        (void)filename;
+#if 0
 #ifndef GEOGRAM_PSM
         Mesh M;
         M.vertices.set_dimension(2);
@@ -1527,6 +1533,7 @@ namespace GEO {
             }
         }
 #endif
+#endif // PSM patch — see comment at start of CDT2d::save
     }
 
     /**************************************************************************/
@@ -1936,6 +1943,11 @@ namespace GEO {
     }
 
     void ExactCDT2d::save(const std::string& filename) const {
+        // PSM patch: same rationale as CDT2d::save above — debug-only OBJ
+        // dumper that references String::string_ends_with not on the
+        // include path of our static-lib build. Stub it.
+        (void)filename;
+#if 0
 #ifndef GEOGRAM_PSM
         Mesh M;
         Attribute<index_t> nb_cnstr(M.edges.attributes(),"nb_cnstr");
@@ -1991,6 +2003,7 @@ namespace GEO {
             }
         }
 #endif
+#endif // PSM patch — see comment at start of ExactCDT2d::save
     }
 
     /***************************************************************************/

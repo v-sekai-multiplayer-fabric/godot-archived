@@ -11,7 +11,7 @@
 /**************************************************************************/
 
 #include <geogram/basic/common.h>
-#include <geogram/delaunay/delaunay.h>
+#include <geogram/delaunay/CDT_2d.h>
 
 #include <lean/lean.h>
 
@@ -59,53 +59,74 @@ LEAN_EXPORT lean_obj_res cassie_geogram_delaunay_from_boundary(
 			xy[2 * i + 0] = src[3 * i + 0];
 			xy[2 * i + 1] = src[3 * i + 2];
 		}
-		auto del = GEO::Delaunay::create(2, "BDEL2d");
-		if (del != nullptr) {
-			del->set_vertices(static_cast<GEO::index_t>(n_pts), xy.data());
-			const auto nb_v = del->nb_vertices();
-			const auto nb_c = del->nb_cells();
-			res->verts.resize(3 * nb_v);
-			for (GEO::index_t i = 0; i < nb_v; ++i) {
-				const double *p = del->vertex_ptr(i);
-				res->verts[3 * i + 0] = p[0];
-				res->verts[3 * i + 1] = (i < n_pts) ? src[3 * i + 1] : 0.0;
-				res->verts[3 * i + 2] = p[1];
+		// CDT2d is *not* a Delaunay factory creator — it's a direct class
+		// (CDTBase2d subclass), so GEO::Delaunay::create(2, "BDEL2d")
+		// returns null. Drive it directly: enclosing rect → insert points
+		// as constrained boundary edges (closed polyline) → remove the
+		// external triangles so only the interior triangulation remains.
+		double xmin = xy[0], xmax = xy[0], ymin = xy[1], ymax = xy[1];
+		for (size_t i = 1; i < n_pts; ++i) {
+			xmin = (xy[2*i+0] < xmin) ? xy[2*i+0] : xmin;
+			xmax = (xy[2*i+0] > xmax) ? xy[2*i+0] : xmax;
+			ymin = (xy[2*i+1] < ymin) ? xy[2*i+1] : ymin;
+			ymax = (xy[2*i+1] > ymax) ? xy[2*i+1] : ymax;
+		}
+		const double pad = ((xmax - xmin) + (ymax - ymin)) * 0.5 + 1.0;
+		GEO::CDT2d cdt;
+		cdt.create_enclosing_rectangle(
+				xmin - pad, ymin - pad, xmax + pad, ymax + pad);
+		// Rectangle inserted 4 corner verts at indices 0..3 — user points
+		// start at 4. Collect their cdt indices so we can remap and emit
+		// boundary constraints.
+		std::vector<GEO::index_t> user_idx(n_pts);
+		for (size_t i = 0; i < n_pts; ++i) {
+			user_idx[i] = cdt.insert(GEO::vec2(xy[2*i+0], xy[2*i+1]));
+		}
+		// Treat the input as a closed boundary polyline so we get a
+		// constrained Delaunay of the polygon interior (matches what
+		// CASSIE wants for surface fairing inside a cycle).
+		for (size_t i = 0; i < n_pts; ++i) {
+			GEO::index_t a = user_idx[i];
+			GEO::index_t b = user_idx[(i + 1) % n_pts];
+			if (a != b) cdt.insert_constraint(a, b);
+		}
+		cdt.remove_external_triangles(false);
+		const GEO::index_t nb_v = cdt.nv();
+		const GEO::index_t nb_t = cdt.nT();
+		// Only emit verts that surviving triangles reference — drops the
+		// 4 enclosing-rect corners (and any unused Steiners) so PMP gets
+		// a clean connected mesh.
+		std::vector<int32_t> remap(nb_v, -1);
+		std::vector<int32_t> inv;
+		inv.reserve(n_pts);
+		for (GEO::index_t t = 0; t < nb_t; ++t) {
+			for (int lv = 0; lv < 3; ++lv) {
+				const GEO::index_t v = cdt.Tv(t, lv);
+				if (remap[v] < 0) {
+					remap[v] = int32_t(inv.size());
+					int32_t input_idx = -1;
+					for (size_t i = 0; i < n_pts; ++i) {
+						if (user_idx[i] == v) { input_idx = int32_t(i); break; }
+					}
+					inv.push_back(input_idx);
+				}
 			}
-			res->tris.reserve(3 * nb_c);
-			for (GEO::index_t c = 0; c < nb_c; ++c) {
-				res->tris.push_back(static_cast<uint32_t>(del->cell_vertex(c, 0)));
-				res->tris.push_back(static_cast<uint32_t>(del->cell_vertex(c, 1)));
-				res->tris.push_back(static_cast<uint32_t>(del->cell_vertex(c, 2)));
-			}
-		} else {
-			// Fallback: BDEL2d isn't registered in our geogram subset
-			// (lives in CDT_2d.cpp which is excluded for compile errors —
-			// fix the String namespace issue and re-include it to unlock
-			// real 2D Delaunay). Fan-triangulate around the centroid for
-			// the smoke test.
-			res->verts.reserve(3 * (n_pts + 1));
-			double cx = 0, cy = 0, cz = 0;
-			for (size_t i = 0; i < n_pts; ++i) {
-				res->verts.push_back(src[3 * i + 0]);
-				res->verts.push_back(src[3 * i + 1]);
-				res->verts.push_back(src[3 * i + 2]);
-				cx += src[3 * i + 0];
-				cy += src[3 * i + 1];
-				cz += src[3 * i + 2];
-			}
-			cx /= double(n_pts); cy /= double(n_pts); cz /= double(n_pts);
-			res->verts.push_back(cx);
-			res->verts.push_back(cy);
-			res->verts.push_back(cz);
-			const uint32_t centroid_idx = static_cast<uint32_t>(n_pts);
-			res->tris.reserve(3 * n_pts);
-			for (size_t i = 0; i < n_pts; ++i) {
-				const uint32_t a = static_cast<uint32_t>(i);
-				const uint32_t b = static_cast<uint32_t>((i + 1) % n_pts);
-				res->tris.push_back(a);
-				res->tris.push_back(b);
-				res->tris.push_back(centroid_idx);
-			}
+		}
+		const size_t out_v = inv.size();
+		res->verts.resize(3 * out_v);
+		for (GEO::index_t v = 0; v < nb_v; ++v) {
+			if (remap[v] < 0) continue;
+			const GEO::vec2 p = cdt.point(v);
+			const size_t o = size_t(remap[v]);
+			res->verts[3 * o + 0] = p.x;
+			res->verts[3 * o + 1] = (inv[o] >= 0) ? src[3 * inv[o] + 1] : 0.0;
+			res->verts[3 * o + 2] = p.y;
+		}
+		res->tris.reserve(3 * nb_t);
+		for (GEO::index_t t = 0; t < nb_t; ++t) {
+			res->tris.push_back(uint32_t(remap[cdt.Tv(t, 0)]));
+			res->tris.push_back(uint32_t(remap[cdt.Tv(t, 1)]));
+			res->tris.push_back(uint32_t(remap[cdt.Tv(t, 2)]));
 		}
 	}
 	lean_dec_ref(positions);
