@@ -579,6 +579,56 @@ static String _cassie_data_curve_path(const String &p_file) {
 	return String("thirdparty/cassie-data/curves").path_join(p_file);
 }
 
+// Dump our pipeline's per-patch mesh output as JSON, for Blender comparison.
+// Gated by CASSIE_DUMP_PATCHES_JSON (=output file path). Triggered by the
+// dedicated dump TEST_CASE; the helper is reusable from any harness.
+static void _dump_our_patches_json(const String &p_label,
+		const Ref<CassieSketchGraph> &p_graph, const Array &p_cycles,
+		real_t p_target_edge_length) {
+	if (!OS::get_singleton()->has_environment("CASSIE_DUMP_PATCHES_JSON")) {
+		return;
+	}
+	const String out_path =
+			OS::get_singleton()->get_environment("CASSIE_DUMP_PATCHES_JSON");
+	Ref<FileAccess> wf = FileAccess::open(out_path, FileAccess::WRITE);
+	if (wf.is_null()) {
+		return;
+	}
+	wf->store_string(vformat("{\"label\":\"%s\",\"patches\":[", p_label));
+	bool first_patch = true;
+	for (int i = 0; i < p_cycles.size(); ++i) {
+		const PackedInt32Array cycle = p_cycles[i];
+		if (cycle.size() < 3) continue;
+		const PackedVector3Array boundary =
+				p_graph->sample_cycle_boundary(cycle, p_target_edge_length);
+		if (boundary.size() < 3) continue;
+		Dictionary r =
+				CassieTriangulator::triangulate(boundary, p_target_edge_length);
+		if (!bool(r.get("success", false))) continue;
+		PackedVector3Array verts = r.get("vertices", PackedVector3Array());
+		PackedInt32Array faces = r.get("faces", PackedInt32Array());
+		if (verts.size() == 0 || faces.size() == 0) continue;
+		if (!first_patch) {
+			wf->store_string(",");
+		}
+		first_patch = false;
+		wf->store_string("{\"verts\":[");
+		for (int v = 0; v < verts.size(); ++v) {
+			if (v > 0) wf->store_string(",");
+			const Vector3 p = verts[v];
+			wf->store_string(vformat("[%.6f,%.6f,%.6f]",
+					double(p.x), double(p.y), double(p.z)));
+		}
+		wf->store_string("],\"faces\":[");
+		for (int fi = 0; fi < faces.size(); ++fi) {
+			if (fi > 0) wf->store_string(",");
+			wf->store_string(itos(faces[fi]));
+		}
+		wf->store_string("]}");
+	}
+	wf->store_string("]}\n");
+}
+
 // Runs the real editing pipeline on a .curves file:
 //   load strokes → CassieSketchGraph::add_stroke (auto-merges nearby
 //   endpoints into shared nodes) → find_cycles → for each cycle,
@@ -1332,6 +1382,40 @@ static const char *kTestDemoFiles[] = {
 	"sewing-machine.json", "shield.json", "teapot.json",
 	"vacuum.json", "vintage_car.json",
 };
+
+// Single-fixture dumper for Blender side-by-side comparison. Defaults to
+// hat.json; override via CASSIE_DUMP_FIXTURE.
+TEST_CASE_PENDING("[Cassie][PipelineBench] Dump our patches as JSON (Blender)") {
+	if (!OS::get_singleton()->has_environment("CASSIE_DUMP_PATCHES_JSON")) {
+		return;
+	}
+	String filename = "hat.json";
+	if (OS::get_singleton()->has_environment("CASSIE_DUMP_FIXTURE")) {
+		filename = OS::get_singleton()->get_environment("CASSIE_DUMP_FIXTURE");
+	}
+	const String path = _raw_data_path(filename);
+	const Dictionary j = _load_raw_data_json(path);
+	if (j.is_empty()) {
+		return;
+	}
+	const Array strokes = j.get("allSketchedStrokes", Array());
+	Ref<CassieSketchGraph> graph;
+	graph.instantiate();
+	const PackedVector3Array empty_normals;
+	for (int i = 0; i < strokes.size(); ++i) {
+		const Dictionary s = strokes[i];
+		const Array ctrl = s.get("ctrlPts", Array());
+		const PackedVector3Array poly = _flatten_ctrl_pts(ctrl, 8);
+		if (poly.size() >= 2) {
+			graph->add_stroke(poly, empty_normals);
+		}
+	}
+	const Array cycles = graph->find_cycles();
+	_dump_our_patches_json(filename, graph, cycles, real_t(0.05));
+	MESSAGE(vformat("[CassieDumpPatches] %s  cycles=%d  written to %s",
+			filename, int(cycles.size()),
+			OS::get_singleton()->get_environment("CASSIE_DUMP_PATCHES_JSON")));
+}
 
 TEST_CASE_PENDING("[Cassie][PipelineBench] Exhaustive sweep: train (study set)") {
 	ExhaustiveAggregate agg;
