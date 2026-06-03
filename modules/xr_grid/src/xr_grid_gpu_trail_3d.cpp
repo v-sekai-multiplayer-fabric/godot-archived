@@ -8,12 +8,25 @@
 #include "scene/resources/mesh.h"
 
 void XrGridGPUTrail3D::_refresh_flags() {
-	flags = (vertical_texture ? 1 << 0 : 0) |
-			(use_red_as_alpha ? 1 << 1 : 0) |
-			(billboard ? 1 << 2 : 0) |
-			(dewiggle ? 1 << 3 : 0) |
-			(snap_to_transform ? 1 << 4 : 0) |
-			(clip_overlaps ? 1 << 5 : 0);
+	flags = FLAG_NONE;
+	if (vertical_texture) {
+		flags |= FLAG_VERTICAL_TEXTURE;
+	}
+	if (use_red_as_alpha) {
+		flags |= FLAG_USE_RED_AS_ALPHA;
+	}
+	if (billboard) {
+		flags |= FLAG_BILLBOARD;
+	}
+	if (dewiggle) {
+		flags |= FLAG_DEWIGGLE;
+	}
+	if (snap_to_transform) {
+		flags |= FLAG_SNAP_TO_TRANSFORM;
+	}
+	if (clip_overlaps) {
+		flags |= FLAG_CLIP_OVERLAPS;
+	}
 	_refresh_draw_pass_param("flags", flags);
 }
 
@@ -128,4 +141,13 @@ void XrGridGPUTrail3D::_bind_methods() {
 			"set_clip_overlaps", "get_clip_overlaps");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "snap_to_transform"),
 			"set_snap_to_transform", "get_snap_to_transform");
+
+	ClassDB::bind_method(D_METHOD("get_flags"), &XrGridGPUTrail3D::get_flags);
+
+	BIND_BITFIELD_FLAG(FLAG_VERTICAL_TEXTURE);
+	BIND_BITFIELD_FLAG(FLAG_USE_RED_AS_ALPHA);
+	BIND_BITFIELD_FLAG(FLAG_BILLBOARD);
+	BIND_BITFIELD_FLAG(FLAG_DEWIGGLE);
+	BIND_BITFIELD_FLAG(FLAG_SNAP_TO_TRANSFORM);
+	BIND_BITFIELD_FLAG(FLAG_CLIP_OVERLAPS);
 }

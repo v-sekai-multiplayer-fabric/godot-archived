@@ -20,6 +20,22 @@
 class XrGridGPUTrail3D : public GPUParticles3D {
 	GDCLASS(XrGridGPUTrail3D, GPUParticles3D);
 
+public:
+	// Bitfield layout exposed to GDScript via BIND_BITFIELD_FLAG. Bit
+	// positions match upstream GPUTrail3D.gd's `_set_flag(_, idx, v)`
+	// for shader-side compatibility — the shader reads each bit by
+	// index, so the order here is load-bearing.
+	enum TrailFlags {
+		FLAG_NONE = 0,
+		FLAG_VERTICAL_TEXTURE = 1 << 0,
+		FLAG_USE_RED_AS_ALPHA = 1 << 1,
+		FLAG_BILLBOARD = 1 << 2,
+		FLAG_DEWIGGLE = 1 << 3,
+		FLAG_SNAP_TO_TRANSFORM = 1 << 4,
+		FLAG_CLIP_OVERLAPS = 1 << 5,
+	};
+
+private:
 	int length = 100;
 	Ref<Texture2D> texture;
 	Ref<GradientTexture1D> color_ramp;
@@ -65,4 +81,8 @@ public:
 	bool get_clip_overlaps() const { return clip_overlaps; }
 	void set_snap_to_transform(bool p_v);
 	bool get_snap_to_transform() const { return snap_to_transform; }
+
+	int get_flags() const { return flags; }
 };
+
+VARIANT_BITFIELD_CAST(XrGridGPUTrail3D::TrailFlags);
