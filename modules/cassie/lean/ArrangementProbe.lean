@@ -42,7 +42,7 @@ def main (args : List String) : IO Unit := do
       inputPath := some (a.drop 8).toString
   let some path := inputPath
     | throw (IO.userError "missing --input=polylines.json")
-  let (strokes, _ids) ← CassiePolylinesJson.loadFile path
+  let (strokes, _ids, cubics) ← CassiePolylinesJson.loadFile path
   let (proxOpt, mEpsOpt, sppOpt) ← CassiePolylinesJson.loadParams path
   let some prox := proxOpt
     | throw (IO.userError "polylines JSON missing top-level `prox` field — derive from canvasScale, do not hardcode")
@@ -52,7 +52,7 @@ def main (args : List String) : IO Unit := do
     | throw (IO.userError "polylines JSON missing top-level `samples_per_cubic` field — encode from the flatten step")
   if spp = 0 then
     throw (IO.userError "samples_per_cubic must be > 0")
-  let g := buildArrangementAugmented strokes prox mEps spp
+  let g := buildArrangementAugmented strokes cubics prox mEps spp
   let mut nSharp := 0
   for i in [:g.nodes.size] do
     if h : i < g.nodeMeta.size then

@@ -1,6 +1,7 @@
 import CassieAvbd.CycleDetect.Vec
 import CassieAvbd.CycleDetect.Graph
 import CassieAvbd.CycleDetect.NodeAugment
+import CassieAvbd.CycleDetect.BezierIntersect
 
 /-!
 # `CassieAvbd.CycleDetect.Arrangement` — planar arrangement build
@@ -96,94 +97,137 @@ private def aabbOverlap (a b : Vec3 × Vec3) : Bool :=
      a.2.y < b.1.y ∨ a.1.y > b.2.y ∨
      a.2.z < b.1.z ∨ a.1.z > b.2.z)
 
-/-- Cubic-Bezier-aware split finder. For each ordered stroke pair
-    `(i, j)`, find the SINGLE minimum-distance sample-pair across all
-    sample segments. If that minimum is within `prox` and lies on an
-    interior of at least one stroke's cubic (not at a stroke
-    endpoint), emit one split on each polyline.
+/-- Map a cubic-local parameter to the polyline's cumulative arc-length.
+    Cubic `k` of a stroke contributes polyline samples
+    `[spp*k .. spp*k + spp]` (with the last cubic spanning
+    `[spp*(nCubics-1) .. pts.size-1]`), so a cubic-local `t ∈ [0, 1]`
+    maps linearly into that arc-length window. -/
+@[inline] private def cubicArcLen (cl : Array Float) (spp k : Nat) (t : Float)
+    : Float :=
+  let n := cl.size
+  let i0 := Nat.min (spp * k) (n - 1)
+  let i1 := Nat.min (spp * (k + 1)) (n - 1)
+  let a0 := cl[i0]!
+  let a1 := cl[i1]!
+  a0 + t * (a1 - a0)
 
-    Matches Unity's `GetClosestProjection` semantics — per drawn stroke
-    pair, at most one intersection is registered (and a node merged
-    via `mergeEps` if two strokes share an endpoint). Sparse CASSIE
-    sketches naturally have at most one crossing per pair; figure-8
-    multi-crossings are not handled (deliberate trade-off: the
-    cassie-data dataset's `sketch_graph` reference came from a
-    post-processor that's known to drop multi-crossings, so matching
-    that bar means emitting at most one).
+/-- Find arrangement splits using true cubic-Bezier intersection on
+    control points. Per ordered stroke pair `(i, j)`, iterate cubic
+    pairs `(cA, cB) ∈ cubics[i] × cubics[j]`, run recursive
+    subdivision intersection from `BezierIntersect`, coalesce
+    near-coincident hits per cubic-pair, then per stroke-pair coalesce
+    again so two adjacent cubic-pairs at the same true crossing
+    don't double-emit. Each surviving intersection contributes one
+    split on each polyline at the cubic's arc-length position.
 
-    `spp` is the polyline samples-per-cubic count — used here only for
-    the interior test (a sample-pair t ∈ {0, 1} on its OWN segment is
-    valid interior, but t at the polyline's first or last sample
-    indicates a stroke-endpoint pin where `mergeEps` should snap
-    nodes instead of cutting). -/
+    Falls back to the polyline-sample minimum on stroke pairs where
+    either side has no `cubics` entry (e.g. legacy hat fixtures emitted
+    without cubic data). -/
 def findAllSplitsByCubic (polys : Array (Array Vec3))
+    (cubics : Array (Array Cubic))
     (prox : Float) (spp : Nat) : Array (Array Split) := Id.run do
-  let _ := spp  -- reserved for future cubic-local interior tightening
   let P := polys.size
   let prox2 := prox * prox
   let aabbs := polys.map (aabbExpand · prox)
   let cls   := polys.map cumLen
+  let clusterEps : Float := 0.05
   let mut splits : Array (Array Split) := (List.replicate P #[]).toArray
   for i in [:P] do
     let pi := polys[i]!
     let ai := aabbs[i]!
     let pi1 := pi.size - 1
+    let cubI := if h : i < cubics.size then cubics[i] else #[]
     for j in [i+1:P] do
       let aj := aabbs[j]!
       if ¬ aabbOverlap ai aj then continue
       let pj := polys[j]!
       let pj1 := pj.size - 1
-      -- Search across the full cartesian sample-pair grid for the
-      -- global minimum on this stroke pair.
-      let mut bestD2 : Float := prox2 + 1.0
-      let mut bestA : Nat := 0
-      let mut bestB : Nat := 0
-      let mut bestS : Float := 0.0
-      let mut bestT : Float := 0.0
-      let mut bestMid : Vec3 := (0.0, 0.0, 0.0)
-      for a in [:pi1] do
-        let a0 := pi[a]!
-        let a1 := pi[a+1]!
-        for b in [:pj1] do
-          let b0 := pj[b]!
-          let b1 := pj[b+1]!
-          let r := segSegClosest a0 a1 b0 b1
-          if r.dist2 < bestD2 then
-            bestD2 := r.dist2
-            bestA := a
-            bestB := b
-            bestS := r.s
-            bestT := r.t
-            let cpA := add a0 (scl (sub a1 a0) r.s)
-            let cpB := add b0 (scl (sub b1 b0) r.t)
-            bestMid := scl (add cpA cpB) 0.5
-      if bestD2 > prox2 then continue
-      -- Interior check: a true crossing has at least one side's
-      -- intersection point *interior* to its stroke. Stroke-endpoint
-      -- pairs (first or last polyline vertex) are not crossings; they
-      -- become shared nodes via `mergeEps` instead.
-      let atEndpointA := (bestA = 0 ∧ bestS < 0.05) ∨
-                         (bestA = pi1 - 1 ∧ bestS > 0.95)
-      let atEndpointB := (bestB = 0 ∧ bestT < 0.05) ∨
-                         (bestB = pj1 - 1 ∧ bestT > 0.95)
-      if atEndpointA ∧ atEndpointB then continue
-      let segLenA := cls[i]![bestA+1]! - cls[i]![bestA]!
-      let segLenB := cls[j]![bestB+1]! - cls[j]![bestB]!
-      splits := splits.modify i (·.push
-        { arcLen := cls[i]![bestA]! + bestS * segLenA, pos := bestMid })
-      splits := splits.modify j (·.push
-        { arcLen := cls[j]![bestB]! + bestT * segLenB, pos := bestMid })
+      let cubJ := if h : j < cubics.size then cubics[j] else #[]
+      if cubI.size > 0 ∧ cubJ.size > 0 then
+        -- Exact cubic-Bezier intersection. Collect (cubicIdxA,
+        -- cubicIdxB, tA, tB, pos) for every hit and coalesce.
+        let mut hits : Array (Nat × Nat × Float × Float × Vec3) := #[]
+        for cAIx in [:cubI.size] do
+          let cA := cubI[cAIx]!
+          for cBIx in [:cubJ.size] do
+            let cB := cubJ[cBIx]!
+            let raw := BezierIntersect.intersectCubics cA cB prox
+            let coal := BezierIntersect.coalesce raw 0.05
+            for h in coal do
+              hits := hits.push (cAIx, cBIx, h.1, h.2.1, h.2.2)
+        -- Cross-cubic-pair coalesce on world position. Two hits from
+        -- neighbouring cubic-pairs that lie within mergeEps-ish
+        -- distance are the same intersection (split at a cubic
+        -- boundary, eval'd on both sides of the boundary).
+        let mut reps : Array (Nat × Nat × Float × Float × Vec3) := #[]
+        for h in hits do
+          let hMid : Vec3 := h.2.2.2.2
+          let mut found := false
+          for r in reps do
+            let rMid : Vec3 := r.2.2.2.2
+            if vdist hMid rMid < clusterEps then
+              found := true
+              break
+          if ¬ found then
+            reps := reps.push h
+        for h in reps do
+          let cAIx := h.1
+          let cBIx := h.2.1
+          let tA := h.2.2.1
+          let tB := h.2.2.2.1
+          let mid := h.2.2.2.2
+          let aLen := cubicArcLen cls[i]! spp cAIx tA
+          let bLen := cubicArcLen cls[j]! spp cBIx tB
+          splits := splits.modify i (·.push { arcLen := aLen, pos := mid })
+          splits := splits.modify j (·.push { arcLen := bLen, pos := mid })
+      else
+        -- Fallback: polyline-sample global minimum (single split per
+        -- stroke pair). Used for fixtures that don't carry cubic data.
+        let mut bestD2 : Float := prox2 + 1.0
+        let mut bestA : Nat := 0
+        let mut bestB : Nat := 0
+        let mut bestS : Float := 0.0
+        let mut bestT : Float := 0.0
+        let mut bestMid : Vec3 := (0.0, 0.0, 0.0)
+        for a in [:pi1] do
+          let a0 := pi[a]!
+          let a1 := pi[a+1]!
+          for b in [:pj1] do
+            let b0 := pj[b]!
+            let b1 := pj[b+1]!
+            let r := segSegClosest a0 a1 b0 b1
+            if r.dist2 < bestD2 then
+              bestD2 := r.dist2
+              bestA := a
+              bestB := b
+              bestS := r.s
+              bestT := r.t
+              let cpA := add a0 (scl (sub a1 a0) r.s)
+              let cpB := add b0 (scl (sub b1 b0) r.t)
+              bestMid := scl (add cpA cpB) 0.5
+        if bestD2 > prox2 then continue
+        let atEndpointA := (bestA = 0 ∧ bestS < 0.05) ∨
+                           (bestA = pi1 - 1 ∧ bestS > 0.95)
+        let atEndpointB := (bestB = 0 ∧ bestT < 0.05) ∨
+                           (bestB = pj1 - 1 ∧ bestT > 0.95)
+        if atEndpointA ∧ atEndpointB then continue
+        let segLenA := cls[i]![bestA+1]! - cls[i]![bestA]!
+        let segLenB := cls[j]![bestB+1]! - cls[j]![bestB]!
+        splits := splits.modify i (·.push
+          { arcLen := cls[i]![bestA]! + bestS * segLenA, pos := bestMid })
+        splits := splits.modify j (·.push
+          { arcLen := cls[j]![bestB]! + bestT * segLenB, pos := bestMid })
   return splits
 
-/-- Build the planar arrangement from a list of polylines.
-    `proximity`: crossings within this distance get a shared node.
-    `mergeEps`: spatial tolerance for snapping slice endpoints to
-    existing nodes. `samplesPerCubic`: polyline samples per cubic
-    Bezier piece — the orchestrator must encode this from its
-    flattening step (currently 8 in `arrangement_parity_sweep.py`). -/
+/-- Build the planar arrangement from a list of polylines plus their
+    cubic Bezier control points. `cubics[i]` should be the cubic
+    polyline that produced `polys[i]` via De Casteljau sampling at
+    `samplesPerCubic` points per piece. When `cubics[i]` is empty, the
+    arrangement falls back to polyline-sample minimum on that stroke. -/
 def buildArrangement (polys : Array (Array Vec3))
+    (cubics : Array (Array Cubic))
     (proximity mergeEps : Float) (samplesPerCubic : Nat) : Graph := Id.run do
-  let splits := findAllSplitsByCubic polys proximity samplesPerCubic
+  let splits := findAllSplitsByCubic polys cubics proximity samplesPerCubic
   let mut nodes : Array Vec3 := #[]
   let mut edges : Array Edge := #[]
   let findOrCreate (nodes : Array Vec3) (pos : Vec3) : Array Vec3 × NodeId :=
@@ -233,7 +277,8 @@ def buildArrangement (polys : Array (Array Vec3))
     The Unity-parity walk (Phase B.0) uses this; the legacy path keeps
     calling `buildArrangement` directly and ignores `nodeMeta`. -/
 def buildArrangementAugmented (polys : Array (Array Vec3))
+    (cubics : Array (Array Cubic))
     (prox mergeEps : Float) (samplesPerCubic : Nat) : Graph :=
-  NodeAugment.augment (buildArrangement polys prox mergeEps samplesPerCubic)
+  NodeAugment.augment (buildArrangement polys cubics prox mergeEps samplesPerCubic)
 
 end CassieAvbd.CycleDetect

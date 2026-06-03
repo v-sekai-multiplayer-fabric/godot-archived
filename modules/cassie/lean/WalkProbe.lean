@@ -18,7 +18,7 @@ open CassieAvbd.CycleDetect
 def main : IO Unit := do
   let strokes := CassieAvbd.CycleDetect.Fixtures.hatStrokes
   let prox := 0.0017
-  let g := buildArrangementAugmented strokes prox prox 8
+  let g := buildArrangementAugmented strokes #[] prox prox 8
   IO.println s!"hat — {g.nodes.size} nodes, {g.edges.size} edges"
   IO.println s!"  nodeMeta populated: {g.nodeMeta.size}"
   let mut nSharp := 0

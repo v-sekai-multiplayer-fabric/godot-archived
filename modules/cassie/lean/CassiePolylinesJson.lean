@@ -1,20 +1,28 @@
 import Lean.Data.Json
 import CassieAvbd.CycleDetect.Vec
+import CassieAvbd.CycleDetect.BezierIntersect
 
 /-!
 # `CassiePolylinesJson` — runtime polylines loader for CyclePatch
 
-Reads a JSON file in the simplified polylines shape:
+Reads a JSON file in the polylines shape used by `arrangement_probe`
+and `cycle_patch --input`:
 
   ```json
   { "strokes": [
-      { "id": 0, "pts": [[x,y,z], [x,y,z], ...] },
+      { "id": 0,
+        "pts": [[x,y,z], [x,y,z], ...],
+        "cubics": [[[x,y,z], [x,y,z], [x,y,z], [x,y,z]], ...]
+      },
       ...
     ] }
   ```
 
-Returns `(Array (Array Vec3), Array Nat)` — the same `(strokes, ids)`
-pair `CyclePatch.modeData` already returns for the baked-in fixtures.
+`pts` is the flattened polyline carrying edge geometry. `cubics` is the
+authoritative cubic Bezier control points used by `BezierIntersect` for
+true intersection detection; when absent (legacy hat fixtures), the
+loader emits an empty cubic list and the arrangement falls back to
+polyline-sample minimum behaviour on those strokes.
 -/
 
 open Lean (Json)
@@ -37,35 +45,61 @@ private def parseVec3 (j : Json) : Option Vec3 := do
     let z ← jsonToFloat? arr[2]!
     pure (x, y, z)
 
-/-- Parse `{ "id": n, "pts": [[..],..] }` into `(id, polyline)`. -/
-private def parseStroke (j : Json) : Option (Nat × Array Vec3) := Id.run do
+/-- Parse one `[[x,y,z], [x,y,z], [x,y,z], [x,y,z]]` cubic. -/
+private def parseCubic (j : Json) : Option Cubic := do
+  let arr ← j.getArr?.toOption
+  if arr.size < 4 then none
+  else
+    let p0 ← parseVec3 arr[0]!
+    let p1 ← parseVec3 arr[1]!
+    let p2 ← parseVec3 arr[2]!
+    let p3 ← parseVec3 arr[3]!
+    pure (p0, p1, p2, p3)
+
+/-- Parse `{ "id", "pts", "cubics" }` into `(id, polyline, cubics)`.
+    `cubics` may be absent. -/
+private def parseStroke (j : Json)
+    : Option (Nat × Array Vec3 × Array Cubic) := Id.run do
   let some id := (j.getObjValAs? Nat "id").toOption | return none
   let some pts := (j.getObjVal? "pts").toOption | return none
   let some arr := pts.getArr?.toOption | return none
-  let mut out : Array Vec3 := #[]
+  let mut polyOut : Array Vec3 := #[]
   for v in arr do
     let some p := parseVec3 v | return none
-    out := out.push p
-  return some (id, out)
+    polyOut := polyOut.push p
+  let mut cubOut : Array Cubic := #[]
+  match j.getObjVal? "cubics" with
+  | .error _ => pure ()
+  | .ok cubField =>
+    let some carr := cubField.getArr?.toOption | return none
+    for cj in carr do
+      let some c := parseCubic cj | return none
+      cubOut := cubOut.push c
+  return some (id, polyOut, cubOut)
 
-/-- Parse the full polylines document. -/
-def parse (s : String) : Except String (Array (Array Vec3) × Array Nat) := do
+/-- Parse the full polylines document. Returns
+    `(polylines, ids, cubics)`. -/
+def parse (s : String)
+    : Except String (Array (Array Vec3) × Array Nat × Array (Array Cubic)) := do
   let j ← Json.parse s
   let strokesField ← j.getObjVal? "strokes"
   let strokesArr ← strokesField.getArr?
   let mut polylines : Array (Array Vec3) := #[]
   let mut ids : Array Nat := #[]
+  let mut cubicsOut : Array (Array Cubic) := #[]
   for js in strokesArr do
     match parseStroke js with
-    | some (id, poly) =>
+    | some (id, poly, cubs) =>
       polylines := polylines.push poly
       ids := ids.push id
+      cubicsOut := cubicsOut.push cubs
     | none =>
       throw s!"stroke parse failed at index {polylines.size}"
-  pure (polylines, ids)
+  pure (polylines, ids, cubicsOut)
 
 /-- Read + parse a polylines JSON file from disk. -/
-def loadFile (path : String) : IO (Array (Array Vec3) × Array Nat) := do
+def loadFile (path : String)
+    : IO (Array (Array Vec3) × Array Nat × Array (Array Cubic)) := do
   let contents ← IO.FS.readFile path
   match parse contents with
   | .ok v => pure v

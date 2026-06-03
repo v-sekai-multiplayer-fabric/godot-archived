@@ -113,13 +113,38 @@ def session_canvas_scale(raw_doc):
     return statistics.median(scales)
 
 
+def stroke_cubics(ctrl):
+    """Slice ctrlPts into per-cubic control-point quads. CASSIE raw_data
+    stores poly-Bezier control points as a flat sequence (P0, P1, P2,
+    P3, P4, ...) where each cubic shares its endpoint with the next, so
+    (3*segs + 1) control points encode `segs` cubics."""
+    n = len(ctrl)
+    if n < 4:
+        return []
+    segs = (n - 1) // 3
+    if segs < 1:
+        return []
+    cubs = []
+    for s in range(segs):
+        p0 = v3(ctrl[3 * s])
+        p1 = v3(ctrl[3 * s + 1])
+        p2 = v3(ctrl[3 * s + 2])
+        p3 = v3(ctrl[3 * s + 3])
+        cubs.append([list(p0), list(p1), list(p2), list(p3)])
+    return cubs
+
+
 def stroke_polylines(raw_doc):
     polys = []
     for s in raw_doc.get("allSketchedStrokes", []):
-        pts = flatten_ctrl_pts(s.get("ctrlPts", []), spp=8)
+        ctrl = s.get("ctrlPts", [])
+        pts = flatten_ctrl_pts(ctrl, spp=8)
         if len(pts) >= 2:
-            polys.append({"id": int(s["id"]),
-                          "pts": [[p[0], p[1], p[2]] for p in pts]})
+            polys.append({
+                "id": int(s["id"]),
+                "pts": [[p[0], p[1], p[2]] for p in pts],
+                "cubics": stroke_cubics(ctrl),
+            })
     return polys
 
 
