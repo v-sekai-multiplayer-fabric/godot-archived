@@ -81,9 +81,9 @@
   note         = {Software, INRIA Nancy / Loria. Provided CASSIE's
                   3D Delaunay backend through Track 3; Track 4 swapped
                   it for Godot's R128 fixed-point Delaunay3D so
-                  sub-centimetre-scale sketches stay robust. The Lean
-                  FFI at modules/cassie/src/lean_ffi/cassie_geogram_ffi.cpp
-                  exposes the Geogram BDEL path for offline probes.}
+                  sub-centimetre-scale sketches stay robust. Header
+                  shim kept at modules/cassie/src/delaunay_geogram.h
+                  in case the dependency is reintroduced.}
 }
 
 % =============================================================================
