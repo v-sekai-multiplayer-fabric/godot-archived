@@ -2,7 +2,12 @@ import CassieInverse.Mesh
 import CassieInverse.ChainWalk
 
 /-!
-# `CassieInverse.Fit` — cubic poly-Bezier refit per chain
+# `CassieInverse.Fit` — cubic poly-Bezier refit per chain (EXPERIMENTAL / DEAD END)
+
+**Status (2026-06-02)**: part of the retreated inversion pipeline. See
+`CassieInverse/Mesh.lean` and the "Retreat from inversion" section of
+the plan at `C:/Users/ernest.lee/.claude/plans/playful-marinating-harp.md`.
+Documented dead-end; not on the forward build path.
 
 First-cut implementation: one cubic Bezier segment per chain via
 Schneider's INITIAL-guess formula (P0, P0 + α(P1 − P0), P3 − α(P2 − P3),

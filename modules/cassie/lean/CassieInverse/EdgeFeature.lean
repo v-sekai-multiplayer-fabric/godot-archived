@@ -1,7 +1,12 @@
 import CassieInverse.Mesh
 
 /-!
-# `CassieInverse.EdgeFeature` — per-edge feature scoring
+# `CassieInverse.EdgeFeature` — per-edge feature scoring (EXPERIMENTAL / DEAD END)
+
+**Status (2026-06-02)**: part of the retreated inversion pipeline. See
+`CassieInverse/Mesh.lean` and the "Retreat from inversion" section of
+the plan at `C:/Users/ernest.lee/.claude/plans/playful-marinating-harp.md`.
+Documented dead-end; not on the forward build path.
 
 Thin wrapper around `Mesh.dihedralAngles` that exposes the C++
 extractor's scoring convention (boundary = π, otherwise

@@ -1,5 +1,13 @@
 """Critic — scores how well a reconstructed mesh matches the original.
 
+STATUS (2026-06-02): EXPERIMENTAL / DEAD END.
+Originally built as the GAN-loop grader for the retreated inversion
+direction. After the retreat, kept only for ad-hoc round-trip sanity
+checks on the FORWARD pipeline (strokes -> patches -> mesh). It is no
+longer wired into any automated loop. See
+`CassieInverse/Mesh.lean` and the "Retreat from inversion" section of
+`C:/Users/ernest.lee/.claude/plans/playful-marinating-harp.md`.
+
   python critic.py --orig orig.obj --recon recon.obj --out score.json
   python critic.py --orig orig.obj --patches patches.json --out score.json
 

@@ -1,7 +1,12 @@
 import CassieInverse.Pipeline
 
 /-!
-# `CassieInverse.JsonEmit` — `cassie-raw`-shaped JSON output
+# `CassieInverse.JsonEmit` — `cassie-raw`-shaped JSON output (EXPERIMENTAL / DEAD END)
+
+**Status (2026-06-02)**: part of the retreated inversion pipeline. See
+`CassieInverse/Mesh.lean` and the "Retreat from inversion" section of
+the plan at `C:/Users/ernest.lee/.claude/plans/playful-marinating-harp.md`.
+Documented dead-end; not on the forward build path.
 
 Writes the Pipeline output in the JSON shape `cassie-raw.context.jsonld`
 defines: top-level `allSketchedStrokes` array, each stroke object with

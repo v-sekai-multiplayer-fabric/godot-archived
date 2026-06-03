@@ -1,7 +1,12 @@
 import CassieInverse.Mesh
 
 /-!
-# `CassieInverse.ChainWalk` — feature-edge chains between junctions
+# `CassieInverse.ChainWalk` — feature-edge chains (EXPERIMENTAL / DEAD END)
+
+**Status (2026-06-02)**: part of the retreated inversion pipeline. See
+`CassieInverse/Mesh.lean` and the "Retreat from inversion" section of
+the plan at `C:/Users/ernest.lee/.claude/plans/playful-marinating-harp.md`.
+Documented dead-end; not on the forward build path.
 
 Given a feature-edge mask (which edges are "kept" by the top-K
 threshold), walks each maximal chain of feature-valence-2 vertices and

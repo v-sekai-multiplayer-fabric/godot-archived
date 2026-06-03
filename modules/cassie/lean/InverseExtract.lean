@@ -1,7 +1,12 @@
 /-
-InverseExtract — Phase B exe. Loads an OBJ, runs the inversion student,
-emits both the cassie-raw JSON and the polylines JSON for the GAN loop:
+InverseExtract — Phase B exe (EXPERIMENTAL / DEAD END).
 
+**Status (2026-06-02)**: this entry point drives the retreated inversion
+pipeline. See `CassieInverse/Mesh.lean` and the "Retreat from inversion"
+section of `C:/Users/ernest.lee/.claude/plans/playful-marinating-harp.md`
+for the reasoning. Kept for traceability; not on the forward build path.
+
+Original usage:
   lake exe inverse_extract --input mesh.obj --raw out.raw.json --polylines out.polylines.json
                            [--target-curves N]
 
@@ -44,6 +49,7 @@ def meshFromObj (path : String) : IO Mesh := do
   return { positions, faces }
 
 def main (args : List String) : IO Unit := do
+  IO.eprintln "[EXPERIMENTAL] inverse_extract is a documented dead-end; see CassieInverse/Mesh.lean retreat note."
   let mut inputPath : Option String := none
   let mut rawPath : Option String := none
   let mut polylinesPath : Option String := none

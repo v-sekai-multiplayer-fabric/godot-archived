@@ -2,7 +2,12 @@ import CassieInverse.ChainWalk
 import CassieInverse.EdgeFeature
 
 /-!
-# `CassieInverse.AdaptiveK` — log-sweep K-threshold picker
+# `CassieInverse.AdaptiveK` — log-sweep K-threshold picker (EXPERIMENTAL / DEAD END)
+
+**Status (2026-06-02)**: part of the retreated inversion pipeline. See
+`CassieInverse/Mesh.lean` and the "Retreat from inversion" section of
+the plan at `C:/Users/ernest.lee/.claude/plans/playful-marinating-harp.md`.
+Documented dead-end; not on the forward build path.
 
 Mirrors `CassieCurvenetExtractor::extract_graph_data`'s K-sweep: log-
 spaced candidate K values, for each one keep the top-K edges by
