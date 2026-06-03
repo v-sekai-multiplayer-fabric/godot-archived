@@ -51,6 +51,6 @@ def triPolylines : Array (Array Vec3) := #[
   #[(1.0, 0.0, 0.0), (0.5, 0.0, 1.0)],
   #[(0.5, 0.0, 1.0), (0.0, 0.0, 0.0)] ]
 
-#eval (buildArrangement triPolylines 0.001 0.001).nodes.size       -- expect 3
-#eval (buildArrangement triPolylines 0.001 0.001).edges.size       -- expect 3
-#eval (findCycles (buildArrangement triPolylines 0.001 0.001)).size -- expect 1
+#eval (buildArrangement triPolylines 0.001 0.001 1).nodes.size       -- expect 3
+#eval (buildArrangement triPolylines 0.001 0.001 1).edges.size       -- expect 3
+#eval (findCycles (buildArrangement triPolylines 0.001 0.001 1)).size -- expect 1

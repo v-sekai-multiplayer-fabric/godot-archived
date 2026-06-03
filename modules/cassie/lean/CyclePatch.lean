@@ -292,7 +292,10 @@ def runOneCycle (idx : Nat) (mode : String) (prox : Float)
   let (strokes, strokeIds) ← match inputPath with
     | some p => CassiePolylinesJson.loadFile p
     | none => pure (modeData mode)
-  let g := buildArrangementAugmented strokes prox prox
+  -- spp = 8 — hat fixtures and the runtime polylines loader both flatten
+  -- cubic Beziers at 8 samples per piece. Stroke pair detection is
+  -- independent of spp (uses global min over the sample grid).
+  let g := buildArrangementAugmented strokes prox prox 8
   let cs := cyclesUnion g
   if idx >= cs.size then
     IO.println "missing"
@@ -333,7 +336,10 @@ def runMode (mode : String) (proxQ : Nat) (exe : String)
   let prox : Float := Q64.toFloat proxQ
   IO.eprintln s!"=== mode {mode} prox-q={proxQ} ({prox}) ==="
   let (strokes, strokeIds) := modeData mode
-  let g := buildArrangementAugmented strokes prox prox
+  -- spp = 8 — hat fixtures and the runtime polylines loader both flatten
+  -- cubic Beziers at 8 samples per piece. Stroke pair detection is
+  -- independent of spp (uses global min over the sample grid).
+  let g := buildArrangementAugmented strokes prox prox 8
   IO.eprintln s!"  nodes={g.nodes.size} edges={g.edges.size}"
   let cs := cyclesUnion g
   IO.eprintln s!"  cycles found: {cs.size}"
@@ -402,7 +408,10 @@ def dumpDriver (mode : String) (proxQ : Nat) (outPath : String) : IO Unit := do
   let exe := (← IO.appPath).toString
   let prox := Q64.toFloat proxQ
   let (strokes, _strokeIds) := modeData mode
-  let g := buildArrangementAugmented strokes prox prox
+  -- spp = 8 — hat fixtures and the runtime polylines loader both flatten
+  -- cubic Beziers at 8 samples per piece. Stroke pair detection is
+  -- independent of spp (uses global min over the sample grid).
+  let g := buildArrangementAugmented strokes prox prox 8
   let cs := cyclesUnion g
   let tmpDir := outPath ++ ".parts"
   IO.FS.createDirAll tmpDir
@@ -469,7 +478,10 @@ def inputMain (inputPath : String) (outputPath : String)
   IO.eprintln s!"[input] loading polylines from {inputPath}"
   let (strokes, _ids) ← CassiePolylinesJson.loadFile inputPath
   IO.eprintln s!"[input]   strokes: {strokes.size}"
-  let g := buildArrangementAugmented strokes prox prox
+  -- spp = 8 — hat fixtures and the runtime polylines loader both flatten
+  -- cubic Beziers at 8 samples per piece. Stroke pair detection is
+  -- independent of spp (uses global min over the sample grid).
+  let g := buildArrangementAugmented strokes prox prox 8
   IO.eprintln s!"[input]   nodes={g.nodes.size}  edges={g.edges.size}"
   let cs := cyclesUnion g
   IO.eprintln s!"[input]   cycles: {cs.size}"

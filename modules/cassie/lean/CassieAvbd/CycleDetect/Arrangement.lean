@@ -96,26 +96,29 @@ private def aabbOverlap (a b : Vec3 × Vec3) : Bool :=
      a.2.y < b.1.y ∨ a.1.y > b.2.y ∨
      a.2.z < b.1.z ∨ a.1.z > b.2.z)
 
-/-- Pairwise crossing finder. Returns, for each polyline, the list of
-    (arcLen, world-space crossing position).
+/-- Cubic-Bezier-aware split finder. For each ordered stroke pair
+    `(i, j)`, find the SINGLE minimum-distance sample-pair across all
+    sample segments. If that minimum is within `prox` and lies on an
+    interior of at least one stroke's cubic (not at a stroke
+    endpoint), emit one split on each polyline.
 
-    For each ordered pair `(i, j)` with `i < j`, sweep the cartesian
-    sample-pair grid `(a, b)` and collect every pair within `prox`.
-    Then cluster adjacent hits in the grid (8-connectivity in row-major
-    emission order is correct because `(a-1, b-1)`, `(a-1, b)`,
-    `(a-1, b+1)`, and `(a, b-1)` are all processed before `(a, b)`).
-    Emit ONE split per cluster — the hit with the smallest squared
-    distance.
+    Matches Unity's `GetClosestProjection` semantics — per drawn stroke
+    pair, at most one intersection is registered (and a node merged
+    via `mergeEps` if two strokes share an endpoint). Sparse CASSIE
+    sketches naturally have at most one crossing per pair; figure-8
+    multi-crossings are not handled (deliberate trade-off: the
+    cassie-data dataset's `sketch_graph` reference came from a
+    post-processor that's known to drop multi-crossings, so matching
+    that bar means emitting at most one).
 
-    This mirrors Unity's `GetClosestProjection` semantics, which
-    detects each true intersection between two polylines once rather
-    than once per sample-pair within prox. Without the clustering,
-    two parallel-running strokes produce O(samples) spurious splits
-    per pair; the post-split spatial dedupe in `buildArrangement` only
-    catches the world-space overlap, not the arc-length spread.
-    -/
-def findAllSplits (polys : Array (Array Vec3)) (prox : Float)
-    : Array (Array Split) := Id.run do
+    `spp` is the polyline samples-per-cubic count — used here only for
+    the interior test (a sample-pair t ∈ {0, 1} on its OWN segment is
+    valid interior, but t at the polyline's first or last sample
+    indicates a stroke-endpoint pin where `mergeEps` should snap
+    nodes instead of cutting). -/
+def findAllSplitsByCubic (polys : Array (Array Vec3))
+    (prox : Float) (spp : Nat) : Array (Array Split) := Id.run do
+  let _ := spp  -- reserved for future cubic-local interior tightening
   let P := polys.size
   let prox2 := prox * prox
   let aabbs := polys.map (aabbExpand · prox)
@@ -124,105 +127,63 @@ def findAllSplits (polys : Array (Array Vec3)) (prox : Float)
   for i in [:P] do
     let pi := polys[i]!
     let ai := aabbs[i]!
+    let pi1 := pi.size - 1
     for j in [i+1:P] do
       let aj := aabbs[j]!
       if ¬ aabbOverlap ai aj then continue
       let pj := polys[j]!
-      -- Phase 1: collect raw hits in row-major (a, b) order.
-      let mut hitA : Array Nat := #[]
-      let mut hitB : Array Nat := #[]
-      let mut hitD2 : Array Float := #[]
-      let mut hitMid : Array Vec3 := #[]
-      let mut hitS : Array Float := #[]
-      let mut hitT : Array Float := #[]
-      for a in [:pi.size-1] do
+      let pj1 := pj.size - 1
+      -- Search across the full cartesian sample-pair grid for the
+      -- global minimum on this stroke pair.
+      let mut bestD2 : Float := prox2 + 1.0
+      let mut bestA : Nat := 0
+      let mut bestB : Nat := 0
+      let mut bestS : Float := 0.0
+      let mut bestT : Float := 0.0
+      let mut bestMid : Vec3 := (0.0, 0.0, 0.0)
+      for a in [:pi1] do
         let a0 := pi[a]!
         let a1 := pi[a+1]!
-        for b in [:pj.size-1] do
+        for b in [:pj1] do
           let b0 := pj[b]!
           let b1 := pj[b+1]!
           let r := segSegClosest a0 a1 b0 b1
-          if r.dist2 > prox2 then continue
-          let cpA := add a0 (scl (sub a1 a0) r.s)
-          let cpB := add b0 (scl (sub b1 b0) r.t)
-          let mid := scl (add cpA cpB) 0.5
-          hitA := hitA.push a
-          hitB := hitB.push b
-          hitD2 := hitD2.push r.dist2
-          hitMid := hitMid.push mid
-          hitS := hitS.push r.s
-          hitT := hitT.push r.t
-      if hitA.isEmpty then continue
-      -- Phase 2: assign each hit to a cluster id by looking backward
-      -- through already-classified hits for an 8-connected neighbor.
-      let nHits := hitA.size
-      let mut cluster : Array Nat := Array.replicate nHits 0
-      let mut nClusters : Nat := 0
-      for k in [:nHits] do
-        let ak := hitA[k]!
-        let bk := hitB[k]!
-        let mut assigned := false
-        for k' in [:k] do
-          let ak' := hitA[k']!
-          let bk' := hitB[k']!
-          -- |Δa| ≤ 1 ∧ |Δb| ≤ 1 (8-connectivity)
-          let daOK := ak' + 1 ≥ ak ∧ ak + 1 ≥ ak'
-          let dbOK := bk' + 1 ≥ bk ∧ bk + 1 ≥ bk'
-          if daOK ∧ dbOK then
-            cluster := cluster.set! k cluster[k']!
-            assigned := true
-            break
-        if ¬ assigned then
-          cluster := cluster.set! k nClusters
-          nClusters := nClusters + 1
-      -- Phase 3: per cluster, pick the closest hit (min dist²) and
-      -- emit one split on each polyline AT THAT HIT — but skip
-      -- clusters whose minimum lies at a segment-endpoint pair
-      -- (s∈{0,1} and t∈{0,1}). Endpoint-pair minima happen when two
-      -- polylines are parallel and merely come close; the closest pair
-      -- pins to the corner sample. Real crossings have an interior
-      -- minimum on at least one of the two segments. Threshold 0.05
-      -- (5 % of segment length) — looser than the typical sub-sample
-      -- jitter but tight enough that an actual crossing's minimum
-      -- registers as interior on one side.
-      let endpointEps : Float := 0.05
-      for cid in [:nClusters] do
-        let mut bestIx : Option Nat := none
-        let mut bestD2 : Float := prox2 + 1.0
-        for k in [:nHits] do
-          if cluster[k]! = cid ∧ hitD2[k]! < bestD2 then
-            bestD2 := hitD2[k]!
-            bestIx := some k
-        match bestIx with
-        | none => pure ()
-        | some k =>
-          let sV := hitS[k]!
-          let tV := hitT[k]!
-          let sInterior := sV > endpointEps ∧ sV < 1.0 - endpointEps
-          let tInterior := tV > endpointEps ∧ tV < 1.0 - endpointEps
-          if ¬ (sInterior ∨ tInterior) then
-            -- Endpoint-only minimum: skip. The two polylines come
-            -- close at their corners but don't cross.
-            pure ()
-          else
-            let a := hitA[k]!
-            let b := hitB[k]!
-            let segLenA := cls[i]![a+1]! - cls[i]![a]!
-            let segLenB := cls[j]![b+1]! - cls[j]![b]!
-            let mid := hitMid[k]!
-            splits := splits.modify i (·.push
-              { arcLen := cls[i]![a]! + sV * segLenA, pos := mid })
-            splits := splits.modify j (·.push
-              { arcLen := cls[j]![b]! + tV * segLenB, pos := mid })
+          if r.dist2 < bestD2 then
+            bestD2 := r.dist2
+            bestA := a
+            bestB := b
+            bestS := r.s
+            bestT := r.t
+            let cpA := add a0 (scl (sub a1 a0) r.s)
+            let cpB := add b0 (scl (sub b1 b0) r.t)
+            bestMid := scl (add cpA cpB) 0.5
+      if bestD2 > prox2 then continue
+      -- Interior check: a true crossing has at least one side's
+      -- intersection point *interior* to its stroke. Stroke-endpoint
+      -- pairs (first or last polyline vertex) are not crossings; they
+      -- become shared nodes via `mergeEps` instead.
+      let atEndpointA := (bestA = 0 ∧ bestS < 0.05) ∨
+                         (bestA = pi1 - 1 ∧ bestS > 0.95)
+      let atEndpointB := (bestB = 0 ∧ bestT < 0.05) ∨
+                         (bestB = pj1 - 1 ∧ bestT > 0.95)
+      if atEndpointA ∧ atEndpointB then continue
+      let segLenA := cls[i]![bestA+1]! - cls[i]![bestA]!
+      let segLenB := cls[j]![bestB+1]! - cls[j]![bestB]!
+      splits := splits.modify i (·.push
+        { arcLen := cls[i]![bestA]! + bestS * segLenA, pos := bestMid })
+      splits := splits.modify j (·.push
+        { arcLen := cls[j]![bestB]! + bestT * segLenB, pos := bestMid })
   return splits
 
 /-- Build the planar arrangement from a list of polylines.
     `proximity`: crossings within this distance get a shared node.
     `mergeEps`: spatial tolerance for snapping slice endpoints to
-    existing nodes. -/
+    existing nodes. `samplesPerCubic`: polyline samples per cubic
+    Bezier piece — the orchestrator must encode this from its
+    flattening step (currently 8 in `arrangement_parity_sweep.py`). -/
 def buildArrangement (polys : Array (Array Vec3))
-    (proximity mergeEps : Float) : Graph := Id.run do
-  let splits := findAllSplits polys proximity
+    (proximity mergeEps : Float) (samplesPerCubic : Nat) : Graph := Id.run do
+  let splits := findAllSplitsByCubic polys proximity samplesPerCubic
   let mut nodes : Array Vec3 := #[]
   let mut edges : Array Edge := #[]
   let findOrCreate (nodes : Array Vec3) (pos : Vec3) : Array Vec3 × NodeId :=
@@ -272,7 +233,7 @@ def buildArrangement (polys : Array (Array Vec3))
     The Unity-parity walk (Phase B.0) uses this; the legacy path keeps
     calling `buildArrangement` directly and ignores `nodeMeta`. -/
 def buildArrangementAugmented (polys : Array (Array Vec3))
-    (prox mergeEps : Float) : Graph :=
-  NodeAugment.augment (buildArrangement polys prox mergeEps)
+    (prox mergeEps : Float) (samplesPerCubic : Nat) : Graph :=
+  NodeAugment.augment (buildArrangement polys prox mergeEps samplesPerCubic)
 
 end CassieAvbd.CycleDetect

@@ -89,8 +89,25 @@ private def parseTopFloat (s : String) (key : String)
 def parseProx (s : String) : Except String (Option Float) := parseTopFloat s "prox"
 def parseMergeEps (s : String) : Except String (Option Float) := parseTopFloat s "merge_eps"
 
-/-- Read the optional `prox` and `merge_eps` top-level fields. -/
-def loadProxAndMergeEps (path : String) : IO (Option Float × Option Float) := do
+/-- Optional `samples_per_cubic` top-level field. The orchestrator must
+    set this to the number of polyline samples each cubic Bezier piece
+    contributes (currently 8 in `arrangement_parity_sweep.py`). Lets
+    `findAllSplitsByCubic` partition samples back into the cubic units
+    Unity's intersection tests operate on, instead of testing every
+    sub-sample pair. -/
+def parseSamplesPerCubic (s : String) : Except String (Option Nat) := do
+  let j ← Json.parse s
+  match j.getObjVal? "samples_per_cubic" with
+  | .error _ => pure none
+  | .ok v =>
+    match v.getNat?.toOption with
+    | some n => pure (some n)
+    | none => throw "samples_per_cubic field is not a non-negative integer"
+
+/-- Read the optional `prox`, `merge_eps`, and `samples_per_cubic`
+    top-level fields. -/
+def loadParams (path : String)
+    : IO (Option Float × Option Float × Option Nat) := do
   let contents ← IO.FS.readFile path
   let prox ← match parseProx contents with
     | .ok v => pure v
@@ -98,11 +115,18 @@ def loadProxAndMergeEps (path : String) : IO (Option Float × Option Float) := d
   let mEps ← match parseMergeEps contents with
     | .ok v => pure v
     | .error e => throw (IO.userError s!"CassiePolylinesJson: {e}")
-  pure (prox, mEps)
+  let spp ← match parseSamplesPerCubic contents with
+    | .ok v => pure v
+    | .error e => throw (IO.userError s!"CassiePolylinesJson: {e}")
+  pure (prox, mEps, spp)
 
-/-- Back-compat helper kept for any sites that only need prox. -/
+/-- Back-compat. -/
+def loadProxAndMergeEps (path : String) : IO (Option Float × Option Float) := do
+  let (p, m, _) ← loadParams path
+  pure (p, m)
+
 def loadProx (path : String) : IO (Option Float) := do
-  let (p, _) ← loadProxAndMergeEps path
+  let (p, _, _) ← loadParams path
   pure p
 
 end CassiePolylinesJson

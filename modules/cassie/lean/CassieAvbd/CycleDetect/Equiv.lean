@@ -70,9 +70,9 @@ private def triPolylines : Array (Array Vec3) := #[
   #[(1.0, 0.0, 0.0), (0.5, 0.0, 1.0)],
   #[(0.5, 0.0, 1.0), (0.0, 0.0, 0.0)] ]
 
-example : (buildArrangement triPolylines 0.001 0.001).nodes.size = 3 := by native_decide
-example : (buildArrangement triPolylines 0.001 0.001).edges.size = 3 := by native_decide
-example : (findCycles (buildArrangement triPolylines 0.001 0.001)).size = 1 := by
+example : (buildArrangement triPolylines 0.001 0.001 1).nodes.size = 3 := by native_decide
+example : (buildArrangement triPolylines 0.001 0.001 1).edges.size = 3 := by native_decide
+example : (findCycles (buildArrangement triPolylines 0.001 0.001 1)).size = 1 := by
   native_decide
 
 -- ── Segment-segment closest-pair (numerical) ───────────────────────────────

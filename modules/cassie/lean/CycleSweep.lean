@@ -84,7 +84,7 @@ def cycleStrokeIdSets (strokeIds : Array Nat) (g : Graph)
 
 def runOne (strokes : Array (Array Vec3)) (strokeIds : Array Nat)
     (patches : Array (Array Nat)) (prox : Float) : SweepRow :=
-  let g := buildArrangement strokes prox prox
+  let g := buildArrangement strokes prox prox 8
   let cs := cyclesUnion g
   let sets := cycleStrokeIdSets strokeIds g cs
   let exact := Id.run do

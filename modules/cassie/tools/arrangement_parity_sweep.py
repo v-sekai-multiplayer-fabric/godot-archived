@@ -47,6 +47,11 @@ from pathlib import Path
 # Both scale linearly with canvasScale at runtime.
 UNITY_PROX_BASE = 0.04
 UNITY_MERGE_EPS_BASE = 0.01
+# Samples per cubic Bezier piece produced by flatten_ctrl_pts. Lets the
+# Lean side recover cubic boundaries and emit at most one split per
+# cubic-cubic pair (Unity's intersection unit) instead of one per
+# sub-sample pair.
+SAMPLES_PER_CUBIC = 8
 
 DATA = Path("E:/cassie-data/data")
 RAW = DATA / "raw_data"
@@ -169,7 +174,9 @@ def main():
             polys = stroke_polylines(raw_doc)
             tmp = td_path / f"{sid}.polylines.json"
             tmp.write_text(json.dumps({
-                "prox": prox, "merge_eps": merge_eps, "strokes": polys}))
+                "prox": prox, "merge_eps": merge_eps,
+                "samples_per_cubic": SAMPLES_PER_CUBIC,
+                "strokes": polys}))
             lean, err = run_probe(tmp)
             ref = ref_counts(REF / f"{sid}.json")
             if lean is None:

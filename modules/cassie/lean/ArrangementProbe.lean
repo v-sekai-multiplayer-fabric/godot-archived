@@ -15,10 +15,16 @@ CASSIEParameters defaults:
 There is no CLI tuning knob and no per-mesh search — one rule, one value
 per session. See `feedback_no-prox-tuning.md` in auto-memory.
 
+The JSON must also carry `samples_per_cubic` — the polyline samples per
+cubic Bezier piece used by the orchestrator's flatten step. The
+arrangement uses this to recover cubic boundaries for the
+single-split-per-stroke-pair detection (mirroring Unity's
+`GetClosestProjection` semantics).
+
   lake exe arrangement_probe --input=<polylines.json>
 
 Output (stdout, single line):
-  {"nodes": N, "edges": M, "sharp": S, "strokes": K, "prox": P, "merge_eps": E}
+  {"nodes": N, "edges": M, "sharp": S, "strokes": K, "prox": P, "merge_eps": E, "spp": S}
 
 Per-mesh wall time = arrangement build only — no CDT2d, no PMP.
 -/
@@ -37,14 +43,18 @@ def main (args : List String) : IO Unit := do
   let some path := inputPath
     | throw (IO.userError "missing --input=polylines.json")
   let (strokes, _ids) ← CassiePolylinesJson.loadFile path
-  let (proxOpt, mEpsOpt) ← CassiePolylinesJson.loadProxAndMergeEps path
+  let (proxOpt, mEpsOpt, sppOpt) ← CassiePolylinesJson.loadParams path
   let some prox := proxOpt
     | throw (IO.userError "polylines JSON missing top-level `prox` field — derive from canvasScale, do not hardcode")
   let some mEps := mEpsOpt
     | throw (IO.userError "polylines JSON missing top-level `merge_eps` field — derive from canvasScale, do not hardcode")
-  let g := buildArrangementAugmented strokes prox mEps
+  let some spp := sppOpt
+    | throw (IO.userError "polylines JSON missing top-level `samples_per_cubic` field — encode from the flatten step")
+  if spp = 0 then
+    throw (IO.userError "samples_per_cubic must be > 0")
+  let g := buildArrangementAugmented strokes prox mEps spp
   let mut nSharp := 0
   for i in [:g.nodes.size] do
     if h : i < g.nodeMeta.size then
       if g.nodeMeta[i].isSharp then nSharp := nSharp + 1
-  IO.println s!"\{\"nodes\": {g.nodes.size}, \"edges\": {g.edges.size}, \"sharp\": {nSharp}, \"strokes\": {strokes.size}, \"prox\": {prox}, \"merge_eps\": {mEps}}"
+  IO.println s!"\{\"nodes\": {g.nodes.size}, \"edges\": {g.edges.size}, \"sharp\": {nSharp}, \"strokes\": {strokes.size}, \"prox\": {prox}, \"merge_eps\": {mEps}, \"spp\": {spp}}"

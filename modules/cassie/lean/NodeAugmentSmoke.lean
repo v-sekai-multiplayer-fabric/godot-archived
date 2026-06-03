@@ -14,7 +14,7 @@ open CassieAvbd.CycleDetect
 
 def main : IO Unit := do
   let strokes := CassieAvbd.CycleDetect.Fixtures.hatStrokes
-  let g0 := buildArrangement strokes 0.0017 0.0017
+  let g0 := buildArrangement strokes 0.0017 0.0017 8
   let g := NodeAugment.augment g0
   IO.println s!"nodes: {g.nodes.size}  meta: {g.nodeMeta.size}"
   if g.nodeMeta.size ≠ g.nodes.size then
