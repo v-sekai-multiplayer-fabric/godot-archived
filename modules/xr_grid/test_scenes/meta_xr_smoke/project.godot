@@ -17,6 +17,11 @@ config/features=PackedStringArray("4.4", "Forward Plus")
 
 renderer/rendering_method="forward_plus"
 
+[display]
+
+window/vsync/vsync_mode=0
+
 [xr]
 
 openxr/enabled=true
+shaders/enabled=true
