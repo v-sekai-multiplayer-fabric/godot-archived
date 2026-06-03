@@ -423,3 +423,4 @@ modules/cassie/thirdparty/avbd/*.slang
 
 thirdparty/geogram/build_test/
 thirdparty/pmp-library/build_test/
+modules/xr_grid/test_scenes/meta_xr_smoke/.godot/
