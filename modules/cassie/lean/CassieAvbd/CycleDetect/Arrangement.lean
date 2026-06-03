@@ -219,15 +219,14 @@ def findAllSplitsByCubic (polys : Array (Array Vec3))
           { arcLen := cls[j]![bestB]! + bestT * segLenB, pos := bestMid })
   return splits
 
-/-- Build the planar arrangement from a list of polylines plus their
-    cubic Bezier control points. `cubics[i]` should be the cubic
-    polyline that produced `polys[i]` via De Casteljau sampling at
-    `samplesPerCubic` points per piece. When `cubics[i]` is empty, the
-    arrangement falls back to polyline-sample minimum on that stroke. -/
-def buildArrangement (polys : Array (Array Vec3))
-    (cubics : Array (Array Cubic))
-    (proximity mergeEps : Float) (samplesPerCubic : Nat) : Graph := Id.run do
-  let splits := findAllSplitsByCubic polys cubics proximity samplesPerCubic
+/-- Build the planar arrangement directly from pre-supplied splits per
+    polyline. Use this when splits are known from a temporal record
+    (e.g. raw_data's `appliedPositionConstraints`) instead of being
+    re-derived from final geometry. The arrangement still does
+    spatial dedup via `mergeEps`, so two strokes' constraints at the
+    same world position naturally merge into one node. -/
+def buildArrangementFromSplits (polys : Array (Array Vec3))
+    (splits : Array (Array Split)) (mergeEps : Float) : Graph := Id.run do
   let mut nodes : Array Vec3 := #[]
   let mut edges : Array Edge := #[]
   let findOrCreate (nodes : Array Vec3) (pos : Vec3) : Array Vec3 × NodeId :=
@@ -238,8 +237,10 @@ def buildArrangement (polys : Array (Array Vec3))
   for i in [:polys.size] do
     let poly := polys[i]!
     let cl   := cumLen poly
-    let sps  := (splits[i]!.toList.mergeSort
-                  (fun a b => a.arcLen < b.arcLen)).toArray
+    let sps  :=
+      if h : i < splits.size then
+        (splits[i].toList.mergeSort (fun a b => a.arcLen < b.arcLen)).toArray
+      else #[]
     let mut uniq : Array Split := #[]
     for sp in sps do
       if uniq.isEmpty ∨ vdist sp.pos uniq.back!.pos > mergeEps then
@@ -272,6 +273,15 @@ def buildArrangement (polys : Array (Array Vec3))
       edges := edges.push { pts := current, na, nb, src := i }
   return { nodes, edges }
 
+/-- Geometric variant: compute splits via cubic-Bezier intersection
+    then delegate to `buildArrangementFromSplits`. Used by fixtures
+    that don't carry pre-supplied splits. -/
+def buildArrangement (polys : Array (Array Vec3))
+    (cubics : Array (Array Cubic))
+    (proximity mergeEps : Float) (samplesPerCubic : Nat) : Graph :=
+  let splits := findAllSplitsByCubic polys cubics proximity samplesPerCubic
+  buildArrangementFromSplits polys splits mergeEps
+
 /-- Build the planar arrangement and populate `nodeMeta` (per-node
     fitted normal, isSharp flag, CCW-sorted neighbors) in one call.
     The Unity-parity walk (Phase B.0) uses this; the legacy path keeps
@@ -280,5 +290,10 @@ def buildArrangementAugmented (polys : Array (Array Vec3))
     (cubics : Array (Array Cubic))
     (prox mergeEps : Float) (samplesPerCubic : Nat) : Graph :=
   NodeAugment.augment (buildArrangement polys cubics prox mergeEps samplesPerCubic)
+
+/-- Augmented variant of `buildArrangementFromSplits`. -/
+def buildArrangementAugmentedFromSplits (polys : Array (Array Vec3))
+    (splits : Array (Array Split)) (mergeEps : Float) : Graph :=
+  NodeAugment.augment (buildArrangementFromSplits polys splits mergeEps)
 
 end CassieAvbd.CycleDetect

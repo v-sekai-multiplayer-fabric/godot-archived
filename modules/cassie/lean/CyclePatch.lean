@@ -289,16 +289,20 @@ def patchToJson (m : PatchMesh) (_sids : Array Nat) : String := Id.run do
 def runOneCycle (idx : Nat) (mode : String) (prox : Float)
     (outPath : Option String) (inputPath : Option String := none) :
     IO Unit := do
-  let (strokes, strokeIds, cubics) ← match inputPath with
+  let (strokes, strokeIds, cubics, splits) ← match inputPath with
     | some p => CassiePolylinesJson.loadFile p
     | none => do
         let (s, ids) := modeData mode
-        pure (s, ids, (#[] : Array (Array Cubic)))
-  -- spp = 8 — hat fixtures and the runtime polylines loader both flatten
-  -- cubic Beziers at 8 samples per piece. Cubics are empty for hat
-  -- fixtures (fallback to polyline-sample minimum) and populated for
-  -- the runtime loader (true Bezier intersection).
-  let g := buildArrangementAugmented strokes cubics prox prox 8
+        pure (s, ids, (#[] : Array (Array Cubic)), (#[] : Array (Array Split)))
+  let anySplits := Id.run do
+    for sps in splits do
+      if sps.size > 0 then return true
+    return false
+  let g :=
+    if anySplits then
+      buildArrangementAugmentedFromSplits strokes splits prox
+    else
+      buildArrangementAugmented strokes cubics prox prox 8
   let cs := cyclesUnion g
   if idx >= cs.size then
     IO.println "missing"
@@ -483,9 +487,19 @@ def inputMain (inputPath : String) (outputPath : String)
   let prox : Float := Q64.toFloat proxQ
   let exe := (← IO.appPath).toString
   IO.eprintln s!"[input] loading polylines from {inputPath}"
-  let (strokes, _ids, cubics) ← CassiePolylinesJson.loadFile inputPath
+  let (strokes, _ids, cubics, splits) ← CassiePolylinesJson.loadFile inputPath
   IO.eprintln s!"[input]   strokes: {strokes.size}"
-  let g := buildArrangementAugmented strokes cubics prox prox 8
+  let anySplits := Id.run do
+    for sps in splits do
+      if sps.size > 0 then return true
+    return false
+  if anySplits then
+    IO.eprintln "[input]   using temporal splits from appliedPositionConstraints"
+  let g :=
+    if anySplits then
+      buildArrangementAugmentedFromSplits strokes splits prox
+    else
+      buildArrangementAugmented strokes cubics prox prox 8
   IO.eprintln s!"[input]   nodes={g.nodes.size}  edges={g.edges.size}"
   let cs := cyclesUnion g
   IO.eprintln s!"[input]   cycles: {cs.size}"

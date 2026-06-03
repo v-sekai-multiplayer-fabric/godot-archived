@@ -134,6 +134,46 @@ def stroke_cubics(ctrl):
     return cubs
 
 
+def stroke_splits(stroke, pts):
+    """Convert each appliedPositionConstraint to a (arcLen, pos) split
+    on the stroke's polyline. These are Unity's draw-time intersection
+    snaps — the temporal record we trust over re-derived geometry.
+
+    Schema variants:
+      old (e.g. 01-1-1): constraint is just `{x, y, z}` (no flags)
+      new (e.g. hat):    `{position: {x,y,z}, isIntersection, ...}`
+    Both are passed through; the arrangement's mergeEps handles
+    endpoint-coincident snaps and `buildArrangementFromSplits`
+    drops splits that don't lie inside the polyline arc-length window."""
+    constraints = stroke.get("appliedPositionConstraints", [])
+    if not constraints or len(pts) < 2:
+        return []
+    cum = [0.0]
+    for i in range(1, len(pts)):
+        dx = pts[i][0] - pts[i-1][0]
+        dy = pts[i][1] - pts[i-1][1]
+        dz = pts[i][2] - pts[i-1][2]
+        cum.append(cum[-1] + (dx*dx + dy*dy + dz*dz) ** 0.5)
+    splits = []
+    for c in constraints:
+        if "position" in c:
+            pos = c["position"]
+        elif "x" in c:
+            pos = c
+        else:
+            continue
+        cx, cy, cz = pos.get("x", 0.0), pos.get("y", 0.0), pos.get("z", 0.0)
+        best_d2 = float("inf")
+        best_i = 0
+        for i, p in enumerate(pts):
+            d2 = (p[0] - cx) ** 2 + (p[1] - cy) ** 2 + (p[2] - cz) ** 2
+            if d2 < best_d2:
+                best_d2 = d2
+                best_i = i
+        splits.append({"arcLen": cum[best_i], "pos": [cx, cy, cz]})
+    return splits
+
+
 def stroke_polylines(raw_doc):
     polys = []
     for s in raw_doc.get("allSketchedStrokes", []):
@@ -144,6 +184,7 @@ def stroke_polylines(raw_doc):
                 "id": int(s["id"]),
                 "pts": [[p[0], p[1], p[2]] for p in pts],
                 "cubics": stroke_cubics(ctrl),
+                "splits": stroke_splits(s, pts),
             })
     return polys
 

@@ -1,6 +1,7 @@
 import Lean.Data.Json
 import CassieAvbd.CycleDetect.Vec
 import CassieAvbd.CycleDetect.BezierIntersect
+import CassieAvbd.CycleDetect.Arrangement
 
 /-!
 # `CassiePolylinesJson` — runtime polylines loader for CyclePatch
@@ -56,10 +57,17 @@ private def parseCubic (j : Json) : Option Cubic := do
     let p3 ← parseVec3 arr[3]!
     pure (p0, p1, p2, p3)
 
-/-- Parse `{ "id", "pts", "cubics" }` into `(id, polyline, cubics)`.
-    `cubics` may be absent. -/
+/-- Parse one `{ "arcLen": Float, "pos": [x, y, z] }` split. -/
+private def parseSplit (j : Json) : Option Split := do
+  let arcF ← (j.getObjVal? "arcLen").toOption
+  let arc ← jsonToFloat? arcF
+  let posF ← (j.getObjVal? "pos").toOption
+  let pos ← parseVec3 posF
+  pure { arcLen := arc, pos := pos }
+
+/-- Parse `{ "id", "pts", "cubics"?, "splits"? }`. -/
 private def parseStroke (j : Json)
-    : Option (Nat × Array Vec3 × Array Cubic) := Id.run do
+    : Option (Nat × Array Vec3 × Array Cubic × Array Split) := Id.run do
   let some id := (j.getObjValAs? Nat "id").toOption | return none
   let some pts := (j.getObjVal? "pts").toOption | return none
   let some arr := pts.getArr?.toOption | return none
@@ -75,31 +83,44 @@ private def parseStroke (j : Json)
     for cj in carr do
       let some c := parseCubic cj | return none
       cubOut := cubOut.push c
-  return some (id, polyOut, cubOut)
+  let mut spOut : Array Split := #[]
+  match j.getObjVal? "splits" with
+  | .error _ => pure ()
+  | .ok splitField =>
+    let some sarr := splitField.getArr?.toOption | return none
+    for sj in sarr do
+      let some sp := parseSplit sj | return none
+      spOut := spOut.push sp
+  return some (id, polyOut, cubOut, spOut)
 
 /-- Parse the full polylines document. Returns
-    `(polylines, ids, cubics)`. -/
+    `(polylines, ids, cubics, splits)`. -/
 def parse (s : String)
-    : Except String (Array (Array Vec3) × Array Nat × Array (Array Cubic)) := do
+    : Except String
+        (Array (Array Vec3) × Array Nat ×
+         Array (Array Cubic) × Array (Array Split)) := do
   let j ← Json.parse s
   let strokesField ← j.getObjVal? "strokes"
   let strokesArr ← strokesField.getArr?
   let mut polylines : Array (Array Vec3) := #[]
   let mut ids : Array Nat := #[]
   let mut cubicsOut : Array (Array Cubic) := #[]
+  let mut splitsOut : Array (Array Split) := #[]
   for js in strokesArr do
     match parseStroke js with
-    | some (id, poly, cubs) =>
+    | some (id, poly, cubs, sps) =>
       polylines := polylines.push poly
       ids := ids.push id
       cubicsOut := cubicsOut.push cubs
+      splitsOut := splitsOut.push sps
     | none =>
       throw s!"stroke parse failed at index {polylines.size}"
-  pure (polylines, ids, cubicsOut)
+  pure (polylines, ids, cubicsOut, splitsOut)
 
 /-- Read + parse a polylines JSON file from disk. -/
 def loadFile (path : String)
-    : IO (Array (Array Vec3) × Array Nat × Array (Array Cubic)) := do
+    : IO (Array (Array Vec3) × Array Nat ×
+          Array (Array Cubic) × Array (Array Split)) := do
   let contents ← IO.FS.readFile path
   match parse contents with
   | .ok v => pure v
