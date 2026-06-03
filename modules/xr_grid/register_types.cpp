@@ -4,9 +4,15 @@
 
 #include "src/xr_grid_bool_timer.h"
 #include "src/xr_grid_entity_packet.h"
+#include "src/xr_grid_fabric_manager.h"
+#include "src/xr_grid_fabric_transform_sync.h"
+#include "src/xr_grid_orientation_orb.h"
+#include "src/xr_grid_remote_player.h"
+#include "src/xr_grid_remote_player_manager.h"
 #include "src/xr_grid_stroke_channel.h"
 #include "src/xr_grid_swing_twist_codec.h"
 #include "src/xr_grid_vsk_version.h"
+#include "src/xr_grid_zone_server.h"
 
 void initialize_xr_grid_module(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
@@ -17,6 +23,12 @@ void initialize_xr_grid_module(ModuleInitializationLevel p_level) {
 	ClassDB::register_class<XrGridSwingTwistCodec>();
 	ClassDB::register_class<XrGridEntityPacket>();
 	ClassDB::register_class<XrGridVskVersion>();
+	ClassDB::register_class<XrGridFabricManager>();
+	ClassDB::register_class<XrGridFabricTransformSync>();
+	ClassDB::register_class<XrGridOrientationOrb>();
+	ClassDB::register_class<XrGridRemotePlayer>();
+	ClassDB::register_class<XrGridRemotePlayerManager>();
+	ClassDB::register_class<XrGridZoneServer>();
 }
 
 void uninitialize_xr_grid_module(ModuleInitializationLevel p_level) {
