@@ -5,7 +5,165 @@
 #include "xr_grid_gpu_trail_3d.h"
 
 #include "core/object/class_db.h"
+#include "scene/resources/3d/primitive_meshes.h"
 #include "scene/resources/mesh.h"
+#include "scene/resources/shader.h"
+
+// Vendored shaders (celyk / V-Sekai.xr-grid GPUTrail-main).
+// Originally loaded via `preload("res://addons/GPUTrail-main/shaders/*.gdshader")`;
+// embedded here as a raw string so the engine module is asset-free and the
+// trail works regardless of whether the addon tree ships in the project.
+namespace {
+
+constexpr const char TRAIL_PROCESS_SHADER[] = R"GLSL(
+shader_type particles;
+
+render_mode keep_data,disable_force,disable_velocity;
+
+void process() {
+	// CUSTOM.w tracks the particles place in the trail, in range (0..LIFETIME]
+	// requires that LIFETIME = number of particles
+	const float amount = LIFETIME;
+
+	vec4 a = EMISSION_TRANSFORM * vec4(0,1,0,1);
+	vec4 b = EMISSION_TRANSFORM * vec4(0,-1,0,1);
+
+	// start
+	if(CUSTOM.w == 0.0){
+		CUSTOM.w = float(INDEX)+1.0;
+		// needed to pass to draw pass
+		CUSTOM.z = amount;
+		// needed to initialize in case of CUSTOM.w == 2.0
+		TRANSFORM = mat4(a,a,b,b);
+	}
+
+	// restart
+	if(CUSTOM.w == amount+1.0){
+		CUSTOM.w = 1.0;
+	}
+
+	if(CUSTOM.w == 1.0){
+		// sets the quad to the line to cache this frame, it is not yet visible
+		TRANSFORM = mat4(a,a,b,b);
+	}
+
+	if(CUSTOM.w == 2.0){
+		// sets the right edge of the quad
+		TRANSFORM[1] = a;
+		TRANSFORM[2] = b;
+	}
+
+	CUSTOM.w++;
+}
+)GLSL";
+
+constexpr const char TRAIL_DRAW_PASS_SHADER[] = R"GLSL(
+shader_type spatial;
+
+render_mode unshaded,world_vertex_coords,cull_disabled;
+
+uniform sampler2D tex : repeat_disable, source_color, hint_default_white;
+uniform sampler2D color_ramp : repeat_disable, source_color, hint_default_white;
+uniform sampler2D curve : repeat_disable, hint_default_white;
+uniform mat4 emmission_transform = mat4(1);
+uniform int flags = 0;
+
+#define vertical_texture  bool(flags & 1)
+#define use_red_as_alpha  bool(flags & 2)
+#define billboard         bool(flags & 4)
+#define dewiggle          bool(flags & 8)
+#define snap_to_transform bool(flags & 16)
+#define clip_overlaps     bool(flags & 32)
+
+varying float scale_interp;
+varying vec2 clip;
+varying vec2 mesh_uv;
+void vertex(){
+	mesh_uv = UV;
+
+	mat4 my_model_matrix = MODEL_MATRIX;
+	if(snap_to_transform && INSTANCE_CUSTOM.w==2.0){
+		my_model_matrix[1] = emmission_transform * vec4(0,1,0,1);
+		my_model_matrix[2] = emmission_transform * vec4(0,-1,0,1);
+	}
+
+	if(billboard){
+		vec3 t0 = my_model_matrix[0].xyz-my_model_matrix[3].xyz;
+		vec3 t1 = my_model_matrix[1].xyz-my_model_matrix[2].xyz;
+
+		vec3 up0 = length(t0)*normalize(
+			cross(
+				my_model_matrix[3].xyz-INV_VIEW_MATRIX[3].xyz,
+				t0));
+		vec3 up1 = length(t1)*normalize(
+			cross(
+				my_model_matrix[2].xyz-INV_VIEW_MATRIX[3].xyz,
+				t1));
+
+		my_model_matrix[0] = my_model_matrix[3];
+		my_model_matrix[1] = my_model_matrix[2];
+
+		my_model_matrix[0].xyz += up0;
+		my_model_matrix[3].xyz -= up0;
+
+		my_model_matrix[1].xyz += up1;
+		my_model_matrix[2].xyz -= up1;
+	}
+
+	vec3 a = mix(my_model_matrix[1].xyz,my_model_matrix[0].xyz,UV.x);
+	vec3 b = mix(my_model_matrix[2].xyz,my_model_matrix[3].xyz,UV.x);
+
+	UV.x = (UV.x + INSTANCE_CUSTOM.w-1.0 - 2.0)/(INSTANCE_CUSTOM.z-1.0);
+
+	float h = textureLod(curve, vec2(UV.x), 0.0).x;
+
+	VERTEX = mix(a,b,(UV.y-0.5)*h + 0.5);
+
+	if(dewiggle){
+		scale_interp = h;
+		UV *= scale_interp;
+	}
+
+	clip.x = dot(VERTEX - INV_VIEW_MATRIX[3].xyz,cross(my_model_matrix[1].xyz - INV_VIEW_MATRIX[3].xyz,my_model_matrix[2].xyz - INV_VIEW_MATRIX[3].xyz));
+	clip.y = dot(VERTEX - INV_VIEW_MATRIX[3].xyz,cross(my_model_matrix[3].xyz - INV_VIEW_MATRIX[3].xyz,my_model_matrix[0].xyz - INV_VIEW_MATRIX[3].xyz));
+}
+
+void fragment(){
+	vec2 clip0 = clip;
+	float ababab = clip0.x*clip0.y;
+	if(clip_overlaps && ababab < 0.0) {
+		if(abs(mesh_uv.x-0.5)<0.5)
+			discard;
+	}
+
+	vec2 base_uv = UV;
+
+	if(dewiggle){
+		base_uv /= scale_interp;
+	}
+
+	vec2 raw_uv = base_uv;
+
+	if(vertical_texture){
+		base_uv = base_uv.yx;
+	}
+
+	vec4 T = textureLod(tex, base_uv, 0.0);
+	ALBEDO = T.rgb;
+	ALPHA = T.a;
+
+	if(use_red_as_alpha){
+		ALBEDO = vec3(1);
+		ALPHA = T.r;
+	}
+
+	T = textureLod(color_ramp, raw_uv, 0.0);
+	ALBEDO *= T.rgb;
+	ALPHA *= T.a;
+}
+)GLSL";
+
+} // namespace
 
 void XrGridGPUTrail3D::_refresh_flags() {
 	flags = FLAG_NONE;
@@ -76,15 +234,56 @@ void XrGridGPUTrail3D::set_snap_to_transform(bool p_v) { snap_to_transform = p_v
 
 void XrGridGPUTrail3D::_notification(int p_what) {
 	switch (p_what) {
-		case NOTIFICATION_READY:
+		case NOTIFICATION_READY: {
 			set_amount(length);
 			set_lifetime(double(length));
 			set_explosiveness_ratio(1.0);
 			set_fixed_fps(0);
+
+			// Build the process material from the vendored particle shader.
+			if (get_process_material().is_null()) {
+				Ref<Shader> proc_shader;
+				proc_shader.instantiate();
+				proc_shader->set_code(String::utf8(TRAIL_PROCESS_SHADER));
+				Ref<ShaderMaterial> proc_mat;
+				proc_mat.instantiate();
+				proc_mat->set_shader(proc_shader);
+				set_process_material(proc_mat);
+			}
+
+			// Build the draw pass mesh + draw pass material from the
+			// vendored spatial shader. resource_local_to_scene matches the
+			// upstream so per-instance shader_parameter writes don't
+			// alias across multiple GPUTrails in the same scene.
+			if (get_draw_pass_mesh(0).is_null()) {
+				Ref<QuadMesh> quad;
+				quad.instantiate();
+				Ref<Shader> draw_shader;
+				draw_shader.instantiate();
+				draw_shader->set_code(String::utf8(TRAIL_DRAW_PASS_SHADER));
+				Ref<ShaderMaterial> draw_mat;
+				draw_mat.instantiate();
+				draw_mat->set_shader(draw_shader);
+				draw_mat->set_local_to_scene(true);
+				quad->set_material(draw_mat);
+				set_draw_pass_mesh(0, quad);
+			}
+
+			_refresh_flags();
+			if (texture.is_valid()) {
+				_refresh_draw_pass_param("tex", texture);
+			}
+			if (color_ramp.is_valid()) {
+				_refresh_draw_pass_param("color_ramp", color_ramp);
+			}
+			if (curve.is_valid()) {
+				_refresh_draw_pass_param("curve", curve);
+			}
+
 			old_pos = get_global_position();
 			billboard_transform = get_global_transform();
 			set_process(true);
-			break;
+		} break;
 		case NOTIFICATION_PROCESS:
 			if (snap_to_transform) {
 				_refresh_draw_pass_param("emmission_transform", get_global_transform());
