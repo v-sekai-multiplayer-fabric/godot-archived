@@ -1,100 +1,94 @@
-# xr-grid integration kit for CassieSketcher
+# xr-grid integration kit (legacy GDScript shims)
 
-This directory wires the CassieSketcher native node (built by the
-`modules/cassie/` engine module) into V-Sekai's
-[xr-grid](https://github.com/v-sekai-multiplayer-fabric/xr-grid)
-multiplayer VR canvas. The xr-grid project is checked out as a git
-submodule at `modules/cassie/test_server/xr_grid/`; this kit sits
-*alongside* that submodule so it doesn't fork the upstream tree.
+> **Status (2026-06-03):** these GDScript drop-ins are kept for reference
+> only. The behaviors they used to provide are now native C++ classes in
+> `modules/xr_grid/src/`. Wire CassieSketcher and the fabric directly
+> through the registered classes — no GDScript autoload required.
 
-## What lives here
+## Native classes that replace these shims
 
-| File | Role |
+| Old GDScript shim | Native replacement |
 |---|---|
-| `cassie_sketch_tool.gd`   | Drop-in replacement for xr-grid's `addons/procedural_3d_grid/core/simple_sketcher/sketch_tool.gd`. Pumps samples into the shared `CassieSketcher` with a per-stroke monotonic `creation_time` (no wall-clock reads → bit-deterministic Beautify). |
-| `cassie_stroke_relay.gd`  | Project autoload. Owns the per-session `CassieSketcher` node, listens to FabricManager's `entity_received` signal, sniffs the `'CSP1'` magic and routes those packets through `CassieSketcher.apply_remote_samples`. Broadcasts locally-committed strokes via FabricManager. |
-| `cassie_patch_canvas.gd`  | Attach to a sibling `MeshInstance3D` under `canvas/` in xr-grid's main scene. Mirrors `patch_added` / `patch_removed` signals onto a Mesh that renders the beautified arrangement. |
-| `main_with_cassie.tscn`   | Overlay scene: instances xr-grid's `main.tscn`, swaps the SketchTool scripts, and adds `CassiePatchCanvas` under `canvas`. Boot this instead of xr-grid's bare scene. |
+| `cassie_sketch_tool.gd` (CassieSketcher pump) | Instantiate `CassieSketcher` directly under your XR controller's node. The native `XrGridHand` C++ class also resolves its sketch tool via `sketch_tool_path` and drives `set_active` / `set_pressure` from the trigger. |
+| `cassie_stroke_relay.gd` (autoload owning sketcher + fabric dispatch) | `XrGridFabricManager` owns the peer (`set_peer` or `connect_to_zone` for the http3 `WebTransportPeer` path) and emits `entity_received` for 100-byte packets. Connect that signal to `CassieSketcher.apply_remote_samples` directly, or via `XrGridStrokeChannel` for the dedicated reliable channel. |
+| `cassie_patch_canvas.gd` (patch-add → mesh aggregation) | Still useful as scene glue — there's no native canvas-aggregation class. Connect the `patch_added` / `patch_removed` signals from `CassieSketcher` to whatever MeshInstance3D you want to render the union into. The kept-here file shows the pattern. |
+| `main_with_cassie.tscn` (overlay that swaps SketchTool scripts) | The native `XrGridSketchTool` Node3D drops directly into a scene without script swapping. Add `CassieSketcher` as a sibling and wire the signals. |
 
-## Determinism contract
+## Determinism contract (unchanged)
 
 xr-grid syncs **raw stroke samples** per peer; each peer reruns Beautify
 locally on the broadcast samples and is expected to land on a
-byte-identical FinalStroke + SketchGraph + patch mesh. Anything that
-breaks reproducibility in the Beautify chain breaks the shared canvas
-state. This kit enforces:
+byte-identical FinalStroke + SketchGraph + patch mesh. The native side
+enforces:
 
 1. `creation_time` is `sample_index * sample_dt`, never wall-clock.
 2. `CassieSketcher.set_async_triangulation(false)` so patches
    materialize on the same call on every peer.
 3. The encoded packet's f32 quantization (in `CassieStrokePacket`) is
    bit-stable across encode → decode → encode cycles.
+4. `CassieSketchGraph::find_cycles` emits cycles in canonical sorted
+   order — order-invariant across HashMap rehashings or stroke
+   insertion order.
+5. Strict floating-point flags in `modules/cassie/SCsub` (`/fp:strict`
+   on MSVC, `-ffp-model=strict` on Clang, `-frounding-math` on GCC).
 
-The corresponding C++ guarantees (strict-FP SCons flags, canonical
-cycle order in `CassieSketchGraph::find_cycles`) live in the engine
-module's `SCsub` and `cassie_sketch_graph.cpp`.
+## Wiring without GDScript autoload
 
-## Wiring it up
+Minimum native-only wiring for two-peer drawing:
 
-Two paths; pick the lower-friction one for your situation.
+```gdscript
+# Run-once setup. No autoload needed.
+var fm := XrGridFabricManager.new()
+fm.name = "FabricManager"
+add_child(fm)
 
-### Path A — overlay scene (no upstream xr-grid edits)
+# Hook the http3 WebTransport peer when the module is built.
+var err = fm.connect_to_zone("127.0.0.1", 9000)
+if err != OK:
+    push_warning("WebTransport not registered — set_peer manually with ENet.")
 
-1. Build the engine fork with `modules/cassie/` enabled.
-2. Open the xr-grid submodule's `project.godot` (located at
-   `modules/cassie/test_server/xr_grid/project.godot`).
-3. Add the autoload:
+# Per-session sketcher.
+var sketcher := CassieSketcher.new()
+sketcher.async_triangulation = false
+add_child(sketcher)
 
-   ```ini
-   [autoload]
+# Route incoming stroke packets through apply_remote_samples (the
+# 'CSP1' magic is what differentiates them from 100-byte entity packets).
+fm.entity_received.connect(func(pkt: PackedByteArray):
+    if pkt.size() >= 4 and pkt.decode_u32(0) == 0x31_50_53_43:
+        sketcher.apply_remote_samples(pkt))
 
-   CassieStrokeRelay="res://../../xr_grid_integration/cassie_stroke_relay.gd"
-   ```
-
-   (Adjust the relative path if you copy this kit into the xr-grid
-   `addons/` folder.)
-4. Open `procedural_3d_grid_sample/scenes/main.tscn` and either:
-   - Replace each `SketchTool`'s script with
-     `cassie_sketch_tool.gd`, OR
-   - Boot via the overlay scene at
-     `modules/cassie/test_server/xr_grid_integration/main_with_cassie.tscn`.
-5. Add a `MeshInstance3D` named `cassie_patches` under `canvas/`,
-   script = `cassie_patch_canvas.gd`.
-
-### Path B — committed patch against upstream xr-grid
-
-The four edits are mechanical and `git apply`-able. Run from the
-xr-grid checkout root:
-
-```
-git apply ../../xr_grid_integration/patches/0001-cassie-integration.patch
+# Broadcast locally committed strokes back through the fabric.
+sketcher.stroke_committed.connect(func(_sid, _fs, packet):
+    fm.send_entity(packet))
 ```
 
-(Patch file lives next to this README. Mirror its diff into a PR to
-upstream xr-grid when ready.)
+## Determinism test suite
 
-## Determinism golden test
+The engine module ships two doctest headers that exercise the
+guarantees above:
 
-The engine module ships
-`modules/cassie/tests/test_cassie_beautify_determinism.h` which:
+- `modules/cassie/tests/test_cassie_beautify_determinism.h` —
+  Beautify byte-identity, `CassieStrokePacket` round-trip, local-vs-
+  remote replay byte-identity, `find_cycles` insertion-order invariance,
+  malformed packet rejection.
+- `modules/xr_grid/tests/test_xr_grid_wire.h` — Entity packet 100-byte
+  round-trip, swing-twist Vector3 ↔ Quaternion ↔ i16x3 round-trip
+  bound, BoolTimer wall-clock semantics.
 
-- Runs Beautify twice on the same hand-coded samples and bit-compares.
-- Round-trips `CassieStrokePacket` encode → decode → encode and asserts
-  byte equality.
-- Builds the same triangle in two stroke-insertion orders and asserts
-  `CassieSketchGraph.find_cycles()` returns the same canonical order.
-- Replays a packet through `CassieSketcher.apply_remote_samples` and
-  bit-compares the resulting FinalStroke against the locally committed
-  one.
+Run with:
 
-Run with: `bin/godot.linuxbsd.editor.x86_64 --headless --test
---test-case="*BeautifyDeterminism*"`.
+```
+bin/godot.<plat>.editor.<arch>.console --headless --test \
+    --test-case="*BeautifyDeterminism*"
+bin/godot.<plat>.editor.<arch>.console --headless --test \
+    --test-case="*XrGrid*"
+```
 
-## Out of scope (this kit)
+## Out of scope
 
-- Reliable WebTransport channel split — current xr-grid `FabricManager`
-  only exposes `send_entity` (unreliable). A `send_reliable` extension
-  is documented in the relay's `broadcast_stroke_packet`; add it to
-  `FabricManager` upstream or wait for the channel-split landing.
-- Quest 3 ARM bit-determinism: x64 desktop first.
+- Quest 3 ARM bit-determinism (x64 desktop first).
 - Voice chat, undo/redo, brush picker, persistence.
+- Persona is `XrGridCapsulePersona` (CapsuleMesh, settable color +
+  height + radius). The upstream Sophia GLB is not vendored — drop a
+  capsule into the scene anywhere the upstream referenced `sophia`.

@@ -8,7 +8,36 @@ def configure(env):
 
 def get_doc_classes():
     return [
+        # Stroke transport
         "XrGridStrokeChannel",
+        # Utilities
+        "XrGridBoolTimer",
+        "XrGridSwingTwistCodec",
+        "XrGridEntityPacket",
+        "XrGridVskVersion",
+        # Fabric networking
+        "XrGridFabricManager",
+        "XrGridFabricTransformSync",
+        "XrGridOrientationOrb",
+        "XrGridRemotePlayer",
+        "XrGridRemotePlayerManager",
+        "XrGridZoneServer",
+        # VR input
+        "XrGridWorldGrab",
+        "XrGridXROrigin",
+        "XrGridHand",
+        "XrGridXrPinch",
+        "XrGridFlatscreenController",
+        # Rendering
+        "XrGridSimpleSketch",
+        "XrGridSketchTool",
+        "XrGridStrokes",
+        "XrGridFollowTest",
+        "XrGridBaseProceduralGrid3D",
+        "XrGridProceduralGrid3D",
+        "XrGridGPUTrail3D",
+        # Avatar
+        "XrGridCapsulePersona",
     ]
 
 
