@@ -5,7 +5,7 @@
 /* Mirrors upstream xr-grid's zone_server.gd (which `extends SceneTree`)   */
 /* so you can boot a relay process via:                                    */
 /*                                                                         */
-/*   godot --headless --main-loop XrGridZoneSceneTree                      */
+/*   godot --headless --main-loop XRGridZoneSceneTree                      */
 /*         [--zone-port=9000]                                              */
 /*                                                                         */
 /* Resolves WebTransportPeer + Crypto dynamically via ClassDB so this      */
@@ -18,8 +18,8 @@
 #include "scene/main/multiplayer_peer.h"
 #include "scene/main/scene_tree.h"
 
-class XrGridZoneSceneTree : public SceneTree {
-	GDCLASS(XrGridZoneSceneTree, SceneTree);
+class XRGridZoneSceneTree : public SceneTree {
+	GDCLASS(XRGridZoneSceneTree, SceneTree);
 
 	Ref<MultiplayerPeer> server_peer;
 	int zone_port = 9000;
@@ -34,7 +34,7 @@ protected:
 	static void _bind_methods();
 
 public:
-	XrGridZoneSceneTree() = default;
+	XRGridZoneSceneTree() = default;
 
 	// SceneTree overrides — these run the main loop directly when this
 	// class is selected as the main loop on engine boot.

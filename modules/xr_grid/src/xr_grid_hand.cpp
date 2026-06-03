@@ -9,7 +9,7 @@
 #include "core/object/class_db.h"
 #include "scene/resources/mesh.h"
 
-void XrGridHand::_notification(int p_what) {
+void XRGridHand::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY:
 			set_process(true);
@@ -42,19 +42,19 @@ void XrGridHand::_notification(int p_what) {
 	}
 }
 
-void XrGridHand::_bind_methods() {
+void XRGridHand::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_sketch_tool_path", "path"),
-			&XrGridHand::set_sketch_tool_path);
+			&XRGridHand::set_sketch_tool_path);
 	ClassDB::bind_method(D_METHOD("get_sketch_tool_path"),
-			&XrGridHand::get_sketch_tool_path);
+			&XRGridHand::get_sketch_tool_path);
 	ClassDB::bind_method(D_METHOD("set_save_path", "p"),
-			&XrGridHand::set_save_path);
+			&XRGridHand::set_save_path);
 	ClassDB::bind_method(D_METHOD("get_save_path"),
-			&XrGridHand::get_save_path);
+			&XRGridHand::get_save_path);
 	ClassDB::bind_method(D_METHOD("set_max_pressure_size", "v"),
-			&XrGridHand::set_max_pressure_size);
+			&XRGridHand::set_max_pressure_size);
 	ClassDB::bind_method(D_METHOD("get_max_pressure_size"),
-			&XrGridHand::get_max_pressure_size);
+			&XRGridHand::get_max_pressure_size);
 
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "sketch_tool_path"),
 			"set_sketch_tool_path", "get_sketch_tool_path");

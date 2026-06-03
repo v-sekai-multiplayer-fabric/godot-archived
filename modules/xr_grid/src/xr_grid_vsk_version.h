@@ -12,8 +12,8 @@
 #include "core/object/ref_counted.h"
 #include "core/string/ustring.h"
 
-class XrGridVskVersion : public RefCounted {
-	GDCLASS(XrGridVskVersion, RefCounted);
+class XRGridVskVersion : public RefCounted {
+	GDCLASS(XRGridVskVersion, RefCounted);
 
 	String build_label = "DEVELOPER_BUILD";
 	String build_date_str = "Build Date";
@@ -23,7 +23,7 @@ protected:
 	static void _bind_methods();
 
 public:
-	XrGridVskVersion() = default;
+	XRGridVskVersion() = default;
 
 	void set_build_label(const String &p_label) { build_label = p_label; }
 	String get_build_label_raw() const { return build_label; }

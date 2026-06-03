@@ -17,7 +17,7 @@
 
 [node name="MainWithCassie" type="Node3D"]
 
-[node name="XrGridMain" parent="." instance=ExtResource("1_grid")]
+[node name="XRGridMain" parent="." instance=ExtResource("1_grid")]
 
-[node name="cassie_patches" type="MeshInstance3D" parent="XrGridMain/canvas"]
+[node name="cassie_patches" type="MeshInstance3D" parent="XRGridMain/canvas"]
 script = ExtResource("2_patches")

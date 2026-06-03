@@ -4,8 +4,8 @@
 /* Native port of                                                          */
 /* xr-grid/addons/procedural_3d_grid/core/fabric/remote_player_manager.gd. */
 /*                                                                         */
-/* Listens to XrGridFabricManager.entity_received and spawns / despawns    */
-/* XrGridRemotePlayer children keyed by decoded peer_id. Times out remote  */
+/* Listens to XRGridFabricManager.entity_received and spawns / despawns    */
+/* XRGridRemotePlayer children keyed by decoded peer_id. Times out remote  */
 /* players after TIMEOUT_SEC seconds without an update.                    */
 
 #pragma once
@@ -14,12 +14,12 @@
 #include "core/templates/hash_map.h"
 #include "scene/main/node.h"
 
-class XrGridRemotePlayer;
+class XRGridRemotePlayer;
 
-class XrGridRemotePlayerManager : public Node {
-	GDCLASS(XrGridRemotePlayerManager, Node);
+class XRGridRemotePlayerManager : public Node {
+	GDCLASS(XRGridRemotePlayerManager, Node);
 
-	HashMap<int64_t, XrGridRemotePlayer *> players;
+	HashMap<int64_t, XRGridRemotePlayer *> players;
 	HashMap<int64_t, double> last_seen;
 	NodePath fabric_manager_path;
 
@@ -28,7 +28,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XrGridRemotePlayerManager() = default;
+	XRGridRemotePlayerManager() = default;
 
 	static constexpr double TIMEOUT_SEC = 10.0;
 

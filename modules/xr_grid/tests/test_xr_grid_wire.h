@@ -2,9 +2,9 @@
 /*  test_xr_grid_wire.h                                                    */
 /**************************************************************************/
 /* Wire-format regression tests for xr-grid native ports:                  */
-/*  - XrGridEntityPacket   (100-byte fabric envelope)                      */
-/*  - XrGridSwingTwistCodec (quaternion ↔ swing-twist Vector3 ↔ i16x3)    */
-/*  - XrGridBoolTimer       (deadline-true wall-clock semantics)           */
+/*  - XRGridEntityPacket   (100-byte fabric envelope)                      */
+/*  - XRGridSwingTwistCodec (quaternion ↔ swing-twist Vector3 ↔ i16x3)    */
+/*  - XRGridBoolTimer       (deadline-true wall-clock semantics)           */
 /*                                                                         */
 /* These lock the bits going over the WebTransport reliable channel and    */
 /* across the entity packet round-trip — peers running this engine all     */
@@ -23,20 +23,20 @@
 #include "core/os/os.h"
 #include "tests/test_macros.h"
 
-namespace TestXrGridWire {
+namespace TestXRGridWire {
 
-TEST_CASE("[XrGrid][EntityPacket] round-trip preserves position + envelope") {
+TEST_CASE("[XRGrid][EntityPacket] round-trip preserves position + envelope") {
 	const Vector3 pos(0.125, 1.5625, -2.21875);
 	const Vector3 vel(0.5, -0.25, 0.125);
 	const Quaternion rot(0.1f, 0.2f, 0.3f, 0.9272486f); // normalized
-	const PackedByteArray enc = XrGridEntityPacket::encode(
+	const PackedByteArray enc = XRGridEntityPacket::encode(
 			0xCAFEBABE, pos, vel, rot.normalized(),
 			/*entity_class=*/3, /*owner_id=*/0xBEEF,
 			/*hlc_frame=*/0x123456, /*hlc_counter=*/0x42,
 			/*sub_index=*/2);
-	REQUIRE_EQ(enc.size(), XrGridEntityPacket::PACKET_SIZE);
+	REQUIRE_EQ(enc.size(), XRGridEntityPacket::PACKET_SIZE);
 
-	const Dictionary dec = XrGridEntityPacket::decode(enc);
+	const Dictionary dec = XRGridEntityPacket::decode(enc);
 	REQUIRE_FALSE(dec.is_empty());
 	CHECK_EQ(int64_t(dec.get("global_id", -1)), int64_t(0xCAFEBABE));
 	CHECK_EQ(int(dec.get("entity_class", -1)), 3);
@@ -57,26 +57,26 @@ TEST_CASE("[XrGrid][EntityPacket] round-trip preserves position + envelope") {
 	CHECK(Math::abs(dec_vel.z - vel.z) < 0.0011);
 }
 
-TEST_CASE("[XrGrid][EntityPacket] decode rejects undersized buffers") {
+TEST_CASE("[XRGrid][EntityPacket] decode rejects undersized buffers") {
 	PackedByteArray short_buf;
 	short_buf.resize(50);
-	const Dictionary dec = XrGridEntityPacket::decode(short_buf);
+	const Dictionary dec = XRGridEntityPacket::decode(short_buf);
 	CHECK(dec.is_empty());
 }
 
-TEST_CASE("[XrGrid][EntityPacket] encode is bit-stable across two runs") {
+TEST_CASE("[XRGrid][EntityPacket] encode is bit-stable across two runs") {
 	const Vector3 pos(7.0, 8.0, 9.0);
 	const Vector3 vel(0.0, 0.0, 0.0);
 	const Quaternion rot(0, 0, 0, 1);
-	const PackedByteArray a = XrGridEntityPacket::encode(
+	const PackedByteArray a = XRGridEntityPacket::encode(
 			42, pos, vel, rot, 1, 7, 0, 0, 1);
-	const PackedByteArray b = XrGridEntityPacket::encode(
+	const PackedByteArray b = XRGridEntityPacket::encode(
 			42, pos, vel, rot, 1, 7, 0, 0, 1);
 	REQUIRE_EQ(a.size(), b.size());
 	CHECK(memcmp(a.ptr(), b.ptr(), a.size()) == 0);
 }
 
-TEST_CASE("[XrGrid][SwingTwistCodec] quaternion round-trip under quantization") {
+TEST_CASE("[XRGrid][SwingTwistCodec] quaternion round-trip under quantization") {
 	// Several axis-and-angle rotations; quantization error stays under
 	// QUANTIZE_SCALE-driven bound (~π/32767 ≈ 1e-4 rad).
 	const Quaternion cases[5] = {
@@ -89,9 +89,9 @@ TEST_CASE("[XrGrid][SwingTwistCodec] quaternion round-trip under quantization") 
 	for (int i = 0; i < 5; ++i) {
 		const Quaternion q = cases[i].normalized();
 		const PackedInt32Array enc =
-				XrGridSwingTwistCodec::encode_rotation_i16(q);
+				XRGridSwingTwistCodec::encode_rotation_i16(q);
 		REQUIRE_EQ(enc.size(), 3);
-		const Quaternion dec = XrGridSwingTwistCodec::decode_rotation_i16(
+		const Quaternion dec = XRGridSwingTwistCodec::decode_rotation_i16(
 				enc[0], enc[1], enc[2]);
 		// Compare via dot — sign-flipped quaternions encode the same
 		// rotation, so |dot| close to 1 is the right invariant.
@@ -100,8 +100,8 @@ TEST_CASE("[XrGrid][SwingTwistCodec] quaternion round-trip under quantization") 
 	}
 }
 
-TEST_CASE("[XrGrid][BoolTimer] set_true holds true; reset releases") {
-	Ref<XrGridBoolTimer> t;
+TEST_CASE("[XRGrid][BoolTimer] set_true holds true; reset releases") {
+	Ref<XRGridBoolTimer> t;
 	t.instantiate();
 	CHECK_FALSE(t->get_value());
 	t->set_true(2.0);
@@ -110,20 +110,20 @@ TEST_CASE("[XrGrid][BoolTimer] set_true holds true; reset releases") {
 	CHECK_FALSE(t->get_value());
 }
 
-TEST_CASE("[XrGrid][SceneTree] zone scene tree class is registered and can be instantiated") {
-	// Boot path: `godot --main-loop XrGridZoneSceneTree`. The engine
+TEST_CASE("[XRGrid][SceneTree] zone scene tree class is registered and can be instantiated") {
+	// Boot path: `godot --main-loop XRGridZoneSceneTree`. The engine
 	// looks up the class via ClassDB::instantiate, so being absent
 	// from ClassDB silently breaks the boot. Confirm the class is
 	// known and instantiable here.
-	CHECK(ClassDB::class_exists("XrGridZoneSceneTree"));
-	CHECK(ClassDB::is_parent_class("XrGridZoneSceneTree", "SceneTree"));
+	CHECK(ClassDB::class_exists("XRGridZoneSceneTree"));
+	CHECK(ClassDB::is_parent_class("XRGridZoneSceneTree", "SceneTree"));
 	// Instantiate via ClassDB to exercise the same path the engine
 	// uses on --main-loop boot, then free directly (this skips the
 	// initialize() server-spinup path, which needs WebTransportPeer
 	// + Crypto and isn't safe to run inside the unit-test runner).
-	Object *obj = ClassDB::instantiate("XrGridZoneSceneTree");
+	Object *obj = ClassDB::instantiate("XRGridZoneSceneTree");
 	REQUIRE(obj != nullptr);
-	XrGridZoneSceneTree *st = Object::cast_to<XrGridZoneSceneTree>(obj);
+	XRGridZoneSceneTree *st = Object::cast_to<XRGridZoneSceneTree>(obj);
 	REQUIRE(st != nullptr);
 	CHECK_EQ(st->get_zone_port(), 9000);
 	CHECK_EQ(st->get_relay_count(), int64_t(0));
@@ -131,4 +131,4 @@ TEST_CASE("[XrGrid][SceneTree] zone scene tree class is registered and can be in
 	memdelete(obj);
 }
 
-} // namespace TestXrGridWire
+} // namespace TestXRGridWire

@@ -11,7 +11,7 @@
 #include "servers/xr/xr_interface.h"
 #include "servers/xr/xr_server.h"
 
-void XrGridFlatscreenController::_notification(int p_what) {
+void XRGridFlatscreenController::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY: {
 			Node *origin = get_parent();
@@ -107,8 +107,8 @@ void XrGridFlatscreenController::_notification(int p_what) {
 	}
 }
 
-void XrGridFlatscreenController::_bind_methods() {
-	ClassDB::bind_method(D_METHOD("is_active"), &XrGridFlatscreenController::is_active);
-	ClassDB::bind_method(D_METHOD("get_yaw"), &XrGridFlatscreenController::get_yaw);
-	ClassDB::bind_method(D_METHOD("get_pitch"), &XrGridFlatscreenController::get_pitch);
+void XRGridFlatscreenController::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("is_active"), &XRGridFlatscreenController::is_active);
+	ClassDB::bind_method(D_METHOD("get_yaw"), &XRGridFlatscreenController::get_yaw);
+	ClassDB::bind_method(D_METHOD("get_pitch"), &XRGridFlatscreenController::get_pitch);
 }

@@ -7,12 +7,12 @@
 #include "core/math/math_funcs.h"
 #include "core/object/class_db.h"
 
-Transform3D XrGridWorldGrab::get_grab_transform(const Transform3D &p_from,
+Transform3D XRGridWorldGrab::get_grab_transform(const Transform3D &p_from,
 		const Transform3D &p_to) {
 	return p_to * p_from.affine_inverse();
 }
 
-Transform3D XrGridWorldGrab::get_orbit_transform(const Vector3 &p_from_pivot,
+Transform3D XRGridWorldGrab::get_orbit_transform(const Vector3 &p_from_pivot,
 		const Vector3 &p_from_b, const Vector3 &p_to_pivot,
 		const Vector3 &p_to_b) {
 	const Vector3 fb = p_from_b - p_from_pivot;
@@ -29,7 +29,7 @@ Transform3D XrGridWorldGrab::get_orbit_transform(const Vector3 &p_from_pivot,
 	return t;
 }
 
-Transform3D XrGridWorldGrab::get_pinch_transform(const Vector3 &p_from_a,
+Transform3D XRGridWorldGrab::get_pinch_transform(const Vector3 &p_from_a,
 		const Vector3 &p_from_b, const Vector3 &p_to_a, const Vector3 &p_to_b) {
 	const real_t from_len_sq = (p_from_b - p_from_a).length_squared();
 	const real_t to_len_sq = (p_to_b - p_to_a).length_squared();
@@ -43,7 +43,7 @@ Transform3D XrGridWorldGrab::get_pinch_transform(const Vector3 &p_from_a,
 	return t;
 }
 
-Transform3D XrGridWorldGrab::split_blend(const Transform3D &p_from,
+Transform3D XRGridWorldGrab::split_blend(const Transform3D &p_from,
 		const Transform3D &p_to, real_t p_pos_weight, real_t /*p_rot_weight*/,
 		real_t /*p_scale_weight*/, const Vector3 &p_from_pivot,
 		const Vector3 &p_to_pivot) {
@@ -57,17 +57,17 @@ Transform3D XrGridWorldGrab::split_blend(const Transform3D &p_from,
 	return get_grab_transform(new_from, new_to) * p_from;
 }
 
-void XrGridWorldGrab::_bind_methods() {
+void XRGridWorldGrab::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_grab_transform", "from", "to"),
-			&XrGridWorldGrab::get_grab_transform);
+			&XRGridWorldGrab::get_grab_transform);
 	ClassDB::bind_method(D_METHOD("get_orbit_transform",
 								 "from_pivot", "from_b", "to_pivot", "to_b"),
-			&XrGridWorldGrab::get_orbit_transform);
+			&XRGridWorldGrab::get_orbit_transform);
 	ClassDB::bind_method(D_METHOD("get_pinch_transform",
 								 "from_a", "from_b", "to_a", "to_b"),
-			&XrGridWorldGrab::get_pinch_transform);
+			&XRGridWorldGrab::get_pinch_transform);
 	ClassDB::bind_method(D_METHOD("split_blend",
 								 "from", "to", "pos_weight", "rot_weight",
 								 "scale_weight", "from_pivot", "to_pivot"),
-			&XrGridWorldGrab::split_blend);
+			&XRGridWorldGrab::split_blend);
 }

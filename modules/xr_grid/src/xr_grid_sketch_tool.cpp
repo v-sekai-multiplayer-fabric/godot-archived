@@ -7,11 +7,11 @@
 #include "core/object/class_db.h"
 #include "scene/3d/mesh_instance_3d.h"
 
-XrGridSketchTool::XrGridSketchTool() {
+XRGridSketchTool::XRGridSketchTool() {
 	simple_sketch.instantiate();
 }
 
-void XrGridSketchTool::_notification(int p_what) {
+void XRGridSketchTool::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY: {
 			if (!canvas_path.is_empty()) {
@@ -49,17 +49,17 @@ void XrGridSketchTool::_notification(int p_what) {
 	}
 }
 
-void XrGridSketchTool::_bind_methods() {
+void XRGridSketchTool::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_canvas_path", "p"),
-			&XrGridSketchTool::set_canvas_path);
+			&XRGridSketchTool::set_canvas_path);
 	ClassDB::bind_method(D_METHOD("get_canvas_path"),
-			&XrGridSketchTool::get_canvas_path);
-	ClassDB::bind_method(D_METHOD("set_active", "v"), &XrGridSketchTool::set_active);
-	ClassDB::bind_method(D_METHOD("is_active"), &XrGridSketchTool::is_active);
-	ClassDB::bind_method(D_METHOD("set_pressure", "v"), &XrGridSketchTool::set_pressure);
-	ClassDB::bind_method(D_METHOD("get_pressure"), &XrGridSketchTool::get_pressure);
-	ClassDB::bind_method(D_METHOD("set_color", "v"), &XrGridSketchTool::set_color);
-	ClassDB::bind_method(D_METHOD("get_color"), &XrGridSketchTool::get_color);
+			&XRGridSketchTool::get_canvas_path);
+	ClassDB::bind_method(D_METHOD("set_active", "v"), &XRGridSketchTool::set_active);
+	ClassDB::bind_method(D_METHOD("is_active"), &XRGridSketchTool::is_active);
+	ClassDB::bind_method(D_METHOD("set_pressure", "v"), &XRGridSketchTool::set_pressure);
+	ClassDB::bind_method(D_METHOD("get_pressure"), &XRGridSketchTool::get_pressure);
+	ClassDB::bind_method(D_METHOD("set_color", "v"), &XRGridSketchTool::set_color);
+	ClassDB::bind_method(D_METHOD("get_color"), &XRGridSketchTool::get_color);
 
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "canvas_path"),
 			"set_canvas_path", "get_canvas_path");

@@ -15,8 +15,8 @@
 #include "scene/3d/node_3d.h"
 #include "scene/resources/immediate_mesh.h"
 
-class XrGridOrientationOrb : public Node3D {
-	GDCLASS(XrGridOrientationOrb, Node3D);
+class XRGridOrientationOrb : public Node3D {
+	GDCLASS(XRGridOrientationOrb, Node3D);
 
 	LocalVector<MeshInstance3D *> spheres;
 	MeshInstance3D *lines = nullptr;
@@ -30,7 +30,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XrGridOrientationOrb() = default;
+	XRGridOrientationOrb() = default;
 
 	static constexpr float AXIS_RADIUS = 0.08f;
 	static constexpr float SPHERE_RADIUS = 0.015f;

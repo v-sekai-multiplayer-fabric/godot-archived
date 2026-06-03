@@ -12,26 +12,26 @@
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 
-void XrGridRemotePlayerManager::on_entity_received(const PackedByteArray &p_packet) {
-	const Dictionary decoded = XrGridEntityPacket::decode(p_packet);
+void XRGridRemotePlayerManager::on_entity_received(const PackedByteArray &p_packet) {
+	const Dictionary decoded = XRGridEntityPacket::decode(p_packet);
 	if (decoded.is_empty()) {
 		return;
 	}
 	const int64_t gid = decoded.get("global_id", 0);
-	if (gid < XrGridEntityPacket::PLAYER_ENTITY_BASE) {
+	if (gid < XRGridEntityPacket::PLAYER_ENTITY_BASE) {
 		return;
 	}
-	const int64_t offset = gid - XrGridEntityPacket::PLAYER_ENTITY_BASE;
+	const int64_t offset = gid - XRGridEntityPacket::PLAYER_ENTITY_BASE;
 	const int64_t remote_pid = offset / 3;
 
 	// Skip self-echoes.
 	Node *mgr_node = fabric_manager_path.is_empty()
 			? get_node_or_null(NodePath("/root/FabricManager"))
 			: get_node_or_null(fabric_manager_path);
-	XrGridFabricManager *mgr = mgr_node ? Object::cast_to<XrGridFabricManager>(mgr_node) : nullptr;
+	XRGridFabricManager *mgr = mgr_node ? Object::cast_to<XRGridFabricManager>(mgr_node) : nullptr;
 	if (mgr) {
 		const int64_t local_safe =
-				mgr->get_local_player_id() % XrGridEntityPacket::MAX_PLAYER_ID;
+				mgr->get_local_player_id() % XRGridEntityPacket::MAX_PLAYER_ID;
 		if (remote_pid == local_safe) {
 			return;
 		}
@@ -41,7 +41,7 @@ void XrGridRemotePlayerManager::on_entity_received(const PackedByteArray &p_pack
 	last_seen[remote_pid] = now;
 
 	if (!players.has(remote_pid)) {
-		XrGridRemotePlayer *rp = memnew(XrGridRemotePlayer);
+		XRGridRemotePlayer *rp = memnew(XRGridRemotePlayer);
 		rp->set_remote_player_id(remote_pid);
 		rp->set_name(vformat("RemotePlayer_%d", remote_pid));
 		add_child(rp);
@@ -50,7 +50,7 @@ void XrGridRemotePlayerManager::on_entity_received(const PackedByteArray &p_pack
 	players[remote_pid]->apply_packet(decoded);
 }
 
-void XrGridRemotePlayerManager::_notification(int p_what) {
+void XRGridRemotePlayerManager::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY: {
 			Node *mgr_node = fabric_manager_path.is_empty()
@@ -58,7 +58,7 @@ void XrGridRemotePlayerManager::_notification(int p_what) {
 					: get_node_or_null(fabric_manager_path);
 			if (mgr_node) {
 				mgr_node->connect("entity_received",
-						callable_mp(this, &XrGridRemotePlayerManager::on_entity_received));
+						callable_mp(this, &XRGridRemotePlayerManager::on_entity_received));
 			}
 			set_process(true);
 		} break;
@@ -72,7 +72,7 @@ void XrGridRemotePlayerManager::_notification(int p_what) {
 			}
 			for (uint32_t i = 0; i < expired.size(); ++i) {
 				const int64_t pid = expired[i];
-				HashMap<int64_t, XrGridRemotePlayer *>::Iterator it = players.find(pid);
+				HashMap<int64_t, XRGridRemotePlayer *>::Iterator it = players.find(pid);
 				if (it) {
 					it->value->queue_free();
 					players.erase(pid);
@@ -85,15 +85,15 @@ void XrGridRemotePlayerManager::_notification(int p_what) {
 	}
 }
 
-void XrGridRemotePlayerManager::_bind_methods() {
+void XRGridRemotePlayerManager::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_fabric_manager_path", "p"),
-			&XrGridRemotePlayerManager::set_fabric_manager_path);
+			&XRGridRemotePlayerManager::set_fabric_manager_path);
 	ClassDB::bind_method(D_METHOD("get_fabric_manager_path"),
-			&XrGridRemotePlayerManager::get_fabric_manager_path);
+			&XRGridRemotePlayerManager::get_fabric_manager_path);
 	ClassDB::bind_method(D_METHOD("on_entity_received", "packet"),
-			&XrGridRemotePlayerManager::on_entity_received);
+			&XRGridRemotePlayerManager::on_entity_received);
 	ClassDB::bind_method(D_METHOD("get_remote_player_count"),
-			&XrGridRemotePlayerManager::get_remote_player_count);
+			&XRGridRemotePlayerManager::get_remote_player_count);
 
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "fabric_manager_path"),
 			"set_fabric_manager_path", "get_fabric_manager_path");

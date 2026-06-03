@@ -11,14 +11,14 @@
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/xr/xr_nodes.h"
 
-class XrGridStrokes : public MeshInstance3D {
-	GDCLASS(XrGridStrokes, MeshInstance3D);
+class XRGridStrokes : public MeshInstance3D {
+	GDCLASS(XRGridStrokes, MeshInstance3D);
 
 	NodePath hand_left_path;
 	NodePath hand_right_path;
 	XRController3D *hand_left = nullptr;
 	XRController3D *hand_right = nullptr;
-	Ref<XrGridSimpleSketch> simple_sketch;
+	Ref<XRGridSimpleSketch> simple_sketch;
 	Transform3D prev_hand_left_transform;
 	Transform3D prev_hand_right_transform;
 	double prev_hand_left_pressed = 0.0;
@@ -29,7 +29,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XrGridStrokes();
+	XRGridStrokes();
 
 	void set_hand_left_path(const NodePath &p_path) { hand_left_path = p_path; }
 	NodePath get_hand_left_path() const { return hand_left_path; }

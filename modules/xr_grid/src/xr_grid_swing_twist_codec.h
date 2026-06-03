@@ -16,14 +16,14 @@
 #include "core/object/ref_counted.h"
 #include "core/variant/typed_array.h"
 
-class XrGridSwingTwistCodec : public RefCounted {
-	GDCLASS(XrGridSwingTwistCodec, RefCounted);
+class XRGridSwingTwistCodec : public RefCounted {
+	GDCLASS(XRGridSwingTwistCodec, RefCounted);
 
 protected:
 	static void _bind_methods();
 
 public:
-	XrGridSwingTwistCodec() = default;
+	XRGridSwingTwistCodec() = default;
 
 	static constexpr double QUANTIZE_SCALE = 32767.0;
 

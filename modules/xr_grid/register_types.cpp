@@ -32,31 +32,31 @@ void initialize_xr_grid_module(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
-	ClassDB::register_class<XrGridStrokeChannel>();
-	ClassDB::register_class<XrGridBoolTimer>();
-	ClassDB::register_class<XrGridSwingTwistCodec>();
-	ClassDB::register_class<XrGridEntityPacket>();
-	ClassDB::register_class<XrGridVskVersion>();
-	ClassDB::register_class<XrGridFabricManager>();
-	ClassDB::register_class<XrGridFabricTransformSync>();
-	ClassDB::register_class<XrGridOrientationOrb>();
-	ClassDB::register_class<XrGridRemotePlayer>();
-	ClassDB::register_class<XrGridRemotePlayerManager>();
-	ClassDB::register_class<XrGridZoneServer>();
-	ClassDB::register_class<XrGridZoneSceneTree>();
-	ClassDB::register_class<XrGridWorldGrab>();
-	ClassDB::register_class<XrGridXROrigin>();
-	ClassDB::register_class<XrGridHand>();
-	ClassDB::register_class<XrGridXrPinch>();
-	ClassDB::register_class<XrGridFlatscreenController>();
-	ClassDB::register_class<XrGridSimpleSketch>();
-	ClassDB::register_class<XrGridSketchTool>();
-	ClassDB::register_class<XrGridStrokes>();
-	ClassDB::register_class<XrGridFollowTest>();
-	ClassDB::register_class<XrGridBaseProceduralGrid3D>();
-	ClassDB::register_class<XrGridProceduralGrid3D>();
-	ClassDB::register_class<XrGridGPUTrail3D>();
-	ClassDB::register_class<XrGridCapsulePersona>();
+	ClassDB::register_class<XRGridStrokeChannel>();
+	ClassDB::register_class<XRGridBoolTimer>();
+	ClassDB::register_class<XRGridSwingTwistCodec>();
+	ClassDB::register_class<XRGridEntityPacket>();
+	ClassDB::register_class<XRGridVskVersion>();
+	ClassDB::register_class<XRGridFabricManager>();
+	ClassDB::register_class<XRGridFabricTransformSync>();
+	ClassDB::register_class<XRGridOrientationOrb>();
+	ClassDB::register_class<XRGridRemotePlayer>();
+	ClassDB::register_class<XRGridRemotePlayerManager>();
+	ClassDB::register_class<XRGridZoneServer>();
+	ClassDB::register_class<XRGridZoneSceneTree>();
+	ClassDB::register_class<XRGridWorldGrab>();
+	ClassDB::register_class<XRGridXROrigin>();
+	ClassDB::register_class<XRGridHand>();
+	ClassDB::register_class<XRGridXrPinch>();
+	ClassDB::register_class<XRGridFlatscreenController>();
+	ClassDB::register_class<XRGridSimpleSketch>();
+	ClassDB::register_class<XRGridSketchTool>();
+	ClassDB::register_class<XRGridStrokes>();
+	ClassDB::register_class<XRGridFollowTest>();
+	ClassDB::register_class<XRGridBaseProceduralGrid3D>();
+	ClassDB::register_class<XRGridProceduralGrid3D>();
+	ClassDB::register_class<XRGridGPUTrail3D>();
+	ClassDB::register_class<XRGridCapsulePersona>();
 }
 
 void uninitialize_xr_grid_module(ModuleInitializationLevel p_level) {

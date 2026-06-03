@@ -10,8 +10,8 @@
 
 #include "scene/3d/mesh_instance_3d.h"
 
-class XrGridCapsulePersona : public MeshInstance3D {
-	GDCLASS(XrGridCapsulePersona, MeshInstance3D);
+class XRGridCapsulePersona : public MeshInstance3D {
+	GDCLASS(XRGridCapsulePersona, MeshInstance3D);
 
 	double height = 1.7;
 	double radius = 0.18;
@@ -24,7 +24,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XrGridCapsulePersona() = default;
+	XRGridCapsulePersona() = default;
 
 	void set_height(double p_v);
 	double get_height() const { return height; }

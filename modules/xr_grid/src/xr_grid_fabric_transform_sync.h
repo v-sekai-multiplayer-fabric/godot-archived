@@ -14,10 +14,10 @@
 #include "core/variant/dictionary.h"
 #include "scene/3d/node_3d.h"
 
-class XrGridFabricManager;
+class XRGridFabricManager;
 
-class XrGridFabricTransformSync : public Node {
-	GDCLASS(XrGridFabricTransformSync, Node);
+class XRGridFabricTransformSync : public Node {
+	GDCLASS(XRGridFabricTransformSync, Node);
 
 	int entity_class = 1;
 	int sub_index = 0;
@@ -35,7 +35,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XrGridFabricTransformSync() = default;
+	XRGridFabricTransformSync() = default;
 
 	void set_entity_class(int p_v) { entity_class = p_v; }
 	int get_entity_class() const { return entity_class; }
@@ -52,5 +52,5 @@ public:
 	void apply_remote(const Dictionary &p_decoded);
 
 private:
-	XrGridFabricManager *_resolve_manager() const;
+	XRGridFabricManager *_resolve_manager() const;
 };

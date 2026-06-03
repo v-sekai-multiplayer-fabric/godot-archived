@@ -6,7 +6,7 @@
 
 #include "core/object/class_db.h"
 
-void XrGridFabricManager::set_peer(const Ref<MultiplayerPeer> &p_peer) {
+void XRGridFabricManager::set_peer(const Ref<MultiplayerPeer> &p_peer) {
 	peer = p_peer;
 	if (peer.is_valid()) {
 		state = STATE_CONNECTING;
@@ -16,14 +16,14 @@ void XrGridFabricManager::set_peer(const Ref<MultiplayerPeer> &p_peer) {
 	emit_signal("connection_state_changed", state);
 }
 
-Error XrGridFabricManager::connect_to_zone(const String &p_address, int p_port) {
+Error XRGridFabricManager::connect_to_zone(const String &p_address, int p_port) {
 	// WebTransportPeer is provided by modules/http3. Resolve it
 	// dynamically via ClassDB so this module doesn't take a hard build
 	// dependency on modules/http3 — if http3 isn't compiled in, the
 	// instantiate call returns null and we surface a clear error.
 	Object *raw = ClassDB::instantiate("WebTransportPeer");
 	ERR_FAIL_NULL_V_MSG(raw, ERR_UNAVAILABLE,
-			"XrGridFabricManager::connect_to_zone — WebTransportPeer "
+			"XRGridFabricManager::connect_to_zone — WebTransportPeer "
 			"is not registered. Enable modules/http3 in the build or "
 			"call set_peer with another MultiplayerPeer subclass.");
 	MultiplayerPeer *new_peer = Object::cast_to<MultiplayerPeer>(raw);
@@ -53,7 +53,7 @@ Error XrGridFabricManager::connect_to_zone(const String &p_address, int p_port) 
 	return OK;
 }
 
-void XrGridFabricManager::send_entity(const PackedByteArray &p_packet) {
+void XRGridFabricManager::send_entity(const PackedByteArray &p_packet) {
 	if (peer.is_null() || state != STATE_CONNECTED) {
 		return;
 	}
@@ -62,7 +62,7 @@ void XrGridFabricManager::send_entity(const PackedByteArray &p_packet) {
 	peer->put_packet(p_packet.ptr(), p_packet.size());
 }
 
-void XrGridFabricManager::_notification(int p_what) {
+void XRGridFabricManager::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_PROCESS: {
 			if (peer.is_null()) {
@@ -104,18 +104,18 @@ void XrGridFabricManager::_notification(int p_what) {
 	}
 }
 
-void XrGridFabricManager::_bind_methods() {
-	ClassDB::bind_method(D_METHOD("set_peer", "peer"), &XrGridFabricManager::set_peer);
-	ClassDB::bind_method(D_METHOD("get_peer"), &XrGridFabricManager::get_peer);
+void XRGridFabricManager::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_peer", "peer"), &XRGridFabricManager::set_peer);
+	ClassDB::bind_method(D_METHOD("get_peer"), &XRGridFabricManager::get_peer);
 	ClassDB::bind_method(D_METHOD("connect_to_zone", "address", "port"),
-			&XrGridFabricManager::connect_to_zone);
-	ClassDB::bind_method(D_METHOD("send_entity", "packet"), &XrGridFabricManager::send_entity);
-	ClassDB::bind_method(D_METHOD("get_state"), &XrGridFabricManager::get_state);
-	ClassDB::bind_method(D_METHOD("get_local_player_id"), &XrGridFabricManager::get_local_player_id);
-	ClassDB::bind_method(D_METHOD("get_frame_counter"), &XrGridFabricManager::get_frame_counter);
-	ClassDB::bind_method(D_METHOD("get_hlc_counter"), &XrGridFabricManager::get_hlc_counter);
+			&XRGridFabricManager::connect_to_zone);
+	ClassDB::bind_method(D_METHOD("send_entity", "packet"), &XRGridFabricManager::send_entity);
+	ClassDB::bind_method(D_METHOD("get_state"), &XRGridFabricManager::get_state);
+	ClassDB::bind_method(D_METHOD("get_local_player_id"), &XRGridFabricManager::get_local_player_id);
+	ClassDB::bind_method(D_METHOD("get_frame_counter"), &XRGridFabricManager::get_frame_counter);
+	ClassDB::bind_method(D_METHOD("get_hlc_counter"), &XRGridFabricManager::get_hlc_counter);
 	ClassDB::bind_method(D_METHOD("increment_hlc_counter"),
-			&XrGridFabricManager::increment_hlc_counter);
+			&XRGridFabricManager::increment_hlc_counter);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "peer",
 						 PROPERTY_HINT_RESOURCE_TYPE, "MultiplayerPeer"),

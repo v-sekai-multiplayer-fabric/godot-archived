@@ -17,8 +17,8 @@
 #include "scene/resources/material.h"
 #include "scene/resources/texture.h"
 
-class XrGridGPUTrail3D : public GPUParticles3D {
-	GDCLASS(XrGridGPUTrail3D, GPUParticles3D);
+class XRGridGPUTrail3D : public GPUParticles3D {
+	GDCLASS(XRGridGPUTrail3D, GPUParticles3D);
 
 public:
 	// Bitfield layout exposed to GDScript via BIND_BITFIELD_FLAG. Bit
@@ -59,7 +59,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XrGridGPUTrail3D() = default;
+	XRGridGPUTrail3D() = default;
 
 	void set_trail_length(int p_v);
 	int get_trail_length() const { return length; }
@@ -85,4 +85,4 @@ public:
 	int get_flags() const { return flags; }
 };
 
-VARIANT_BITFIELD_CAST(XrGridGPUTrail3D::TrailFlags);
+VARIANT_BITFIELD_CAST(XRGridGPUTrail3D::TrailFlags);

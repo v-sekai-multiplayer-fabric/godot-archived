@@ -12,8 +12,8 @@
 #include "scene/3d/node_3d.h"
 #include "scene/main/node.h"
 
-class XrGridFlatscreenController : public Node {
-	GDCLASS(XrGridFlatscreenController, Node);
+class XRGridFlatscreenController : public Node {
+	GDCLASS(XRGridFlatscreenController, Node);
 
 	Camera3D *cam = nullptr;
 	Node3D *hand_l = nullptr;
@@ -27,7 +27,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XrGridFlatscreenController() = default;
+	XRGridFlatscreenController() = default;
 
 	static constexpr double MOVE_SPEED = 3.0;
 	static constexpr double TURN_SPEED = 2.0;

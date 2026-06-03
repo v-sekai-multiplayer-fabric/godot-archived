@@ -20,8 +20,8 @@
 #include "scene/main/multiplayer_peer.h"
 #include "scene/main/node.h"
 
-class XrGridFabricManager : public Node {
-	GDCLASS(XrGridFabricManager, Node);
+class XRGridFabricManager : public Node {
+	GDCLASS(XRGridFabricManager, Node);
 
 public:
 	enum State {
@@ -42,7 +42,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XrGridFabricManager() = default;
+	XRGridFabricManager() = default;
 
 	// Engine-agnostic peer attachment. Pass any MultiplayerPeer
 	// (ENetMultiplayerPeer, future WebTransportPeer, etc.).
@@ -65,4 +65,4 @@ public:
 	void increment_hlc_counter() { ++hlc_counter; }
 };
 
-VARIANT_ENUM_CAST(XrGridFabricManager::State);
+VARIANT_ENUM_CAST(XRGridFabricManager::State);

@@ -10,7 +10,7 @@ networking + CassieSketcher-based per-stroke pipeline.
 
 This module exposes one C++ class:
 
-    XrGridStrokeChannel
+    XRGridStrokeChannel
 
 a thin RefCounted helper that wraps the WebTransport reliable-send
 pattern the xr-grid FabricManager would otherwise have to learn about

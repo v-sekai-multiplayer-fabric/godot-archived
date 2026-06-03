@@ -25,14 +25,14 @@
 #include "core/variant/dictionary.h"
 #include "core/variant/typed_array.h"
 
-class XrGridEntityPacket : public RefCounted {
-	GDCLASS(XrGridEntityPacket, RefCounted);
+class XRGridEntityPacket : public RefCounted {
+	GDCLASS(XRGridEntityPacket, RefCounted);
 
 protected:
 	static void _bind_methods();
 
 public:
-	XrGridEntityPacket() = default;
+	XRGridEntityPacket() = default;
 
 	static constexpr int PACKET_SIZE = 100;
 	static constexpr int64_t PLAYER_ENTITY_BASE = 2'000'000;

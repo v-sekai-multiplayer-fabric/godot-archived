@@ -10,7 +10,7 @@
 #include "scene/resources/mesh.h"
 #include "scene/resources/multimesh.h"
 
-void XrGridBaseProceduralGrid3D::set_points_per_dimension(int p_v) {
+void XRGridBaseProceduralGrid3D::set_points_per_dimension(int p_v) {
 	points_per_dimension = MAX(1, p_v);
 	Ref<MultiMesh> mm = get_multimesh();
 	if (mm.is_valid()) {
@@ -19,11 +19,11 @@ void XrGridBaseProceduralGrid3D::set_points_per_dimension(int p_v) {
 	regenerate_mesh();
 }
 
-void XrGridBaseProceduralGrid3D::set_points_per_dimension_from_fade() {
+void XRGridBaseProceduralGrid3D::set_points_per_dimension_from_fade() {
 	set_points_per_dimension(int((fade_zone + far_fade) * 2.0));
 }
 
-void XrGridBaseProceduralGrid3D::regenerate_mesh() {
+void XRGridBaseProceduralGrid3D::regenerate_mesh() {
 	Ref<MultiMesh> mm = get_multimesh();
 	if (mm.is_null()) {
 		mm.instantiate();
@@ -96,7 +96,7 @@ void XrGridBaseProceduralGrid3D::regenerate_mesh() {
 	}
 }
 
-void XrGridBaseProceduralGrid3D::_notification(int p_what) {
+void XRGridBaseProceduralGrid3D::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY:
 			if (get_multimesh().is_null()) {
@@ -115,27 +115,27 @@ void XrGridBaseProceduralGrid3D::_notification(int p_what) {
 	}
 }
 
-void XrGridBaseProceduralGrid3D::_bind_methods() {
+void XRGridBaseProceduralGrid3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_points_per_dimension", "v"),
-			&XrGridBaseProceduralGrid3D::set_points_per_dimension);
+			&XRGridBaseProceduralGrid3D::set_points_per_dimension);
 	ClassDB::bind_method(D_METHOD("get_points_per_dimension"),
-			&XrGridBaseProceduralGrid3D::get_points_per_dimension);
+			&XRGridBaseProceduralGrid3D::get_points_per_dimension);
 	ClassDB::bind_method(D_METHOD("set_n_vertex_circle", "v"),
-			&XrGridBaseProceduralGrid3D::set_n_vertex_circle);
+			&XRGridBaseProceduralGrid3D::set_n_vertex_circle);
 	ClassDB::bind_method(D_METHOD("get_n_vertex_circle"),
-			&XrGridBaseProceduralGrid3D::get_n_vertex_circle);
+			&XRGridBaseProceduralGrid3D::get_n_vertex_circle);
 	ClassDB::bind_method(D_METHOD("set_fade_zone", "v"),
-			&XrGridBaseProceduralGrid3D::set_fade_zone);
+			&XRGridBaseProceduralGrid3D::set_fade_zone);
 	ClassDB::bind_method(D_METHOD("get_fade_zone"),
-			&XrGridBaseProceduralGrid3D::get_fade_zone);
+			&XRGridBaseProceduralGrid3D::get_fade_zone);
 	ClassDB::bind_method(D_METHOD("set_far_fade", "v"),
-			&XrGridBaseProceduralGrid3D::set_far_fade);
+			&XRGridBaseProceduralGrid3D::set_far_fade);
 	ClassDB::bind_method(D_METHOD("get_far_fade"),
-			&XrGridBaseProceduralGrid3D::get_far_fade);
+			&XRGridBaseProceduralGrid3D::get_far_fade);
 	ClassDB::bind_method(D_METHOD("set_points_per_dimension_from_fade"),
-			&XrGridBaseProceduralGrid3D::set_points_per_dimension_from_fade);
+			&XRGridBaseProceduralGrid3D::set_points_per_dimension_from_fade);
 	ClassDB::bind_method(D_METHOD("regenerate_mesh"),
-			&XrGridBaseProceduralGrid3D::regenerate_mesh);
+			&XRGridBaseProceduralGrid3D::regenerate_mesh);
 
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "points_per_dimension"),
 			"set_points_per_dimension", "get_points_per_dimension");

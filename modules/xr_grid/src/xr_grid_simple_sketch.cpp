@@ -6,11 +6,11 @@
 
 #include "core/object/class_db.h"
 
-void XrGridSimpleSketch::stroke_begin() {
+void XRGridSimpleSketch::stroke_begin() {
 	is_beginning = true;
 }
 
-void XrGridSimpleSketch::stroke_add(const Vector3 &p_point, double p_size,
+void XRGridSimpleSketch::stroke_add(const Vector3 &p_point, double p_size,
 		const Color &p_color) {
 	if (is_beginning) {
 		add_line(p_point, p_point, p_size, p_size, p_color, p_color, true);
@@ -23,11 +23,11 @@ void XrGridSimpleSketch::stroke_add(const Vector3 &p_point, double p_size,
 	prev_color = p_color;
 }
 
-void XrGridSimpleSketch::stroke_end() {
+void XRGridSimpleSketch::stroke_end() {
 	is_beginning = false;
 }
 
-void XrGridSimpleSketch::add_line(const Vector3 &p_from, const Vector3 &p_to,
+void XRGridSimpleSketch::add_line(const Vector3 &p_from, const Vector3 &p_to,
 		double p_from_size, double p_to_size,
 		const Color &p_from_color, const Color &p_to_color,
 		bool p_begin_stroke) {
@@ -86,21 +86,21 @@ void XrGridSimpleSketch::add_line(const Vector3 &p_from, const Vector3 &p_to,
 	prev_tangent = to_tangent;
 }
 
-void XrGridSimpleSketch::_bind_methods() {
+void XRGridSimpleSketch::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_target_mesh", "mesh"),
-			&XrGridSimpleSketch::set_target_mesh);
+			&XRGridSimpleSketch::set_target_mesh);
 	ClassDB::bind_method(D_METHOD("get_target_mesh"),
-			&XrGridSimpleSketch::get_target_mesh);
+			&XRGridSimpleSketch::get_target_mesh);
 	ClassDB::bind_method(D_METHOD("stroke_begin"),
-			&XrGridSimpleSketch::stroke_begin);
+			&XRGridSimpleSketch::stroke_begin);
 	ClassDB::bind_method(D_METHOD("stroke_add", "point", "size", "color"),
-			&XrGridSimpleSketch::stroke_add);
+			&XRGridSimpleSketch::stroke_add);
 	ClassDB::bind_method(D_METHOD("stroke_end"),
-			&XrGridSimpleSketch::stroke_end);
+			&XRGridSimpleSketch::stroke_end);
 	ClassDB::bind_method(D_METHOD("add_line", "from", "to",
 								 "from_size", "to_size", "from_color", "to_color",
 								 "begin_stroke"),
-			&XrGridSimpleSketch::add_line);
+			&XRGridSimpleSketch::add_line);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "target_mesh",
 						 PROPERTY_HINT_RESOURCE_TYPE, "ArrayMesh"),

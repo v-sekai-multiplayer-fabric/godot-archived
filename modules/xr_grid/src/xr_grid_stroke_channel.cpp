@@ -2,9 +2,9 @@
 
 #include "core/object/class_db.h"
 
-Error XrGridStrokeChannel::send_stroke(const PackedByteArray &p_packet) {
+Error XRGridStrokeChannel::send_stroke(const PackedByteArray &p_packet) {
 	ERR_FAIL_COND_V_MSG(peer.is_null(), ERR_UNAVAILABLE,
-			"XrGridStrokeChannel: no peer configured.");
+			"XRGridStrokeChannel: no peer configured.");
 	if (peer->get_connection_status() != MultiplayerPeer::CONNECTION_CONNECTED) {
 		return ERR_UNAVAILABLE;
 	}
@@ -23,7 +23,7 @@ Error XrGridStrokeChannel::send_stroke(const PackedByteArray &p_packet) {
 	return err;
 }
 
-void XrGridStrokeChannel::poll() {
+void XRGridStrokeChannel::poll() {
 	if (peer.is_null()) {
 		return;
 	}
@@ -54,23 +54,23 @@ void XrGridStrokeChannel::poll() {
 	}
 }
 
-void XrGridStrokeChannel::_bind_methods() {
+void XRGridStrokeChannel::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_peer", "peer"),
-			&XrGridStrokeChannel::set_peer);
+			&XRGridStrokeChannel::set_peer);
 	ClassDB::bind_method(D_METHOD("get_peer"),
-			&XrGridStrokeChannel::get_peer);
+			&XRGridStrokeChannel::get_peer);
 	ClassDB::bind_method(D_METHOD("set_stroke_channel", "channel"),
-			&XrGridStrokeChannel::set_stroke_channel);
+			&XRGridStrokeChannel::set_stroke_channel);
 	ClassDB::bind_method(D_METHOD("get_stroke_channel"),
-			&XrGridStrokeChannel::get_stroke_channel);
+			&XRGridStrokeChannel::get_stroke_channel);
 	ClassDB::bind_method(D_METHOD("get_reliable_send_count"),
-			&XrGridStrokeChannel::get_reliable_send_count);
+			&XRGridStrokeChannel::get_reliable_send_count);
 	ClassDB::bind_method(D_METHOD("get_reliable_receive_count"),
-			&XrGridStrokeChannel::get_reliable_receive_count);
+			&XRGridStrokeChannel::get_reliable_receive_count);
 	ClassDB::bind_method(D_METHOD("send_stroke", "packet"),
-			&XrGridStrokeChannel::send_stroke);
+			&XRGridStrokeChannel::send_stroke);
 	ClassDB::bind_method(D_METHOD("poll"),
-			&XrGridStrokeChannel::poll);
+			&XRGridStrokeChannel::poll);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "peer",
 						  PROPERTY_HINT_RESOURCE_TYPE, "MultiplayerPeer"),

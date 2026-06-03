@@ -6,21 +6,21 @@
 
 #include "core/object/class_db.h"
 
-void XrGridZoneServer::start(const Ref<MultiplayerPeer> &p_server_peer) {
+void XRGridZoneServer::start(const Ref<MultiplayerPeer> &p_server_peer) {
 	ERR_FAIL_COND_MSG(p_server_peer.is_null(),
-			"XrGridZoneServer::start — peer is null.");
+			"XRGridZoneServer::start — peer is null.");
 	server_peer = p_server_peer;
 	running = true;
 	set_process(true);
 }
 
-void XrGridZoneServer::stop() {
+void XRGridZoneServer::stop() {
 	running = false;
 	set_process(false);
 	server_peer.unref();
 }
 
-void XrGridZoneServer::_notification(int p_what) {
+void XRGridZoneServer::_notification(int p_what) {
 	if (p_what != NOTIFICATION_PROCESS) {
 		return;
 	}
@@ -43,11 +43,11 @@ void XrGridZoneServer::_notification(int p_what) {
 	}
 }
 
-void XrGridZoneServer::_bind_methods() {
+void XRGridZoneServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("start", "server_peer"),
-			&XrGridZoneServer::start);
-	ClassDB::bind_method(D_METHOD("stop"), &XrGridZoneServer::stop);
-	ClassDB::bind_method(D_METHOD("is_running"), &XrGridZoneServer::is_running);
+			&XRGridZoneServer::start);
+	ClassDB::bind_method(D_METHOD("stop"), &XRGridZoneServer::stop);
+	ClassDB::bind_method(D_METHOD("is_running"), &XRGridZoneServer::is_running);
 	ClassDB::bind_method(D_METHOD("get_relay_count"),
-			&XrGridZoneServer::get_relay_count);
+			&XRGridZoneServer::get_relay_count);
 }

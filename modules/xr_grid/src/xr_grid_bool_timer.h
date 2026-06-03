@@ -10,8 +10,8 @@
 
 #include "core/object/ref_counted.h"
 
-class XrGridBoolTimer : public RefCounted {
-	GDCLASS(XrGridBoolTimer, RefCounted);
+class XRGridBoolTimer : public RefCounted {
+	GDCLASS(XRGridBoolTimer, RefCounted);
 
 	uint64_t reset_time_ms = 0;
 
@@ -19,7 +19,7 @@ protected:
 	static void _bind_methods();
 
 public:
-	XrGridBoolTimer() = default;
+	XRGridBoolTimer() = default;
 
 	// Sets the deadline to now + time_seconds IF that pushes it later; never
 	// shrinks an existing deadline.

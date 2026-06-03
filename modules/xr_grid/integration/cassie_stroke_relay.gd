@@ -7,7 +7,7 @@
 #      stroke samples into the sketcher.
 #   2. xr-grid's WebTransport fabric — encoded stroke packets from
 #      commit_stroke broadcast out to peers via the native
-#      XrGridStrokeChannel; incoming packets with the 'CSP1' magic header
+#      XRGridStrokeChannel; incoming packets with the 'CSP1' magic header
 #      replay locally via apply_remote_samples.
 #
 # Add to project.godot as an autoload AFTER FabricManager so its _ready
@@ -30,7 +30,7 @@ var _sketcher: CassieSketcher = null
 # WebTransportPeer is available, we attach it here so stroke packets
 # go out on a dedicated reliable transfer channel (separate from the
 # unreliable transform fan-out).
-var _stroke_channel: XrGridStrokeChannel = null
+var _stroke_channel: XRGridStrokeChannel = null
 
 signal patch_added(patch)
 signal patch_removed(patch)
@@ -40,7 +40,7 @@ signal stroke_committed(final_stroke)
 func _ready() -> void:
 	get_sketcher()
 
-	_stroke_channel = XrGridStrokeChannel.new()
+	_stroke_channel = XRGridStrokeChannel.new()
 	_stroke_channel.stroke_packet_received.connect(_on_stroke_packet_received)
 
 	# Wire into FabricManager if it's there. The integration tolerates the
@@ -95,7 +95,7 @@ func broadcast_stroke_packet(packet: PackedByteArray) -> void:
 
 func _on_entity_received(packet: PackedByteArray) -> void:
 	# When the native channel is polling we don't see entity_received for
-	# stroke packets at all — XrGridStrokeChannel.poll consumes them. This
+	# stroke packets at all — XRGridStrokeChannel.poll consumes them. This
 	# path handles the GDScript-only fabric loop where the relay is the
 	# sole arbiter of incoming CSP1 frames.
 	if packet.size() < 4:

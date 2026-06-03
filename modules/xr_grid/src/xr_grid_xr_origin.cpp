@@ -11,7 +11,7 @@
 #include "scene/main/viewport.h"
 #include "servers/xr/xr_server.h"
 
-void XrGridXROrigin::_notification(int p_what) {
+void XRGridXROrigin::_notification(int p_what) {
 	if (p_what != NOTIFICATION_READY) {
 		return;
 	}
@@ -41,27 +41,27 @@ void XrGridXROrigin::_notification(int p_what) {
 	Node *fm_node = fabric_manager_path.is_empty()
 			? get_node_or_null(NodePath("/root/FabricManager"))
 			: get_node_or_null(fabric_manager_path);
-	XrGridFabricManager *fm = fm_node ? Object::cast_to<XrGridFabricManager>(fm_node) : nullptr;
+	XRGridFabricManager *fm = fm_node ? Object::cast_to<XRGridFabricManager>(fm_node) : nullptr;
 	if (fm) {
 		fm->connect_to_zone(fabric_address, fabric_port);
 	}
 }
 
-void XrGridXROrigin::_bind_methods() {
+void XRGridXROrigin::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_fabric_address", "address"),
-			&XrGridXROrigin::set_fabric_address);
+			&XRGridXROrigin::set_fabric_address);
 	ClassDB::bind_method(D_METHOD("get_fabric_address"),
-			&XrGridXROrigin::get_fabric_address);
+			&XRGridXROrigin::get_fabric_address);
 	ClassDB::bind_method(D_METHOD("set_fabric_port", "port"),
-			&XrGridXROrigin::set_fabric_port);
+			&XRGridXROrigin::set_fabric_port);
 	ClassDB::bind_method(D_METHOD("get_fabric_port"),
-			&XrGridXROrigin::get_fabric_port);
+			&XRGridXROrigin::get_fabric_port);
 	ClassDB::bind_method(D_METHOD("set_fabric_manager_path", "path"),
-			&XrGridXROrigin::set_fabric_manager_path);
+			&XRGridXROrigin::set_fabric_manager_path);
 	ClassDB::bind_method(D_METHOD("get_fabric_manager_path"),
-			&XrGridXROrigin::get_fabric_manager_path);
+			&XRGridXROrigin::get_fabric_manager_path);
 	ClassDB::bind_method(D_METHOD("is_vr_supported"),
-			&XrGridXROrigin::is_vr_supported);
+			&XRGridXROrigin::is_vr_supported);
 
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "fabric_address"),
 			"set_fabric_address", "get_fabric_address");

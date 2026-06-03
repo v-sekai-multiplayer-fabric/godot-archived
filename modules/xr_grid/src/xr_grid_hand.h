@@ -9,8 +9,8 @@
 
 #include "scene/3d/xr/xr_nodes.h"
 
-class XrGridHand : public XRController3D {
-	GDCLASS(XrGridHand, XRController3D);
+class XRGridHand : public XRController3D {
+	GDCLASS(XRGridHand, XRController3D);
 
 	NodePath sketch_tool_path;
 	String save_path = "user://test_save.mesh";
@@ -21,7 +21,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XrGridHand() = default;
+	XRGridHand() = default;
 
 	void set_sketch_tool_path(const NodePath &p_path) { sketch_tool_path = p_path; }
 	NodePath get_sketch_tool_path() const { return sketch_tool_path; }

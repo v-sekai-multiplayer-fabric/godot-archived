@@ -3,7 +3,7 @@
 /**************************************************************************/
 /* Native port of xr-grid/addons/procedural_3d_grid/core/follow_test.gd.   */
 /* Top-level Node3D that smoothly follows its parent's global transform    */
-/* via XrGridWorldGrab::split_blend.                                       */
+/* via XRGridWorldGrab::split_blend.                                       */
 
 #pragma once
 
@@ -11,15 +11,15 @@
 
 #include "scene/3d/node_3d.h"
 
-class XrGridFollowTest : public Node3D {
-	GDCLASS(XrGridFollowTest, Node3D);
+class XRGridFollowTest : public Node3D {
+	GDCLASS(XRGridFollowTest, Node3D);
 
-	Ref<XrGridWorldGrab> world_grab;
+	Ref<XRGridWorldGrab> world_grab;
 
 protected:
 	static void _bind_methods();
 	void _notification(int p_what);
 
 public:
-	XrGridFollowTest();
+	XRGridFollowTest();
 };

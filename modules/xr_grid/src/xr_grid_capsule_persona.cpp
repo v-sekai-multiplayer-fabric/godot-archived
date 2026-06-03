@@ -8,7 +8,7 @@
 #include "scene/resources/3d/primitive_meshes.h"
 #include "scene/resources/material.h"
 
-void XrGridCapsulePersona::_rebuild() {
+void XRGridCapsulePersona::_rebuild() {
 	Ref<CapsuleMesh> capsule;
 	capsule.instantiate();
 	capsule->set_height(height);
@@ -22,17 +22,17 @@ void XrGridCapsulePersona::_rebuild() {
 	set_material_override(mat);
 }
 
-void XrGridCapsulePersona::set_height(double p_v) {
+void XRGridCapsulePersona::set_height(double p_v) {
 	height = MAX(0.1, p_v);
 	_rebuild();
 }
 
-void XrGridCapsulePersona::set_radius(double p_v) {
+void XRGridCapsulePersona::set_radius(double p_v) {
 	radius = MAX(0.01, p_v);
 	_rebuild();
 }
 
-void XrGridCapsulePersona::set_body_color(const Color &p_c) {
+void XRGridCapsulePersona::set_body_color(const Color &p_c) {
 	body_color = p_c;
 	Ref<StandardMaterial3D> mat = get_material_override();
 	if (mat.is_valid()) {
@@ -42,7 +42,7 @@ void XrGridCapsulePersona::set_body_color(const Color &p_c) {
 	}
 }
 
-void XrGridCapsulePersona::_notification(int p_what) {
+void XRGridCapsulePersona::_notification(int p_what) {
 	if (p_what == NOTIFICATION_READY) {
 		if (get_mesh().is_null()) {
 			_rebuild();
@@ -50,15 +50,15 @@ void XrGridCapsulePersona::_notification(int p_what) {
 	}
 }
 
-void XrGridCapsulePersona::_bind_methods() {
-	ClassDB::bind_method(D_METHOD("set_height", "v"), &XrGridCapsulePersona::set_height);
-	ClassDB::bind_method(D_METHOD("get_height"), &XrGridCapsulePersona::get_height);
-	ClassDB::bind_method(D_METHOD("set_radius", "v"), &XrGridCapsulePersona::set_radius);
-	ClassDB::bind_method(D_METHOD("get_radius"), &XrGridCapsulePersona::get_radius);
+void XRGridCapsulePersona::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_height", "v"), &XRGridCapsulePersona::set_height);
+	ClassDB::bind_method(D_METHOD("get_height"), &XRGridCapsulePersona::get_height);
+	ClassDB::bind_method(D_METHOD("set_radius", "v"), &XRGridCapsulePersona::set_radius);
+	ClassDB::bind_method(D_METHOD("get_radius"), &XRGridCapsulePersona::get_radius);
 	ClassDB::bind_method(D_METHOD("set_body_color", "c"),
-			&XrGridCapsulePersona::set_body_color);
+			&XRGridCapsulePersona::set_body_color);
 	ClassDB::bind_method(D_METHOD("get_body_color"),
-			&XrGridCapsulePersona::get_body_color);
+			&XRGridCapsulePersona::get_body_color);
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "height"),
 			"set_height", "get_height");

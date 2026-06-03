@@ -12,14 +12,14 @@
 #include "core/math/vector3.h"
 #include "core/object/ref_counted.h"
 
-class XrGridWorldGrab : public RefCounted {
-	GDCLASS(XrGridWorldGrab, RefCounted);
+class XRGridWorldGrab : public RefCounted {
+	GDCLASS(XRGridWorldGrab, RefCounted);
 
 protected:
 	static void _bind_methods();
 
 public:
-	XrGridWorldGrab() = default;
+	XRGridWorldGrab() = default;
 
 	Transform3D get_grab_transform(const Transform3D &p_from, const Transform3D &p_to);
 	Transform3D get_orbit_transform(const Vector3 &p_from_pivot,

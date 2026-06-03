@@ -64,7 +64,7 @@ inline double _dequantize_vel(int v) {
 
 } // namespace
 
-PackedByteArray XrGridEntityPacket::encode(
+PackedByteArray XRGridEntityPacket::encode(
 		int64_t p_global_id,
 		const Vector3 &p_pos,
 		const Vector3 &p_vel,
@@ -96,7 +96,7 @@ PackedByteArray XrGridEntityPacket::encode(
 	const uint32_t p1 = uint32_t(p_sub_index & 0xFFFF) << 16;
 	_put_u32_le(w + 48, p1);
 	// Rotation pack — encode_rotation_i16 returns [twist_x, swing_y, swing_z].
-	const PackedInt32Array rot = XrGridSwingTwistCodec::encode_rotation_i16(p_quat);
+	const PackedInt32Array rot = XRGridSwingTwistCodec::encode_rotation_i16(p_quat);
 	const int32_t twist_x = rot.size() >= 3 ? rot[0] : 0;
 	const int32_t swing_y = rot.size() >= 3 ? rot[1] : 0;
 	const int32_t swing_z = rot.size() >= 3 ? rot[2] : 0;
@@ -107,7 +107,7 @@ PackedByteArray XrGridEntityPacket::encode(
 	return out;
 }
 
-Dictionary XrGridEntityPacket::decode(const PackedByteArray &p_data) {
+Dictionary XRGridEntityPacket::decode(const PackedByteArray &p_data) {
 	Dictionary d;
 	if (p_data.size() < PACKET_SIZE) {
 		return d;
@@ -133,7 +133,7 @@ Dictionary XrGridEntityPacket::decode(const PackedByteArray &p_data) {
 	const int swing_y = int(_get_i16_le(r + 52));
 	const int swing_z = int(_get_i16_le(r + 54));
 	const int twist_x = int(_get_i16_le(r + 56));
-	const Quaternion rotation = XrGridSwingTwistCodec::decode_rotation_i16(twist_x, swing_y, swing_z);
+	const Quaternion rotation = XRGridSwingTwistCodec::decode_rotation_i16(twist_x, swing_y, swing_z);
 
 	d["global_id"] = int64_t(global_id);
 	d["position"] = pos;
@@ -147,14 +147,14 @@ Dictionary XrGridEntityPacket::decode(const PackedByteArray &p_data) {
 	return d;
 }
 
-void XrGridEntityPacket::_bind_methods() {
-	ClassDB::bind_static_method("XrGridEntityPacket",
+void XRGridEntityPacket::_bind_methods() {
+	ClassDB::bind_static_method("XRGridEntityPacket",
 			D_METHOD("encode", "global_id", "pos", "vel", "quat",
 					"entity_class", "owner_id", "hlc_frame", "hlc_counter", "sub_index"),
-			&XrGridEntityPacket::encode);
-	ClassDB::bind_static_method("XrGridEntityPacket",
+			&XRGridEntityPacket::encode);
+	ClassDB::bind_static_method("XRGridEntityPacket",
 			D_METHOD("decode", "data"),
-			&XrGridEntityPacket::decode);
+			&XRGridEntityPacket::decode);
 
 	BIND_CONSTANT(PACKET_SIZE);
 	BIND_CONSTANT(PLAYER_ENTITY_BASE);

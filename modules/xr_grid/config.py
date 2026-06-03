@@ -9,36 +9,36 @@ def configure(env):
 def get_doc_classes():
     return [
         # Stroke transport
-        "XrGridStrokeChannel",
+        "XRGridStrokeChannel",
         # Utilities
-        "XrGridBoolTimer",
-        "XrGridSwingTwistCodec",
-        "XrGridEntityPacket",
-        "XrGridVskVersion",
+        "XRGridBoolTimer",
+        "XRGridSwingTwistCodec",
+        "XRGridEntityPacket",
+        "XRGridVskVersion",
         # Fabric networking
-        "XrGridFabricManager",
-        "XrGridFabricTransformSync",
-        "XrGridOrientationOrb",
-        "XrGridRemotePlayer",
-        "XrGridRemotePlayerManager",
-        "XrGridZoneServer",
-        "XrGridZoneSceneTree",
+        "XRGridFabricManager",
+        "XRGridFabricTransformSync",
+        "XRGridOrientationOrb",
+        "XRGridRemotePlayer",
+        "XRGridRemotePlayerManager",
+        "XRGridZoneServer",
+        "XRGridZoneSceneTree",
         # VR input
-        "XrGridWorldGrab",
-        "XrGridXROrigin",
-        "XrGridHand",
-        "XrGridXrPinch",
-        "XrGridFlatscreenController",
+        "XRGridWorldGrab",
+        "XRGridXROrigin",
+        "XRGridHand",
+        "XRGridXrPinch",
+        "XRGridFlatscreenController",
         # Rendering
-        "XrGridSimpleSketch",
-        "XrGridSketchTool",
-        "XrGridStrokes",
-        "XrGridFollowTest",
-        "XrGridBaseProceduralGrid3D",
-        "XrGridProceduralGrid3D",
-        "XrGridGPUTrail3D",
+        "XRGridSimpleSketch",
+        "XRGridSketchTool",
+        "XRGridStrokes",
+        "XRGridFollowTest",
+        "XRGridBaseProceduralGrid3D",
+        "XRGridProceduralGrid3D",
+        "XRGridGPUTrail3D",
         # Avatar
-        "XrGridCapsulePersona",
+        "XRGridCapsulePersona",
     ]
 
 

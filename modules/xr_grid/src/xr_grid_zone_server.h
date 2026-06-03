@@ -16,8 +16,8 @@
 #include "scene/main/multiplayer_peer.h"
 #include "scene/main/node.h"
 
-class XrGridZoneServer : public Node {
-	GDCLASS(XrGridZoneServer, Node);
+class XRGridZoneServer : public Node {
+	GDCLASS(XRGridZoneServer, Node);
 
 	Ref<MultiplayerPeer> server_peer;
 	bool running = false;
@@ -28,7 +28,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XrGridZoneServer() = default;
+	XRGridZoneServer() = default;
 
 	void start(const Ref<MultiplayerPeer> &p_server_peer);
 	void stop();

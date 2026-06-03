@@ -3,7 +3,7 @@
 /**************************************************************************/
 /* Native port of                                                          */
 /* xr-grid/addons/procedural_3d_grid/core/simple_sketcher/sketch_tool.gd.  */
-/* Drives XrGridSimpleSketch from a Node3D's global transform.             */
+/* Drives XRGridSimpleSketch from a Node3D's global transform.             */
 
 #pragma once
 
@@ -11,15 +11,15 @@
 
 #include "scene/3d/node_3d.h"
 
-class XrGridSketchTool : public Node3D {
-	GDCLASS(XrGridSketchTool, Node3D);
+class XRGridSketchTool : public Node3D {
+	GDCLASS(XRGridSketchTool, Node3D);
 
 	NodePath canvas_path;
 	Node3D *canvas = nullptr;
 	bool active = false;
 	double pressure = 0.0;
 	Color color = Color(0, 0, 0);
-	Ref<XrGridSimpleSketch> simple_sketch;
+	Ref<XRGridSimpleSketch> simple_sketch;
 	bool prev_active = false;
 
 protected:
@@ -27,7 +27,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XrGridSketchTool();
+	XRGridSketchTool();
 
 	void set_canvas_path(const NodePath &p_path) { canvas_path = p_path; }
 	NodePath get_canvas_path() const { return canvas_path; }

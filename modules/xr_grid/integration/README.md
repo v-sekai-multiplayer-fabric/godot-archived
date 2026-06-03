@@ -9,10 +9,10 @@
 
 | Old GDScript shim | Native replacement |
 |---|---|
-| `cassie_sketch_tool.gd` (CassieSketcher pump) | Instantiate `CassieSketcher` directly under your XR controller's node. The native `XrGridHand` C++ class also resolves its sketch tool via `sketch_tool_path` and drives `set_active` / `set_pressure` from the trigger. |
-| `cassie_stroke_relay.gd` (autoload owning sketcher + fabric dispatch) | `XrGridFabricManager` owns the peer (`set_peer` or `connect_to_zone` for the http3 `WebTransportPeer` path) and emits `entity_received` for 100-byte packets. Connect that signal to `CassieSketcher.apply_remote_samples` directly, or via `XrGridStrokeChannel` for the dedicated reliable channel. |
+| `cassie_sketch_tool.gd` (CassieSketcher pump) | Instantiate `CassieSketcher` directly under your XR controller's node. The native `XRGridHand` C++ class also resolves its sketch tool via `sketch_tool_path` and drives `set_active` / `set_pressure` from the trigger. |
+| `cassie_stroke_relay.gd` (autoload owning sketcher + fabric dispatch) | `XRGridFabricManager` owns the peer (`set_peer` or `connect_to_zone` for the http3 `WebTransportPeer` path) and emits `entity_received` for 100-byte packets. Connect that signal to `CassieSketcher.apply_remote_samples` directly, or via `XRGridStrokeChannel` for the dedicated reliable channel. |
 | `cassie_patch_canvas.gd` (patch-add → mesh aggregation) | Still useful as scene glue — there's no native canvas-aggregation class. Connect the `patch_added` / `patch_removed` signals from `CassieSketcher` to whatever MeshInstance3D you want to render the union into. The kept-here file shows the pattern. |
-| `main_with_cassie.tscn` (overlay that swaps SketchTool scripts) | The native `XrGridSketchTool` Node3D drops directly into a scene without script swapping. Add `CassieSketcher` as a sibling and wire the signals. |
+| `main_with_cassie.tscn` (overlay that swaps SketchTool scripts) | The native `XRGridSketchTool` Node3D drops directly into a scene without script swapping. Add `CassieSketcher` as a sibling and wire the signals. |
 
 ## Determinism contract (unchanged)
 
@@ -38,7 +38,7 @@ Minimum native-only wiring for two-peer drawing:
 
 ```gdscript
 # Run-once setup. No autoload needed.
-var fm := XrGridFabricManager.new()
+var fm := XRGridFabricManager.new()
 fm.name = "FabricManager"
 add_child(fm)
 
@@ -82,13 +82,13 @@ Run with:
 bin/godot.<plat>.editor.<arch>.console --headless --test \
     --test-case="*BeautifyDeterminism*"
 bin/godot.<plat>.editor.<arch>.console --headless --test \
-    --test-case="*XrGrid*"
+    --test-case="*XRGrid*"
 ```
 
 ## Out of scope
 
 - Quest 3 ARM bit-determinism (x64 desktop first).
 - Voice chat, undo/redo, brush picker, persistence.
-- Persona is `XrGridCapsulePersona` (CapsuleMesh, settable color +
+- Persona is `XRGridCapsulePersona` (CapsuleMesh, settable color +
   height + radius). The upstream Sophia GLB is not vendored — drop a
   capsule into the scene anywhere the upstream referenced `sophia`.

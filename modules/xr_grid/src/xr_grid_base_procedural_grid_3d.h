@@ -9,8 +9,8 @@
 
 #include "scene/3d/multimesh_instance_3d.h"
 
-class XrGridBaseProceduralGrid3D : public MultiMeshInstance3D {
-	GDCLASS(XrGridBaseProceduralGrid3D, MultiMeshInstance3D);
+class XRGridBaseProceduralGrid3D : public MultiMeshInstance3D {
+	GDCLASS(XRGridBaseProceduralGrid3D, MultiMeshInstance3D);
 
 	int points_per_dimension = 6;
 	int n_vertex_circle = 32;
@@ -22,7 +22,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XrGridBaseProceduralGrid3D() = default;
+	XRGridBaseProceduralGrid3D() = default;
 
 	void set_points_per_dimension(int p_v);
 	int get_points_per_dimension() const { return points_per_dimension; }

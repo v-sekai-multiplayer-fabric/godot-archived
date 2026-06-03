@@ -14,8 +14,8 @@
 #include "scene/3d/node_3d.h"
 #include "scene/3d/xr/xr_nodes.h"
 
-class XrGridXrPinch : public Node3D {
-	GDCLASS(XrGridXrPinch, Node3D);
+class XRGridXrPinch : public Node3D {
+	GDCLASS(XRGridXrPinch, Node3D);
 
 public:
 	enum Mode {
@@ -36,7 +36,7 @@ private:
 	double prev_hand_left_grab = 0.0;
 	double prev_hand_right_grab = 0.0;
 
-	Ref<XrGridWorldGrab> world_grab;
+	Ref<XRGridWorldGrab> world_grab;
 
 	Vector3 from_pivot;
 	Vector3 to_pivot;
@@ -48,10 +48,10 @@ private:
 	static constexpr double MAX_PINCH_TIME = 0.2;
 	Mode state = MODE_NONE;
 
-	Ref<XrGridBoolTimer> left_hand_just_grabbed;
-	Ref<XrGridBoolTimer> right_hand_just_grabbed;
-	Ref<XrGridBoolTimer> left_hand_just_ungrabbed;
-	Ref<XrGridBoolTimer> right_hand_just_ungrabbed;
+	Ref<XRGridBoolTimer> left_hand_just_grabbed;
+	Ref<XRGridBoolTimer> right_hand_just_grabbed;
+	Ref<XRGridBoolTimer> left_hand_just_ungrabbed;
+	Ref<XRGridBoolTimer> right_hand_just_ungrabbed;
 
 	Vector3 linear_velocity;
 	Vector3 angular_velocity;
@@ -70,8 +70,8 @@ private:
 	void _store_velocity(const Transform3D &p_prev, const Transform3D &p_cur, double p_dt);
 	bool _both_hands_just_grabbed() const;
 	void _update_hand_grab_status(bool p_hand_grab, double p_prev_hand_grab,
-			const Ref<XrGridBoolTimer> &p_just_grabbed,
-			const Ref<XrGridBoolTimer> &p_just_ungrabbed);
+			const Ref<XRGridBoolTimer> &p_just_grabbed,
+			const Ref<XRGridBoolTimer> &p_just_ungrabbed);
 	void _set_pinch_pivot_and_transform(const Vector3 &p_prev_l,
 			const Vector3 &p_prev_r, const Vector3 &p_cur_l, const Vector3 &p_cur_r);
 	void _set_orbit_pivot_and_transform(const Vector3 &p_prev_l,
@@ -82,7 +82,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XrGridXrPinch();
+	XRGridXrPinch();
 
 	void set_hand_left_path(const NodePath &p_path) { hand_left_path = p_path; }
 	NodePath get_hand_left_path() const { return hand_left_path; }
@@ -96,4 +96,4 @@ public:
 	double get_angular_dampening() const { return angular_dampening; }
 };
 
-VARIANT_ENUM_CAST(XrGridXrPinch::Mode);
+VARIANT_ENUM_CAST(XRGridXrPinch::Mode);

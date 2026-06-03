@@ -10,12 +10,12 @@
 #include "core/math/math_funcs.h"
 #include "core/object/class_db.h"
 
-Color XrGridRemotePlayer::_color_from_id(int64_t p_pid) {
+Color XRGridRemotePlayer::_color_from_id(int64_t p_pid) {
 	const double hue = Math::fmod(double(p_pid) * 0.618033988749895, 1.0);
 	return Color::from_ok_hsl(real_t(hue), 0.8f, 0.7f);
 }
 
-void XrGridRemotePlayer::_build() {
+void XRGridRemotePlayer::_build() {
 	if (built) {
 		return;
 	}
@@ -27,12 +27,12 @@ void XrGridRemotePlayer::_build() {
 		part->set_name(part_names[i]);
 		add_child(part);
 
-		XrGridOrientationOrb *orb = memnew(XrGridOrientationOrb);
+		XRGridOrientationOrb *orb = memnew(XRGridOrientationOrb);
 		orb->setup(i > 0 ? color : color.darkened(0.3f));
 		part->add_child(orb);
 		orbs.push_back(orb);
 
-		XrGridFabricTransformSync *sync = memnew(XrGridFabricTransformSync);
+		XRGridFabricTransformSync *sync = memnew(XRGridFabricTransformSync);
 		sync->set_is_local(false);
 		sync->set_sub_index(i);
 		sync->set_entity_class(1);
@@ -41,7 +41,7 @@ void XrGridRemotePlayer::_build() {
 	}
 }
 
-void XrGridRemotePlayer::apply_packet(const Dictionary &p_decoded) {
+void XRGridRemotePlayer::apply_packet(const Dictionary &p_decoded) {
 	const int si = int(p_decoded.get("sub_index", 0));
 	if (si < 0 || si >= int(syncs.size())) {
 		return;
@@ -51,19 +51,19 @@ void XrGridRemotePlayer::apply_packet(const Dictionary &p_decoded) {
 	orbs[si]->update_from_basis(Basis(rot));
 }
 
-void XrGridRemotePlayer::_notification(int p_what) {
+void XRGridRemotePlayer::_notification(int p_what) {
 	if (p_what == NOTIFICATION_READY && !built) {
 		_build();
 	}
 }
 
-void XrGridRemotePlayer::_bind_methods() {
+void XRGridRemotePlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_remote_player_id", "v"),
-			&XrGridRemotePlayer::set_remote_player_id);
+			&XRGridRemotePlayer::set_remote_player_id);
 	ClassDB::bind_method(D_METHOD("get_remote_player_id"),
-			&XrGridRemotePlayer::get_remote_player_id);
+			&XRGridRemotePlayer::get_remote_player_id);
 	ClassDB::bind_method(D_METHOD("apply_packet", "decoded"),
-			&XrGridRemotePlayer::apply_packet);
+			&XRGridRemotePlayer::apply_packet);
 
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "remote_player_id"),
 			"set_remote_player_id", "get_remote_player_id");

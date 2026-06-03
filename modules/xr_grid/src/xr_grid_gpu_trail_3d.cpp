@@ -165,7 +165,7 @@ void fragment(){
 
 } // namespace
 
-void XrGridGPUTrail3D::_refresh_flags() {
+void XRGridGPUTrail3D::_refresh_flags() {
 	flags = FLAG_NONE;
 	if (vertical_texture) {
 		flags |= FLAG_VERTICAL_TEXTURE;
@@ -188,7 +188,7 @@ void XrGridGPUTrail3D::_refresh_flags() {
 	_refresh_draw_pass_param("flags", flags);
 }
 
-void XrGridGPUTrail3D::_refresh_draw_pass_param(const String &p_name, const Variant &p_value) {
+void XRGridGPUTrail3D::_refresh_draw_pass_param(const String &p_name, const Variant &p_value) {
 	Ref<Mesh> dp = get_draw_pass_mesh(0);
 	if (dp.is_null()) {
 		return;
@@ -203,36 +203,36 @@ void XrGridGPUTrail3D::_refresh_draw_pass_param(const String &p_name, const Vari
 	}
 }
 
-void XrGridGPUTrail3D::set_trail_length(int p_v) {
+void XRGridGPUTrail3D::set_trail_length(int p_v) {
 	length = MAX(1, p_v);
 	set_amount(length);
 	set_lifetime(double(length));
 	restart();
 }
 
-void XrGridGPUTrail3D::set_texture(const Ref<Texture2D> &p_t) {
+void XRGridGPUTrail3D::set_texture(const Ref<Texture2D> &p_t) {
 	texture = p_t;
 	_refresh_draw_pass_param("tex", texture);
 }
 
-void XrGridGPUTrail3D::set_color_ramp(const Ref<GradientTexture1D> &p_t) {
+void XRGridGPUTrail3D::set_color_ramp(const Ref<GradientTexture1D> &p_t) {
 	color_ramp = p_t;
 	_refresh_draw_pass_param("color_ramp", color_ramp);
 }
 
-void XrGridGPUTrail3D::set_curve(const Ref<CurveTexture> &p_t) {
+void XRGridGPUTrail3D::set_curve(const Ref<CurveTexture> &p_t) {
 	curve = p_t;
 	_refresh_draw_pass_param("curve", curve);
 }
 
-void XrGridGPUTrail3D::set_vertical_texture(bool p_v) { vertical_texture = p_v; _refresh_flags(); }
-void XrGridGPUTrail3D::set_use_red_as_alpha(bool p_v) { use_red_as_alpha = p_v; _refresh_flags(); }
-void XrGridGPUTrail3D::set_billboard(bool p_v) { billboard = p_v; _refresh_flags(); }
-void XrGridGPUTrail3D::set_dewiggle(bool p_v) { dewiggle = p_v; _refresh_flags(); }
-void XrGridGPUTrail3D::set_clip_overlaps(bool p_v) { clip_overlaps = p_v; _refresh_flags(); }
-void XrGridGPUTrail3D::set_snap_to_transform(bool p_v) { snap_to_transform = p_v; _refresh_flags(); }
+void XRGridGPUTrail3D::set_vertical_texture(bool p_v) { vertical_texture = p_v; _refresh_flags(); }
+void XRGridGPUTrail3D::set_use_red_as_alpha(bool p_v) { use_red_as_alpha = p_v; _refresh_flags(); }
+void XRGridGPUTrail3D::set_billboard(bool p_v) { billboard = p_v; _refresh_flags(); }
+void XRGridGPUTrail3D::set_dewiggle(bool p_v) { dewiggle = p_v; _refresh_flags(); }
+void XRGridGPUTrail3D::set_clip_overlaps(bool p_v) { clip_overlaps = p_v; _refresh_flags(); }
+void XRGridGPUTrail3D::set_snap_to_transform(bool p_v) { snap_to_transform = p_v; _refresh_flags(); }
 
-void XrGridGPUTrail3D::_notification(int p_what) {
+void XRGridGPUTrail3D::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY: {
 			set_amount(length);
@@ -295,27 +295,27 @@ void XrGridGPUTrail3D::_notification(int p_what) {
 	}
 }
 
-void XrGridGPUTrail3D::_bind_methods() {
-	ClassDB::bind_method(D_METHOD("set_trail_length", "v"), &XrGridGPUTrail3D::set_trail_length);
-	ClassDB::bind_method(D_METHOD("get_trail_length"), &XrGridGPUTrail3D::get_trail_length);
-	ClassDB::bind_method(D_METHOD("set_texture", "t"), &XrGridGPUTrail3D::set_texture);
-	ClassDB::bind_method(D_METHOD("get_texture"), &XrGridGPUTrail3D::get_texture);
-	ClassDB::bind_method(D_METHOD("set_color_ramp", "t"), &XrGridGPUTrail3D::set_color_ramp);
-	ClassDB::bind_method(D_METHOD("get_color_ramp"), &XrGridGPUTrail3D::get_color_ramp);
-	ClassDB::bind_method(D_METHOD("set_curve", "t"), &XrGridGPUTrail3D::set_curve);
-	ClassDB::bind_method(D_METHOD("get_curve"), &XrGridGPUTrail3D::get_curve);
-	ClassDB::bind_method(D_METHOD("set_vertical_texture", "v"), &XrGridGPUTrail3D::set_vertical_texture);
-	ClassDB::bind_method(D_METHOD("get_vertical_texture"), &XrGridGPUTrail3D::get_vertical_texture);
-	ClassDB::bind_method(D_METHOD("set_use_red_as_alpha", "v"), &XrGridGPUTrail3D::set_use_red_as_alpha);
-	ClassDB::bind_method(D_METHOD("get_use_red_as_alpha"), &XrGridGPUTrail3D::get_use_red_as_alpha);
-	ClassDB::bind_method(D_METHOD("set_billboard", "v"), &XrGridGPUTrail3D::set_billboard);
-	ClassDB::bind_method(D_METHOD("get_billboard"), &XrGridGPUTrail3D::get_billboard);
-	ClassDB::bind_method(D_METHOD("set_dewiggle", "v"), &XrGridGPUTrail3D::set_dewiggle);
-	ClassDB::bind_method(D_METHOD("get_dewiggle"), &XrGridGPUTrail3D::get_dewiggle);
-	ClassDB::bind_method(D_METHOD("set_clip_overlaps", "v"), &XrGridGPUTrail3D::set_clip_overlaps);
-	ClassDB::bind_method(D_METHOD("get_clip_overlaps"), &XrGridGPUTrail3D::get_clip_overlaps);
-	ClassDB::bind_method(D_METHOD("set_snap_to_transform", "v"), &XrGridGPUTrail3D::set_snap_to_transform);
-	ClassDB::bind_method(D_METHOD("get_snap_to_transform"), &XrGridGPUTrail3D::get_snap_to_transform);
+void XRGridGPUTrail3D::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_trail_length", "v"), &XRGridGPUTrail3D::set_trail_length);
+	ClassDB::bind_method(D_METHOD("get_trail_length"), &XRGridGPUTrail3D::get_trail_length);
+	ClassDB::bind_method(D_METHOD("set_texture", "t"), &XRGridGPUTrail3D::set_texture);
+	ClassDB::bind_method(D_METHOD("get_texture"), &XRGridGPUTrail3D::get_texture);
+	ClassDB::bind_method(D_METHOD("set_color_ramp", "t"), &XRGridGPUTrail3D::set_color_ramp);
+	ClassDB::bind_method(D_METHOD("get_color_ramp"), &XRGridGPUTrail3D::get_color_ramp);
+	ClassDB::bind_method(D_METHOD("set_curve", "t"), &XRGridGPUTrail3D::set_curve);
+	ClassDB::bind_method(D_METHOD("get_curve"), &XRGridGPUTrail3D::get_curve);
+	ClassDB::bind_method(D_METHOD("set_vertical_texture", "v"), &XRGridGPUTrail3D::set_vertical_texture);
+	ClassDB::bind_method(D_METHOD("get_vertical_texture"), &XRGridGPUTrail3D::get_vertical_texture);
+	ClassDB::bind_method(D_METHOD("set_use_red_as_alpha", "v"), &XRGridGPUTrail3D::set_use_red_as_alpha);
+	ClassDB::bind_method(D_METHOD("get_use_red_as_alpha"), &XRGridGPUTrail3D::get_use_red_as_alpha);
+	ClassDB::bind_method(D_METHOD("set_billboard", "v"), &XRGridGPUTrail3D::set_billboard);
+	ClassDB::bind_method(D_METHOD("get_billboard"), &XRGridGPUTrail3D::get_billboard);
+	ClassDB::bind_method(D_METHOD("set_dewiggle", "v"), &XRGridGPUTrail3D::set_dewiggle);
+	ClassDB::bind_method(D_METHOD("get_dewiggle"), &XRGridGPUTrail3D::get_dewiggle);
+	ClassDB::bind_method(D_METHOD("set_clip_overlaps", "v"), &XRGridGPUTrail3D::set_clip_overlaps);
+	ClassDB::bind_method(D_METHOD("get_clip_overlaps"), &XRGridGPUTrail3D::get_clip_overlaps);
+	ClassDB::bind_method(D_METHOD("set_snap_to_transform", "v"), &XRGridGPUTrail3D::set_snap_to_transform);
+	ClassDB::bind_method(D_METHOD("get_snap_to_transform"), &XRGridGPUTrail3D::get_snap_to_transform);
 
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "trail_length"),
 			"set_trail_length", "get_trail_length");
@@ -341,7 +341,7 @@ void XrGridGPUTrail3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "snap_to_transform"),
 			"set_snap_to_transform", "get_snap_to_transform");
 
-	ClassDB::bind_method(D_METHOD("get_flags"), &XrGridGPUTrail3D::get_flags);
+	ClassDB::bind_method(D_METHOD("get_flags"), &XRGridGPUTrail3D::get_flags);
 
 	BIND_BITFIELD_FLAG(FLAG_VERTICAL_TEXTURE);
 	BIND_BITFIELD_FLAG(FLAG_USE_RED_AS_ALPHA);

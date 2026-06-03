@@ -6,11 +6,11 @@
 
 #include "core/object/class_db.h"
 
-XrGridFollowTest::XrGridFollowTest() {
+XRGridFollowTest::XRGridFollowTest() {
 	world_grab.instantiate();
 }
 
-void XrGridFollowTest::_notification(int p_what) {
+void XRGridFollowTest::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY:
 			set_as_top_level(true);
@@ -34,5 +34,5 @@ void XrGridFollowTest::_notification(int p_what) {
 	}
 }
 
-void XrGridFollowTest::_bind_methods() {
+void XRGridFollowTest::_bind_methods() {
 }

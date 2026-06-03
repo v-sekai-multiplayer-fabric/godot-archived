@@ -8,7 +8,7 @@
 #include "scene/resources/3d/primitive_meshes.h"
 #include "scene/resources/material.h"
 
-void XrGridOrientationOrb::setup(const Color &p_player_color) {
+void XRGridOrientationOrb::setup(const Color &p_player_color) {
 	player_color = p_player_color;
 	if (!initialized) {
 		_build();
@@ -31,7 +31,7 @@ void XrGridOrientationOrb::setup(const Color &p_player_color) {
 	}
 }
 
-void XrGridOrientationOrb::_build() {
+void XRGridOrientationOrb::_build() {
 	if (initialized) {
 		return;
 	}
@@ -84,7 +84,7 @@ void XrGridOrientationOrb::_build() {
 	add_child(lines);
 }
 
-void XrGridOrientationOrb::update_from_basis(const Basis &p_basis) {
+void XRGridOrientationOrb::update_from_basis(const Basis &p_basis) {
 	if (spheres.size() < 7) {
 		return;
 	}
@@ -108,15 +108,15 @@ void XrGridOrientationOrb::update_from_basis(const Basis &p_basis) {
 	}
 }
 
-void XrGridOrientationOrb::_notification(int p_what) {
+void XRGridOrientationOrb::_notification(int p_what) {
 	if (p_what == NOTIFICATION_READY && !initialized) {
 		_build();
 	}
 }
 
-void XrGridOrientationOrb::_bind_methods() {
+void XRGridOrientationOrb::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("setup", "player_color"),
-			&XrGridOrientationOrb::setup);
+			&XRGridOrientationOrb::setup);
 	ClassDB::bind_method(D_METHOD("update_from_basis", "basis"),
-			&XrGridOrientationOrb::update_from_basis);
+			&XRGridOrientationOrb::update_from_basis);
 }

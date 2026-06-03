@@ -3,15 +3,15 @@
 /**************************************************************************/
 /* Native port of xr-grid/addons/procedural_3d_grid/core/xr_origin.gd.     */
 /* Node3D that initializes OpenXR + the active viewport's `use_xr` and     */
-/* optionally calls connect_to_zone on a discovered XrGridFabricManager.   */
+/* optionally calls connect_to_zone on a discovered XRGridFabricManager.   */
 
 #pragma once
 
 #include "scene/3d/node_3d.h"
 #include "servers/xr/xr_interface.h"
 
-class XrGridXROrigin : public Node3D {
-	GDCLASS(XrGridXROrigin, Node3D);
+class XRGridXROrigin : public Node3D {
+	GDCLASS(XRGridXROrigin, Node3D);
 
 	Ref<XRInterface> interface;
 	bool vr_supported = false;
@@ -24,7 +24,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XrGridXROrigin() = default;
+	XRGridXROrigin() = default;
 
 	void set_fabric_address(const String &p_address) { fabric_address = p_address; }
 	String get_fabric_address() const { return fabric_address; }

@@ -8,7 +8,7 @@
 #include "core/object/class_db.h"
 #include "scene/resources/material.h"
 
-void XrGridProceduralGrid3D::_notification(int p_what) {
+void XRGridProceduralGrid3D::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY:
 			grid1 = Object::cast_to<Node3D>(get_node_or_null(grid1_path));
@@ -67,27 +67,27 @@ void XrGridProceduralGrid3D::_notification(int p_what) {
 	}
 }
 
-void XrGridProceduralGrid3D::_bind_methods() {
+void XRGridProceduralGrid3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_level_color", "t"),
-			&XrGridProceduralGrid3D::set_level_color);
+			&XRGridProceduralGrid3D::set_level_color);
 	ClassDB::bind_method(D_METHOD("get_level_color"),
-			&XrGridProceduralGrid3D::get_level_color);
+			&XRGridProceduralGrid3D::get_level_color);
 	ClassDB::bind_method(D_METHOD("set_distance_between_points", "v"),
-			&XrGridProceduralGrid3D::set_distance_between_points);
+			&XRGridProceduralGrid3D::set_distance_between_points);
 	ClassDB::bind_method(D_METHOD("get_distance_between_points"),
-			&XrGridProceduralGrid3D::get_distance_between_points);
+			&XRGridProceduralGrid3D::get_distance_between_points);
 	ClassDB::bind_method(D_METHOD("set_focus_node_path", "p"),
-			&XrGridProceduralGrid3D::set_focus_node_path);
+			&XRGridProceduralGrid3D::set_focus_node_path);
 	ClassDB::bind_method(D_METHOD("get_focus_node_path"),
-			&XrGridProceduralGrid3D::get_focus_node_path);
+			&XRGridProceduralGrid3D::get_focus_node_path);
 	ClassDB::bind_method(D_METHOD("set_grid1_path", "p"),
-			&XrGridProceduralGrid3D::set_grid1_path);
+			&XRGridProceduralGrid3D::set_grid1_path);
 	ClassDB::bind_method(D_METHOD("get_grid1_path"),
-			&XrGridProceduralGrid3D::get_grid1_path);
+			&XRGridProceduralGrid3D::get_grid1_path);
 	ClassDB::bind_method(D_METHOD("set_grid2_path", "p"),
-			&XrGridProceduralGrid3D::set_grid2_path);
+			&XRGridProceduralGrid3D::set_grid2_path);
 	ClassDB::bind_method(D_METHOD("get_grid2_path"),
-			&XrGridProceduralGrid3D::get_grid2_path);
+			&XRGridProceduralGrid3D::get_grid2_path);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "level_color",
 						 PROPERTY_HINT_RESOURCE_TYPE, "GradientTexture1D"),

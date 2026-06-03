@@ -10,7 +10,7 @@
 #include "core/os/time.h"
 #include "core/variant/variant.h"
 
-void XrGridZoneSceneTree::_parse_cmdline() {
+void XRGridZoneSceneTree::_parse_cmdline() {
 	const List<String> args = OS::get_singleton()->get_cmdline_args();
 	for (const String &arg : args) {
 		if (arg.begins_with("--zone-port=")) {
@@ -23,20 +23,20 @@ void XrGridZoneSceneTree::_parse_cmdline() {
 	}
 }
 
-bool XrGridZoneSceneTree::_try_start_server() {
+bool XRGridZoneSceneTree::_try_start_server() {
 	// Resolve WebTransportPeer + Crypto via ClassDB so the engine fork
 	// without modules/http3 still links — the failure is surfaced at
 	// boot time rather than at compile time.
 	Object *peer_obj = ClassDB::instantiate("WebTransportPeer");
 	if (peer_obj == nullptr) {
-		print_error("XrGridZoneSceneTree: WebTransportPeer is not "
+		print_error("XRGridZoneSceneTree: WebTransportPeer is not "
 					"registered. Build with modules/http3 enabled.");
 		return false;
 	}
 	MultiplayerPeer *peer = Object::cast_to<MultiplayerPeer>(peer_obj);
 	if (peer == nullptr) {
 		memdelete(peer_obj);
-		print_error("XrGridZoneSceneTree: WebTransportPeer is "
+		print_error("XRGridZoneSceneTree: WebTransportPeer is "
 					"registered but is not a MultiplayerPeer subclass.");
 		return false;
 	}
@@ -46,7 +46,7 @@ bool XrGridZoneSceneTree::_try_start_server() {
 	// Build a self-signed cert + key via Crypto, mirroring zone_server.gd.
 	Object *crypto_obj = ClassDB::instantiate("Crypto");
 	if (crypto_obj == nullptr) {
-		print_error("XrGridZoneSceneTree: Crypto is not registered "
+		print_error("XRGridZoneSceneTree: Crypto is not registered "
 					"(modules/mbedtls or equivalent is needed).");
 		return false;
 	}
@@ -86,16 +86,16 @@ bool XrGridZoneSceneTree::_try_start_server() {
 	const int err_code = int(err);
 	memdelete(crypto_obj);
 	if (err_code != OK) {
-		print_error(vformat("XrGridZoneSceneTree: create_server failed on port %d (err=%d).",
+		print_error(vformat("XRGridZoneSceneTree: create_server failed on port %d (err=%d).",
 				zone_port, err_code));
 		return false;
 	}
 	server_peer = peer_ref;
-	print_line(vformat("XrGridZoneSceneTree: WebTransport listening on port %d/wt", zone_port));
+	print_line(vformat("XRGridZoneSceneTree: WebTransport listening on port %d/wt", zone_port));
 	return true;
 }
 
-void XrGridZoneSceneTree::initialize() {
+void XRGridZoneSceneTree::initialize() {
 	SceneTree::initialize();
 	_parse_cmdline();
 	started = _try_start_server();
@@ -104,7 +104,7 @@ void XrGridZoneSceneTree::initialize() {
 	}
 }
 
-bool XrGridZoneSceneTree::process(double p_time) {
+bool XRGridZoneSceneTree::process(double p_time) {
 	if (aborted) {
 		// Returning true asks the main loop to exit. Honors the
 		// "boot fails fast" rule when the server couldn't start.
@@ -137,18 +137,18 @@ bool XrGridZoneSceneTree::process(double p_time) {
 	return false;
 }
 
-void XrGridZoneSceneTree::finalize() {
+void XRGridZoneSceneTree::finalize() {
 	if (server_peer.is_valid()) {
 		server_peer.unref();
 	}
 	SceneTree::finalize();
 }
 
-void XrGridZoneSceneTree::_bind_methods() {
+void XRGridZoneSceneTree::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_zone_port"),
-			&XrGridZoneSceneTree::get_zone_port);
+			&XRGridZoneSceneTree::get_zone_port);
 	ClassDB::bind_method(D_METHOD("get_relay_count"),
-			&XrGridZoneSceneTree::get_relay_count);
+			&XRGridZoneSceneTree::get_relay_count);
 	ClassDB::bind_method(D_METHOD("is_running"),
-			&XrGridZoneSceneTree::is_running);
+			&XRGridZoneSceneTree::is_running);
 }

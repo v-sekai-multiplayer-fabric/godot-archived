@@ -9,18 +9,18 @@
 
 #include "core/object/class_db.h"
 
-XrGridFabricManager *XrGridFabricTransformSync::_resolve_manager() const {
+XRGridFabricManager *XRGridFabricTransformSync::_resolve_manager() const {
 	if (!fabric_manager_path.is_empty()) {
 		Node *n = get_node_or_null(fabric_manager_path);
 		if (n) {
-			return Object::cast_to<XrGridFabricManager>(n);
+			return Object::cast_to<XRGridFabricManager>(n);
 		}
 	}
 	Node *autoload = get_node_or_null(NodePath("/root/FabricManager"));
-	return autoload ? Object::cast_to<XrGridFabricManager>(autoload) : nullptr;
+	return autoload ? Object::cast_to<XRGridFabricManager>(autoload) : nullptr;
 }
 
-void XrGridFabricTransformSync::apply_remote(const Dictionary &p_decoded) {
+void XRGridFabricTransformSync::apply_remote(const Dictionary &p_decoded) {
 	if (target == nullptr) {
 		return;
 	}
@@ -32,21 +32,21 @@ void XrGridFabricTransformSync::apply_remote(const Dictionary &p_decoded) {
 	target->set_global_transform(xform);
 }
 
-void XrGridFabricTransformSync::_notification(int p_what) {
+void XRGridFabricTransformSync::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY: {
 			target = Object::cast_to<Node3D>(get_parent());
 			ERR_FAIL_NULL_MSG(target,
-					"XrGridFabricTransformSync must be a child of Node3D.");
+					"XRGridFabricTransformSync must be a child of Node3D.");
 			set_process(true);
 		} break;
 		case NOTIFICATION_PROCESS: {
 			if (!is_local) {
 				return;
 			}
-			XrGridFabricManager *mgr = _resolve_manager();
+			XRGridFabricManager *mgr = _resolve_manager();
 			if (mgr == nullptr ||
-					mgr->get_state() != XrGridFabricManager::STATE_CONNECTED) {
+					mgr->get_state() != XRGridFabricManager::STATE_CONNECTED) {
 				return;
 			}
 			send_timer += get_process_delta_time();
@@ -56,11 +56,11 @@ void XrGridFabricTransformSync::_notification(int p_what) {
 			}
 			send_timer -= interval;
 			const int64_t pid_safe =
-					mgr->get_local_player_id() % XrGridEntityPacket::MAX_PLAYER_ID;
-			global_id = XrGridEntityPacket::PLAYER_ENTITY_BASE +
+					mgr->get_local_player_id() % XRGridEntityPacket::MAX_PLAYER_ID;
+			global_id = XRGridEntityPacket::PLAYER_ENTITY_BASE +
 					pid_safe * 3 + sub_index;
 			const Transform3D t = target ? target->get_global_transform() : Transform3D();
-			const PackedByteArray pkt = XrGridEntityPacket::encode(
+			const PackedByteArray pkt = XRGridEntityPacket::encode(
 					global_id,
 					t.origin,
 					Vector3(),
@@ -79,29 +79,29 @@ void XrGridFabricTransformSync::_notification(int p_what) {
 	}
 }
 
-void XrGridFabricTransformSync::_bind_methods() {
+void XRGridFabricTransformSync::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_entity_class", "v"),
-			&XrGridFabricTransformSync::set_entity_class);
+			&XRGridFabricTransformSync::set_entity_class);
 	ClassDB::bind_method(D_METHOD("get_entity_class"),
-			&XrGridFabricTransformSync::get_entity_class);
+			&XRGridFabricTransformSync::get_entity_class);
 	ClassDB::bind_method(D_METHOD("set_sub_index", "v"),
-			&XrGridFabricTransformSync::set_sub_index);
+			&XRGridFabricTransformSync::set_sub_index);
 	ClassDB::bind_method(D_METHOD("get_sub_index"),
-			&XrGridFabricTransformSync::get_sub_index);
+			&XRGridFabricTransformSync::get_sub_index);
 	ClassDB::bind_method(D_METHOD("set_send_rate_hz", "v"),
-			&XrGridFabricTransformSync::set_send_rate_hz);
+			&XRGridFabricTransformSync::set_send_rate_hz);
 	ClassDB::bind_method(D_METHOD("get_send_rate_hz"),
-			&XrGridFabricTransformSync::get_send_rate_hz);
+			&XRGridFabricTransformSync::get_send_rate_hz);
 	ClassDB::bind_method(D_METHOD("set_is_local", "v"),
-			&XrGridFabricTransformSync::set_is_local);
+			&XRGridFabricTransformSync::set_is_local);
 	ClassDB::bind_method(D_METHOD("get_is_local"),
-			&XrGridFabricTransformSync::get_is_local);
+			&XRGridFabricTransformSync::get_is_local);
 	ClassDB::bind_method(D_METHOD("set_fabric_manager_path", "p"),
-			&XrGridFabricTransformSync::set_fabric_manager_path);
+			&XRGridFabricTransformSync::set_fabric_manager_path);
 	ClassDB::bind_method(D_METHOD("get_fabric_manager_path"),
-			&XrGridFabricTransformSync::get_fabric_manager_path);
+			&XRGridFabricTransformSync::get_fabric_manager_path);
 	ClassDB::bind_method(D_METHOD("apply_remote", "decoded"),
-			&XrGridFabricTransformSync::apply_remote);
+			&XRGridFabricTransformSync::apply_remote);
 
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "entity_class"),
 			"set_entity_class", "get_entity_class");

@@ -7,11 +7,11 @@
 #include "core/math/math_funcs.h"
 #include "core/object/class_db.h"
 
-XrGridStrokes::XrGridStrokes() {
+XRGridStrokes::XRGridStrokes() {
 	simple_sketch.instantiate();
 }
 
-void XrGridStrokes::_notification(int p_what) {
+void XRGridStrokes::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY: {
 			Ref<ArrayMesh> am = get_mesh();
@@ -65,15 +65,15 @@ void XrGridStrokes::_notification(int p_what) {
 	}
 }
 
-void XrGridStrokes::_bind_methods() {
+void XRGridStrokes::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_hand_left_path", "p"),
-			&XrGridStrokes::set_hand_left_path);
+			&XRGridStrokes::set_hand_left_path);
 	ClassDB::bind_method(D_METHOD("get_hand_left_path"),
-			&XrGridStrokes::get_hand_left_path);
+			&XRGridStrokes::get_hand_left_path);
 	ClassDB::bind_method(D_METHOD("set_hand_right_path", "p"),
-			&XrGridStrokes::set_hand_right_path);
+			&XRGridStrokes::set_hand_right_path);
 	ClassDB::bind_method(D_METHOD("get_hand_right_path"),
-			&XrGridStrokes::get_hand_right_path);
+			&XRGridStrokes::get_hand_right_path);
 
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "hand_left_path"),
 			"set_hand_left_path", "get_hand_left_path");

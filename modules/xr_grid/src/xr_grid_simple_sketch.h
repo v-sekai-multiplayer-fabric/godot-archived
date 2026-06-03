@@ -11,8 +11,8 @@
 #include "core/object/ref_counted.h"
 #include "scene/resources/mesh.h"
 
-class XrGridSimpleSketch : public RefCounted {
-	GDCLASS(XrGridSimpleSketch, RefCounted);
+class XRGridSimpleSketch : public RefCounted {
+	GDCLASS(XRGridSimpleSketch, RefCounted);
 
 	Ref<ArrayMesh> target_mesh;
 	bool is_beginning = false;
@@ -25,7 +25,7 @@ protected:
 	static void _bind_methods();
 
 public:
-	XrGridSimpleSketch() = default;
+	XRGridSimpleSketch() = default;
 
 	void set_target_mesh(const Ref<ArrayMesh> &p_mesh) { target_mesh = p_mesh; }
 	Ref<ArrayMesh> get_target_mesh() const { return target_mesh; }

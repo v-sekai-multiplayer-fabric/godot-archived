@@ -11,8 +11,8 @@
 #include "scene/3d/node_3d.h"
 #include "scene/resources/gradient_texture.h"
 
-class XrGridProceduralGrid3D : public Node3D {
-	GDCLASS(XrGridProceduralGrid3D, Node3D);
+class XRGridProceduralGrid3D : public Node3D {
+	GDCLASS(XRGridProceduralGrid3D, Node3D);
 
 	Ref<GradientTexture1D> level_color;
 	double distance_between_points = 0.5;
@@ -28,7 +28,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XrGridProceduralGrid3D() = default;
+	XRGridProceduralGrid3D() = default;
 
 	void set_level_color(const Ref<GradientTexture1D> &p_t) { level_color = p_t; }
 	Ref<GradientTexture1D> get_level_color() const { return level_color; }

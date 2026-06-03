@@ -5,7 +5,7 @@
 #include "core/variant/typed_array.h"
 #include "scene/main/multiplayer_peer.h"
 
-// XrGridStrokeChannel — engine-native bridge between CassieSketcher
+// XRGridStrokeChannel — engine-native bridge between CassieSketcher
 // (modules/cassie/) and xr-grid's WebTransport-based fabric
 // (modules/xr_grid/project/addons/procedural_3d_grid/core/fabric/).
 //
@@ -31,8 +31,8 @@
 // stroke packets go out the wire as the same bytes every peer
 // receives — stays free of GDScript-side coercion / reordering.
 
-class XrGridStrokeChannel : public RefCounted {
-	GDCLASS(XrGridStrokeChannel, RefCounted);
+class XRGridStrokeChannel : public RefCounted {
+	GDCLASS(XRGridStrokeChannel, RefCounted);
 
 	Ref<MultiplayerPeer> peer;
 	int stroke_channel = 1;
@@ -43,7 +43,7 @@ protected:
 	static void _bind_methods();
 
 public:
-	XrGridStrokeChannel() = default;
+	XRGridStrokeChannel() = default;
 
 	// Same wire magic as CassieStrokePacket. Duplicated rather than
 	// included to keep modules/xr_grid free of a hard dependency on

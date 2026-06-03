@@ -15,7 +15,7 @@ inline bool _is_zero_approx_d(double v) {
 }
 } // namespace
 
-Quaternion XrGridSwingTwistCodec::swing_twist_to_quat(const Vector3 &p_vec) {
+Quaternion XRGridSwingTwistCodec::swing_twist_to_quat(const Vector3 &p_vec) {
 	const double x = p_vec.x;
 	const double y = p_vec.y;
 	const double z = p_vec.z;
@@ -33,7 +33,7 @@ Quaternion XrGridSwingTwistCodec::swing_twist_to_quat(const Vector3 &p_vec) {
 			swing_w * twist_w);
 }
 
-Vector3 XrGridSwingTwistCodec::quat_to_swing_twist(const Quaternion &p_q) {
+Vector3 XRGridSwingTwistCodec::quat_to_swing_twist(const Quaternion &p_q) {
 	const double a = p_q.x;
 	const double b = p_q.y;
 	const double c = p_q.z;
@@ -71,7 +71,7 @@ Vector3 XrGridSwingTwistCodec::quat_to_swing_twist(const Quaternion &p_q) {
 	return Vector3(real_t(x), real_t(y), real_t(z));
 }
 
-PackedInt32Array XrGridSwingTwistCodec::encode_rotation_i16(const Quaternion &p_q) {
+PackedInt32Array XRGridSwingTwistCodec::encode_rotation_i16(const Quaternion &p_q) {
 	const Vector3 v = quat_to_swing_twist(p_q.normalized());
 	PackedInt32Array out;
 	out.resize(3);
@@ -82,7 +82,7 @@ PackedInt32Array XrGridSwingTwistCodec::encode_rotation_i16(const Quaternion &p_
 	return out;
 }
 
-Quaternion XrGridSwingTwistCodec::decode_rotation_i16(int p_twist_x_i16,
+Quaternion XRGridSwingTwistCodec::decode_rotation_i16(int p_twist_x_i16,
 		int p_swing_y_i16, int p_swing_z_i16) {
 	const Vector3 v(
 			real_t(double(p_twist_x_i16) / QUANTIZE_SCALE * Math::PI),
@@ -91,17 +91,17 @@ Quaternion XrGridSwingTwistCodec::decode_rotation_i16(int p_twist_x_i16,
 	return swing_twist_to_quat(v);
 }
 
-void XrGridSwingTwistCodec::_bind_methods() {
-	ClassDB::bind_static_method("XrGridSwingTwistCodec",
+void XRGridSwingTwistCodec::_bind_methods() {
+	ClassDB::bind_static_method("XRGridSwingTwistCodec",
 			D_METHOD("swing_twist_to_quat", "vec"),
-			&XrGridSwingTwistCodec::swing_twist_to_quat);
-	ClassDB::bind_static_method("XrGridSwingTwistCodec",
+			&XRGridSwingTwistCodec::swing_twist_to_quat);
+	ClassDB::bind_static_method("XRGridSwingTwistCodec",
 			D_METHOD("quat_to_swing_twist", "q"),
-			&XrGridSwingTwistCodec::quat_to_swing_twist);
-	ClassDB::bind_static_method("XrGridSwingTwistCodec",
+			&XRGridSwingTwistCodec::quat_to_swing_twist);
+	ClassDB::bind_static_method("XRGridSwingTwistCodec",
 			D_METHOD("encode_rotation_i16", "q"),
-			&XrGridSwingTwistCodec::encode_rotation_i16);
-	ClassDB::bind_static_method("XrGridSwingTwistCodec",
+			&XRGridSwingTwistCodec::encode_rotation_i16);
+	ClassDB::bind_static_method("XRGridSwingTwistCodec",
 			D_METHOD("decode_rotation_i16", "twist_x_i16", "swing_y_i16", "swing_z_i16"),
-			&XrGridSwingTwistCodec::decode_rotation_i16);
+			&XRGridSwingTwistCodec::decode_rotation_i16);
 }
