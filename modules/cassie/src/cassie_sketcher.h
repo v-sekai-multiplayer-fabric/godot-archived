@@ -14,11 +14,10 @@
 // CassieSketcher — single-node entry point that fuses sample buffering,
 // beautify, FinalStroke commit + intersection split, planar-graph
 // arrangement, and reactive cycle → patch mesh creation. Lives in the
-// engine module so xr-grid (and the existing test_server/xr_demo) just
-// instantiate one node and wire it to hand input + a fabric channel.
+// engine module so xr-grid just instantiates one node and wires it to
+// hand input + a fabric channel.
 //
-// Native port of test_server/xr_demo/xr_sketch_controller.gd's
-// FITTING → SOLVING → commit → triangulate state machine, run
+// Implements the FITTING → SOLVING → commit → triangulate state machine, run
 // synchronously inside commit_stroke() instead of one phase per frame.
 // Synchronous because the multiplayer determinism contract requires
 // that all peers run the same chain on the same bits in the same order.

@@ -77,9 +77,8 @@ void CassieSketcher::add_sample(int p_stroke_id, const Vector3 &p_local_position
 }
 
 // Internal helper: runs the FITTING + SOLVING + commit-and-split + patch
-// update chain literally ported from
-// modules/cassie/test_server/xr_demo/xr_sketch_controller.gd:76-130.
-// Synchronous; identical input bits produce identical output bits.
+// update chain synchronously. Identical input bits produce identical
+// output bits.
 Dictionary CassieSketcher::_run_chain_locally(
 		const Ref<CassieInputStroke> &p_input, bool p_emit_signals) {
 	Dictionary result;

@@ -46,27 +46,19 @@ lean_lib «CassieGeogram» where
   roots := #[`CassieGeogram]
 
 -- OBJ loader bindings — a heap-allocated handle around vertex
--- positions + triangle indices, used by the inverse-rendering student
--- to load Sketchfab meshes. C wrapper at
+-- positions + triangle indices. Kept available for OBJ-driven probes
+-- (obj_probe). C wrapper at
 -- modules/cassie/src/lean_ffi/cassie_obj_ffi.cpp; backing archive
 -- built by build_obj_static.sh.
 lean_lib «CassieObj» where
   roots := #[`CassieObj]
 
 -- Polylines JSON loader (pure Lean.Data.Json) — gives cycle_patch a
--- runtime path (`cycle_patch --input X.json`) so inversion-produced
+-- runtime path (`cycle_patch --input X.json`) so externally-produced
 -- stroke sets don't need codegen + Lean recompile to drive the
 -- forward pipeline.
 lean_lib «CassiePolylinesJson» where
   roots := #[`CassiePolylinesJson]
-
--- Phase B (Lean inversion student) — mesh → CASSIE-shaped strokes.
--- Leaf modules: Mesh, EdgeFeature, AdaptiveK, ChainWalk, Fit,
--- Pipeline, JsonEmit. Reuses the existing CurveRdp /
--- CurveGenerateBezier / CurveNewton / CurveCasteljau kernels from
--- CassieAvbd.
-lean_lib «CassieInverse» where
-  roots := #[`CassieInverse]
 
 -- DiffCloth's original shader-emit exe — kept available because its
 -- IO.FS.writeFile + slangc-invocation pattern is the reference the
@@ -136,43 +128,10 @@ lean_exe «arrangement_probe» where
   root := `ArrangementProbe
   supportInterpreter := true
 
--- Critic — wraps modules/cassie/tools/inverse_render/critic.py.
--- Chamfer + silhouette IOU between an original OBJ and either a
--- reconstructed OBJ or a cycle_patch JSON dump.
-lean_exe «critic» where
-  root := `CassieCritic
-  supportInterpreter := true
-
 -- Smoke test the CassieObj FFI loader on agenthat2.obj (or any OBJ via
 -- CLI). `bash build_obj_static.sh` must have run.
 lean_exe «obj_probe» where
   root := `ObjProbe
-  supportInterpreter := true
-  moreLinkArgs := #[
-    "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/obj_static/libcassie_obj.a",
-    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libstdc++.a",
-    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc.a",
-    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc_eh.a" ]
-
--- Phase B step 1 — CassieInverse.Mesh smoke test on agenthat2.obj
--- (loads OBJ via CassieObj FFI, prints edge / valence / dihedral
--- stats).
-lean_exe «mesh_smoke» where
-  root := `MeshSmoke
-  supportInterpreter := true
-  moreLinkArgs := #[
-    "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/obj_static/libcassie_obj.a",
-    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libstdc++.a",
-    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc.a",
-    "C:/Users/ernest.lee/scoop/apps/mingw/15.2.0-rt_v13-rev1/lib/gcc/x86_64-w64-mingw32/15.2.0/libgcc_eh.a" ]
-
--- EXPERIMENTAL / DEAD-END — see plan retreat note. The mesh →
--- CASSIE-shaped strokes direction can't cover smooth interiors that
--- have no boundary strokes; kept available for reference. Loads an
--- OBJ, runs the inversion pipeline (Mesh → AdaptiveK → ChainWalk →
--- Fit), emits both the cassie-raw JSON and the polylines JSON.
-lean_exe «inverse_extract» where
-  root := `InverseExtract
   supportInterpreter := true
   moreLinkArgs := #[
     "E:/multiplayer-fabric-godot/modules/cassie/lean/.lake/build/obj_static/libcassie_obj.a",

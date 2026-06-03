@@ -92,8 +92,8 @@ public:
 	// set_knot_transform: write the new rest_pose_transform on the knot.
 	// Returns false on out-of-range index. Does NOT auto-trigger
 	// compute_orientations — the caller batches that to amortize cost
-	// across multi-knot edits (e.g. xr_demo pose mode emits one transform
-	// per frame and re-orients only when needed).
+	// across multi-knot edits (e.g. a pose-mode tool emitting one transform
+	// per frame and re-orienting only when needed).
 	bool set_knot_transform(int p_knot_idx, const Transform3D &p_transform);
 
 	// add_curve: append p_curve to the curve list, link its endpoints to

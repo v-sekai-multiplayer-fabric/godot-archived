@@ -9,8 +9,7 @@
 
 // CassieSketchGraph — Tier 4 graph topology for CASSIE editing (ENG-77).
 //
-// A native sibling of `modules/cassie/test_server/sketch_graph.gd`. This
-// header ships the data classes plus a *planar* minimal-cycle finder —
+// Ships the data classes plus a *planar* minimal-cycle finder —
 // sufficient for the verification gate of three strokes forming a
 // triangle yielding exactly one cycle of three edges. The full
 // CycleDetection.cs port (Rodrigues parallel transport across each
