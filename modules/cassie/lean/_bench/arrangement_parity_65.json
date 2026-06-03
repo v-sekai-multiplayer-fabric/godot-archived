@@ -1,0 +1,1494 @@
+{
+  "recorded": "2026-06-02",
+  "fixture": "cassie-data sketch_graph (65 sessions)",
+  "n_total": 64,
+  "n_ok": 64,
+  "n_failed": 0,
+  "per_mesh": [
+    {
+      "id": "01-1-1",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 200,
+        "edges": 587,
+        "sharp": 77,
+        "strokes": 59,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 57,
+        "segments": 74,
+        "strokes": 39
+      },
+      "delta": {
+        "nodes": 143,
+        "edges": 513
+      }
+    },
+    {
+      "id": "01-1-2",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 210,
+        "edges": 557,
+        "sharp": 69,
+        "strokes": 60,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 57,
+        "segments": 83,
+        "strokes": 40
+      },
+      "delta": {
+        "nodes": 153,
+        "edges": 474
+      }
+    },
+    {
+      "id": "01-2-1",
+      "prox": 0.118659706,
+      "merge_eps": 0.0296649265,
+      "canvas_scale_median": 2.96649265,
+      "lean": {
+        "nodes": 72,
+        "edges": 439,
+        "sharp": 32,
+        "strokes": 58,
+        "prox": 0.11866,
+        "merge_eps": 0.029665
+      },
+      "ref": {
+        "nodes": 38,
+        "segments": 57,
+        "strokes": 34
+      },
+      "delta": {
+        "nodes": 34,
+        "edges": 382
+      }
+    },
+    {
+      "id": "01-2-2",
+      "prox": 0.0532949448,
+      "merge_eps": 0.0133237362,
+      "canvas_scale_median": 1.33237362,
+      "lean": {
+        "nodes": 87,
+        "edges": 239,
+        "sharp": 35,
+        "strokes": 32,
+        "prox": 0.053295,
+        "merge_eps": 0.013324
+      },
+      "ref": {
+        "nodes": 19,
+        "segments": 30,
+        "strokes": 16
+      },
+      "delta": {
+        "nodes": 68,
+        "edges": 209
+      }
+    },
+    {
+      "id": "02-1-1",
+      "prox": 0.0402244712,
+      "merge_eps": 0.0100561178,
+      "canvas_scale_median": 1.00561178,
+      "lean": {
+        "nodes": 150,
+        "edges": 423,
+        "sharp": 65,
+        "strokes": 80,
+        "prox": 0.040224,
+        "merge_eps": 0.010056
+      },
+      "ref": {
+        "nodes": 62,
+        "segments": 82,
+        "strokes": 56
+      },
+      "delta": {
+        "nodes": 88,
+        "edges": 341
+      }
+    },
+    {
+      "id": "02-1-2",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 191,
+        "edges": 466,
+        "sharp": 47,
+        "strokes": 63,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 84,
+        "segments": 135,
+        "strokes": 64
+      },
+      "delta": {
+        "nodes": 107,
+        "edges": 331
+      }
+    },
+    {
+      "id": "02-2-1",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 164,
+        "edges": 386,
+        "sharp": 62,
+        "strokes": 67,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 68,
+        "segments": 90,
+        "strokes": 48
+      },
+      "delta": {
+        "nodes": 96,
+        "edges": 296
+      }
+    },
+    {
+      "id": "02-2-2",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 220,
+        "edges": 682,
+        "sharp": 97,
+        "strokes": 63,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 63,
+        "segments": 94,
+        "strokes": 56
+      },
+      "delta": {
+        "nodes": 157,
+        "edges": 588
+      }
+    },
+    {
+      "id": "03-1-1",
+      "prox": 0.055882182,
+      "merge_eps": 0.0139705455,
+      "canvas_scale_median": 1.39705455,
+      "lean": {
+        "nodes": 88,
+        "edges": 180,
+        "sharp": 32,
+        "strokes": 44,
+        "prox": 0.055882,
+        "merge_eps": 0.013971
+      },
+      "ref": {
+        "nodes": 55,
+        "segments": 62,
+        "strokes": 30
+      },
+      "delta": {
+        "nodes": 33,
+        "edges": 118
+      }
+    },
+    {
+      "id": "03-1-2",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 107,
+        "edges": 271,
+        "sharp": 24,
+        "strokes": 27,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 58,
+        "segments": 104,
+        "strokes": 31
+      },
+      "delta": {
+        "nodes": 49,
+        "edges": 167
+      }
+    },
+    {
+      "id": "03-2-1",
+      "prox": 0.040884714,
+      "merge_eps": 0.0102211785,
+      "canvas_scale_median": 1.02211785,
+      "lean": {
+        "nodes": 91,
+        "edges": 181,
+        "sharp": 33,
+        "strokes": 41,
+        "prox": 0.040885,
+        "merge_eps": 0.010221
+      },
+      "ref": {
+        "nodes": 40,
+        "segments": 58,
+        "strokes": 28
+      },
+      "delta": {
+        "nodes": 51,
+        "edges": 123
+      }
+    },
+    {
+      "id": "03-2-2",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 206,
+        "edges": 488,
+        "sharp": 48,
+        "strokes": 57,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 63,
+        "segments": 121,
+        "strokes": 36
+      },
+      "delta": {
+        "nodes": 143,
+        "edges": 367
+      }
+    },
+    {
+      "id": "04-1-1",
+      "prox": 0.04036098,
+      "merge_eps": 0.010090245,
+      "canvas_scale_median": 1.0090245,
+      "lean": {
+        "nodes": 94,
+        "edges": 210,
+        "sharp": 39,
+        "strokes": 35,
+        "prox": 0.040361,
+        "merge_eps": 0.01009
+      },
+      "ref": {
+        "nodes": 35,
+        "segments": 65,
+        "strokes": 23
+      },
+      "delta": {
+        "nodes": 59,
+        "edges": 145
+      }
+    },
+    {
+      "id": "04-1-2",
+      "prox": 0.042794694800000005,
+      "merge_eps": 0.010698673700000001,
+      "canvas_scale_median": 1.06986737,
+      "lean": {
+        "nodes": 122,
+        "edges": 266,
+        "sharp": 30,
+        "strokes": 44,
+        "prox": 0.042795,
+        "merge_eps": 0.010699
+      },
+      "ref": {
+        "nodes": 66,
+        "segments": 95,
+        "strokes": 53
+      },
+      "delta": {
+        "nodes": 56,
+        "edges": 171
+      }
+    },
+    {
+      "id": "04-2-1",
+      "prox": 0.0823470972,
+      "merge_eps": 0.0205867743,
+      "canvas_scale_median": 2.05867743,
+      "lean": {
+        "nodes": 118,
+        "edges": 418,
+        "sharp": 46,
+        "strokes": 53,
+        "prox": 0.082347,
+        "merge_eps": 0.020587
+      },
+      "ref": {
+        "nodes": 100,
+        "segments": 171,
+        "strokes": 71
+      },
+      "delta": {
+        "nodes": 18,
+        "edges": 247
+      }
+    },
+    {
+      "id": "04-2-2",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 140,
+        "edges": 303,
+        "sharp": 39,
+        "strokes": 43,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 68,
+        "segments": 107,
+        "strokes": 51
+      },
+      "delta": {
+        "nodes": 72,
+        "edges": 196
+      }
+    },
+    {
+      "id": "05-1-1",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 148,
+        "edges": 354,
+        "sharp": 47,
+        "strokes": 69,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 91,
+        "segments": 167,
+        "strokes": 93
+      },
+      "delta": {
+        "nodes": 57,
+        "edges": 187
+      }
+    },
+    {
+      "id": "05-1-2",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 157,
+        "edges": 426,
+        "sharp": 43,
+        "strokes": 61,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 104,
+        "segments": 191,
+        "strokes": 88
+      },
+      "delta": {
+        "nodes": 53,
+        "edges": 235
+      }
+    },
+    {
+      "id": "05-2-1",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 123,
+        "edges": 352,
+        "sharp": 46,
+        "strokes": 70,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 77,
+        "segments": 144,
+        "strokes": 91
+      },
+      "delta": {
+        "nodes": 46,
+        "edges": 208
+      }
+    },
+    {
+      "id": "05-2-2",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 126,
+        "edges": 293,
+        "sharp": 21,
+        "strokes": 54,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 91,
+        "segments": 162,
+        "strokes": 70
+      },
+      "delta": {
+        "nodes": 35,
+        "edges": 131
+      }
+    },
+    {
+      "id": "06-1-1",
+      "prox": 0.040262837600000004,
+      "merge_eps": 0.010065709400000001,
+      "canvas_scale_median": 1.00657094,
+      "lean": {
+        "nodes": 81,
+        "edges": 163,
+        "sharp": 24,
+        "strokes": 41,
+        "prox": 0.040263,
+        "merge_eps": 0.010066
+      },
+      "ref": {
+        "nodes": 37,
+        "segments": 51,
+        "strokes": 34
+      },
+      "delta": {
+        "nodes": 44,
+        "edges": 112
+      }
+    },
+    {
+      "id": "06-1-2",
+      "prox": 0.09216649040000001,
+      "merge_eps": 0.023041622600000002,
+      "canvas_scale_median": 2.30416226,
+      "lean": {
+        "nodes": 129,
+        "edges": 545,
+        "sharp": 34,
+        "strokes": 43,
+        "prox": 0.092166,
+        "merge_eps": 0.023042
+      },
+      "ref": {
+        "nodes": 61,
+        "segments": 84,
+        "strokes": 44
+      },
+      "delta": {
+        "nodes": 68,
+        "edges": 461
+      }
+    },
+    {
+      "id": "06-2-1",
+      "prox": 0.0572128,
+      "merge_eps": 0.0143032,
+      "canvas_scale_median": 1.43032,
+      "lean": {
+        "nodes": 59,
+        "edges": 91,
+        "sharp": 12,
+        "strokes": 38,
+        "prox": 0.057213,
+        "merge_eps": 0.014303
+      },
+      "ref": {
+        "nodes": 35,
+        "segments": 50,
+        "strokes": 39
+      },
+      "delta": {
+        "nodes": 24,
+        "edges": 41
+      }
+    },
+    {
+      "id": "06-2-2",
+      "prox": 0.040480776,
+      "merge_eps": 0.010120194,
+      "canvas_scale_median": 1.0120194,
+      "lean": {
+        "nodes": 133,
+        "edges": 320,
+        "sharp": 14,
+        "strokes": 39,
+        "prox": 0.040481,
+        "merge_eps": 0.01012
+      },
+      "ref": {
+        "nodes": 44,
+        "segments": 69,
+        "strokes": 35
+      },
+      "delta": {
+        "nodes": 89,
+        "edges": 251
+      }
+    },
+    {
+      "id": "07-1-1",
+      "prox": 0.0402798844,
+      "merge_eps": 0.0100699711,
+      "canvas_scale_median": 1.00699711,
+      "lean": {
+        "nodes": 192,
+        "edges": 622,
+        "sharp": 86,
+        "strokes": 71,
+        "prox": 0.04028,
+        "merge_eps": 0.01007
+      },
+      "ref": {
+        "nodes": 55,
+        "segments": 93,
+        "strokes": 47
+      },
+      "delta": {
+        "nodes": 137,
+        "edges": 529
+      }
+    },
+    {
+      "id": "07-1-2",
+      "prox": 0.04061536,
+      "merge_eps": 0.01015384,
+      "canvas_scale_median": 1.015384,
+      "lean": {
+        "nodes": 224,
+        "edges": 546,
+        "sharp": 79,
+        "strokes": 52,
+        "prox": 0.040615,
+        "merge_eps": 0.010154
+      },
+      "ref": {
+        "nodes": 98,
+        "segments": 155,
+        "strokes": 38
+      },
+      "delta": {
+        "nodes": 126,
+        "edges": 391
+      }
+    },
+    {
+      "id": "07-2-1",
+      "prox": 0.08940157879999999,
+      "merge_eps": 0.022350394699999998,
+      "canvas_scale_median": 2.23503947,
+      "lean": {
+        "nodes": 74,
+        "edges": 238,
+        "sharp": 23,
+        "strokes": 45,
+        "prox": 0.089402,
+        "merge_eps": 0.02235
+      },
+      "ref": {
+        "nodes": 45,
+        "segments": 70,
+        "strokes": 35
+      },
+      "delta": {
+        "nodes": 29,
+        "edges": 168
+      }
+    },
+    {
+      "id": "07-2-2",
+      "prox": 0.06621581080000001,
+      "merge_eps": 0.016553952700000003,
+      "canvas_scale_median": 1.65539527,
+      "lean": {
+        "nodes": 156,
+        "edges": 543,
+        "sharp": 54,
+        "strokes": 50,
+        "prox": 0.066216,
+        "merge_eps": 0.016554
+      },
+      "ref": {
+        "nodes": 99,
+        "segments": 149,
+        "strokes": 51
+      },
+      "delta": {
+        "nodes": 57,
+        "edges": 394
+      }
+    },
+    {
+      "id": "08-1-1",
+      "prox": 0.0400216864,
+      "merge_eps": 0.0100054216,
+      "canvas_scale_median": 1.00054216,
+      "lean": {
+        "nodes": 68,
+        "edges": 109,
+        "sharp": 14,
+        "strokes": 33,
+        "prox": 0.040022,
+        "merge_eps": 0.010005
+      },
+      "ref": {
+        "nodes": 34,
+        "segments": 45,
+        "strokes": 39
+      },
+      "delta": {
+        "nodes": 34,
+        "edges": 64
+      }
+    },
+    {
+      "id": "08-1-2",
+      "prox": 0.041899376,
+      "merge_eps": 0.010474844,
+      "canvas_scale_median": 1.0474844,
+      "lean": {
+        "nodes": 52,
+        "edges": 99,
+        "sharp": 9,
+        "strokes": 32,
+        "prox": 0.041899,
+        "merge_eps": 0.010475
+      },
+      "ref": {
+        "nodes": 26,
+        "segments": 38,
+        "strokes": 30
+      },
+      "delta": {
+        "nodes": 26,
+        "edges": 61
+      }
+    },
+    {
+      "id": "08-2-1",
+      "prox": 0.0663530732,
+      "merge_eps": 0.0165882683,
+      "canvas_scale_median": 1.65882683,
+      "lean": {
+        "nodes": 44,
+        "edges": 103,
+        "sharp": 14,
+        "strokes": 25,
+        "prox": 0.066353,
+        "merge_eps": 0.016588
+      },
+      "ref": {
+        "nodes": 41,
+        "segments": 66,
+        "strokes": 35
+      },
+      "delta": {
+        "nodes": 3,
+        "edges": 37
+      }
+    },
+    {
+      "id": "08-2-2",
+      "prox": 0.0472587108,
+      "merge_eps": 0.0118146777,
+      "canvas_scale_median": 1.18146777,
+      "lean": {
+        "nodes": 51,
+        "edges": 150,
+        "sharp": 13,
+        "strokes": 32,
+        "prox": 0.047259,
+        "merge_eps": 0.011815
+      },
+      "ref": {
+        "nodes": 32,
+        "segments": 36,
+        "strokes": 28
+      },
+      "delta": {
+        "nodes": 19,
+        "edges": 114
+      }
+    },
+    {
+      "id": "09-1-1",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 202,
+        "edges": 561,
+        "sharp": 77,
+        "strokes": 50,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 30,
+        "segments": 41,
+        "strokes": 19
+      },
+      "delta": {
+        "nodes": 172,
+        "edges": 520
+      }
+    },
+    {
+      "id": "09-1-2",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 76,
+        "edges": 164,
+        "sharp": 24,
+        "strokes": 40,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 33,
+        "segments": 52,
+        "strokes": 30
+      },
+      "delta": {
+        "nodes": 43,
+        "edges": 112
+      }
+    },
+    {
+      "id": "09-2-1",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 120,
+        "edges": 281,
+        "sharp": 48,
+        "strokes": 46,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 29,
+        "segments": 37,
+        "strokes": 19
+      },
+      "delta": {
+        "nodes": 91,
+        "edges": 244
+      }
+    },
+    {
+      "id": "09-2-2",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 73,
+        "edges": 144,
+        "sharp": 23,
+        "strokes": 43,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 29,
+        "segments": 49,
+        "strokes": 27
+      },
+      "delta": {
+        "nodes": 44,
+        "edges": 95
+      }
+    },
+    {
+      "id": "10-1-1",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 134,
+        "edges": 303,
+        "sharp": 51,
+        "strokes": 46,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 72,
+        "segments": 89,
+        "strokes": 47
+      },
+      "delta": {
+        "nodes": 62,
+        "edges": 214
+      }
+    },
+    {
+      "id": "10-1-2",
+      "prox": 0.0408046724,
+      "merge_eps": 0.0102011681,
+      "canvas_scale_median": 1.02011681,
+      "lean": {
+        "nodes": 181,
+        "edges": 511,
+        "sharp": 73,
+        "strokes": 47,
+        "prox": 0.040805,
+        "merge_eps": 0.010201
+      },
+      "ref": {
+        "nodes": 55,
+        "segments": 107,
+        "strokes": 41
+      },
+      "delta": {
+        "nodes": 126,
+        "edges": 404
+      }
+    },
+    {
+      "id": "10-2-1",
+      "prox": 0.0803434564,
+      "merge_eps": 0.0200858641,
+      "canvas_scale_median": 2.00858641,
+      "lean": {
+        "nodes": 129,
+        "edges": 809,
+        "sharp": 85,
+        "strokes": 80,
+        "prox": 0.080343,
+        "merge_eps": 0.020086
+      },
+      "ref": {
+        "nodes": 144,
+        "segments": 230,
+        "strokes": 101
+      },
+      "delta": {
+        "nodes": -15,
+        "edges": 579
+      }
+    },
+    {
+      "id": "10-2-2",
+      "prox": 0.040279,
+      "merge_eps": 0.01006975,
+      "canvas_scale_median": 1.006975,
+      "lean": {
+        "nodes": 132,
+        "edges": 272,
+        "sharp": 43,
+        "strokes": 46,
+        "prox": 0.040279,
+        "merge_eps": 0.01007
+      },
+      "ref": {
+        "nodes": 83,
+        "segments": 155,
+        "strokes": 48
+      },
+      "delta": {
+        "nodes": 49,
+        "edges": 117
+      }
+    },
+    {
+      "id": "11-1-1",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 81,
+        "edges": 112,
+        "sharp": 11,
+        "strokes": 31,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 44,
+        "segments": 52,
+        "strokes": 34
+      },
+      "delta": {
+        "nodes": 37,
+        "edges": 60
+      }
+    },
+    {
+      "id": "11-1-2",
+      "prox": 0.041161960000000004,
+      "merge_eps": 0.010290490000000001,
+      "canvas_scale_median": 1.029049,
+      "lean": {
+        "nodes": 27,
+        "edges": 56,
+        "sharp": 8,
+        "strokes": 18,
+        "prox": 0.041162,
+        "merge_eps": 0.01029
+      },
+      "ref": {
+        "nodes": 31,
+        "segments": 51,
+        "strokes": 32
+      },
+      "delta": {
+        "nodes": -4,
+        "edges": 5
+      }
+    },
+    {
+      "id": "11-2-1",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 30,
+        "edges": 26,
+        "sharp": 5,
+        "strokes": 22,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 35,
+        "segments": 44,
+        "strokes": 34
+      },
+      "delta": {
+        "nodes": -5,
+        "edges": -18
+      }
+    },
+    {
+      "id": "11-2-2",
+      "prox": 0.04000071520000001,
+      "merge_eps": 0.010000178800000002,
+      "canvas_scale_median": 1.0000178800000001,
+      "lean": {
+        "nodes": 30,
+        "edges": 30,
+        "sharp": 2,
+        "strokes": 21,
+        "prox": 0.040001,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 10,
+        "segments": 15,
+        "strokes": 13
+      },
+      "delta": {
+        "nodes": 20,
+        "edges": 15
+      }
+    },
+    {
+      "id": "12-1-1",
+      "prox": 0.10020516000000002,
+      "merge_eps": 0.025051290000000004,
+      "canvas_scale_median": 2.505129,
+      "lean": {
+        "nodes": 103,
+        "edges": 387,
+        "sharp": 57,
+        "strokes": 63,
+        "prox": 0.100205,
+        "merge_eps": 0.025051
+      },
+      "ref": {
+        "nodes": 82,
+        "segments": 119,
+        "strokes": 82
+      },
+      "delta": {
+        "nodes": 21,
+        "edges": 268
+      }
+    },
+    {
+      "id": "12-1-2",
+      "prox": 0.04,
+      "merge_eps": 0.01,
+      "canvas_scale_median": 1.0,
+      "lean": {
+        "nodes": 53,
+        "edges": 106,
+        "sharp": 20,
+        "strokes": 24,
+        "prox": 0.04,
+        "merge_eps": 0.01
+      },
+      "ref": {
+        "nodes": 27,
+        "segments": 49,
+        "strokes": 26
+      },
+      "delta": {
+        "nodes": 26,
+        "edges": 57
+      }
+    },
+    {
+      "id": "12-2-1",
+      "prox": 0.0408079052,
+      "merge_eps": 0.0102019763,
+      "canvas_scale_median": 1.02019763,
+      "lean": {
+        "nodes": 70,
+        "edges": 127,
+        "sharp": 20,
+        "strokes": 53,
+        "prox": 0.040808,
+        "merge_eps": 0.010202
+      },
+      "ref": {
+        "nodes": 37,
+        "segments": 55,
+        "strokes": 45
+      },
+      "delta": {
+        "nodes": 33,
+        "edges": 72
+      }
+    },
+    {
+      "id": "12-2-2",
+      "prox": 0.0401055288,
+      "merge_eps": 0.0100263822,
+      "canvas_scale_median": 1.00263822,
+      "lean": {
+        "nodes": 35,
+        "edges": 60,
+        "sharp": 9,
+        "strokes": 18,
+        "prox": 0.040106,
+        "merge_eps": 0.010026
+      },
+      "ref": {
+        "nodes": 12,
+        "segments": 18,
+        "strokes": 15
+      },
+      "delta": {
+        "nodes": 23,
+        "edges": 42
+      }
+    },
+    {
+      "id": "architecture",
+      "prox": 0.041010205200000004,
+      "merge_eps": 0.010252551300000001,
+      "canvas_scale_median": 1.0252551300000001,
+      "lean": {
+        "nodes": 259,
+        "edges": 694,
+        "sharp": 89,
+        "strokes": 130,
+        "prox": 0.04101,
+        "merge_eps": 0.010253
+      },
+      "ref": {
+        "nodes": 62,
+        "segments": 111,
+        "strokes": 63
+      },
+      "delta": {
+        "nodes": 197,
+        "edges": 583
+      }
+    },
+    {
+      "id": "architecture-2",
+      "prox": 0.0410413788,
+      "merge_eps": 0.0102603447,
+      "canvas_scale_median": 1.02603447,
+      "lean": {
+        "nodes": 673,
+        "edges": 1885,
+        "sharp": 216,
+        "strokes": 209,
+        "prox": 0.041041,
+        "merge_eps": 0.01026
+      },
+      "ref": {
+        "nodes": 186,
+        "segments": 331,
+        "strokes": 105
+      },
+      "delta": {
+        "nodes": 487,
+        "edges": 1554
+      }
+    },
+    {
+      "id": "chair",
+      "prox": 0.0713675404,
+      "merge_eps": 0.0178418851,
+      "canvas_scale_median": 1.78418851,
+      "lean": {
+        "nodes": 257,
+        "edges": 1677,
+        "sharp": 139,
+        "strokes": 174,
+        "prox": 0.071368,
+        "merge_eps": 0.017842
+      },
+      "ref": {
+        "nodes": 205,
+        "segments": 372,
+        "strokes": 199
+      },
+      "delta": {
+        "nodes": 52,
+        "edges": 1305
+      }
+    },
+    {
+      "id": "computer-mouse",
+      "prox": 0.0417638348,
+      "merge_eps": 0.0104409587,
+      "canvas_scale_median": 1.04409587,
+      "lean": {
+        "nodes": 188,
+        "edges": 590,
+        "sharp": 36,
+        "strokes": 84,
+        "prox": 0.041764,
+        "merge_eps": 0.010441
+      },
+      "ref": {
+        "nodes": 44,
+        "segments": 69,
+        "strokes": 34
+      },
+      "delta": {
+        "nodes": 144,
+        "edges": 521
+      }
+    },
+    {
+      "id": "dress",
+      "prox": 0.040086994,
+      "merge_eps": 0.0100217485,
+      "canvas_scale_median": 1.00217485,
+      "lean": {
+        "nodes": 246,
+        "edges": 558,
+        "sharp": 57,
+        "strokes": 126,
+        "prox": 0.040087,
+        "merge_eps": 0.010022
+      },
+      "ref": {
+        "nodes": 194,
+        "segments": 287,
+        "strokes": 153
+      },
+      "delta": {
+        "nodes": 52,
+        "edges": 271
+      }
+    },
+    {
+      "id": "flower",
+      "prox": 0.09877636000000001,
+      "merge_eps": 0.024694090000000002,
+      "canvas_scale_median": 2.469409,
+      "lean": {
+        "nodes": 82,
+        "edges": 623,
+        "sharp": 41,
+        "strokes": 124,
+        "prox": 0.098776,
+        "merge_eps": 0.024694
+      },
+      "ref": {
+        "nodes": 47,
+        "segments": 59,
+        "strokes": 45
+      },
+      "delta": {
+        "nodes": 35,
+        "edges": 564
+      }
+    },
+    {
+      "id": "guitar",
+      "prox": 0.0514899252,
+      "merge_eps": 0.0128724813,
+      "canvas_scale_median": 1.28724813,
+      "lean": {
+        "nodes": 255,
+        "edges": 1335,
+        "sharp": 120,
+        "strokes": 187,
+        "prox": 0.05149,
+        "merge_eps": 0.012872
+      },
+      "ref": {
+        "nodes": 152,
+        "segments": 274,
+        "strokes": 148
+      },
+      "delta": {
+        "nodes": 103,
+        "edges": 1061
+      }
+    },
+    {
+      "id": "hat",
+      "prox": 0.040164628,
+      "merge_eps": 0.010041157,
+      "canvas_scale_median": 1.0041157,
+      "lean": {
+        "nodes": 357,
+        "edges": 963,
+        "sharp": 119,
+        "strokes": 120,
+        "prox": 0.040165,
+        "merge_eps": 0.010041
+      },
+      "ref": {
+        "nodes": 98,
+        "segments": 169,
+        "strokes": 69
+      },
+      "delta": {
+        "nodes": 259,
+        "edges": 794
+      }
+    },
+    {
+      "id": "hmd_modern",
+      "prox": 0.0589994572,
+      "merge_eps": 0.0147498643,
+      "canvas_scale_median": 1.47498643,
+      "lean": {
+        "nodes": 187,
+        "edges": 602,
+        "sharp": 75,
+        "strokes": 91,
+        "prox": 0.058999,
+        "merge_eps": 0.01475
+      },
+      "ref": {
+        "nodes": 107,
+        "segments": 185,
+        "strokes": 98
+      },
+      "delta": {
+        "nodes": 80,
+        "edges": 417
+      }
+    },
+    {
+      "id": "hmd_sutherland",
+      "prox": 0.0694611168,
+      "merge_eps": 0.0173652792,
+      "canvas_scale_median": 1.73652792,
+      "lean": {
+        "nodes": 314,
+        "edges": 1564,
+        "sharp": 156,
+        "strokes": 180,
+        "prox": 0.069461,
+        "merge_eps": 0.017365
+      },
+      "ref": {
+        "nodes": 224,
+        "segments": 354,
+        "strokes": 223
+      },
+      "delta": {
+        "nodes": 90,
+        "edges": 1210
+      }
+    },
+    {
+      "id": "monster_head",
+      "prox": 0.0400535488,
+      "merge_eps": 0.0100133872,
+      "canvas_scale_median": 1.00133872,
+      "lean": {
+        "nodes": 237,
+        "edges": 635,
+        "sharp": 89,
+        "strokes": 121,
+        "prox": 0.040054,
+        "merge_eps": 0.010013
+      },
+      "ref": {
+        "nodes": 102,
+        "segments": 158,
+        "strokes": 103
+      },
+      "delta": {
+        "nodes": 135,
+        "edges": 477
+      }
+    },
+    {
+      "id": "sewing-machine",
+      "prox": 0.04174305440000001,
+      "merge_eps": 0.010435763600000002,
+      "canvas_scale_median": 1.04357636,
+      "lean": {
+        "nodes": 284,
+        "edges": 1101,
+        "sharp": 124,
+        "strokes": 178,
+        "prox": 0.041743,
+        "merge_eps": 0.010436
+      },
+      "ref": {
+        "nodes": 149,
+        "segments": 270,
+        "strokes": 140
+      },
+      "delta": {
+        "nodes": 135,
+        "edges": 831
+      }
+    },
+    {
+      "id": "shield",
+      "prox": 0.057157974400000006,
+      "merge_eps": 0.014289493600000001,
+      "canvas_scale_median": 1.42894936,
+      "lean": {
+        "nodes": 176,
+        "edges": 677,
+        "sharp": 80,
+        "strokes": 75,
+        "prox": 0.057158,
+        "merge_eps": 0.014289
+      },
+      "ref": {
+        "nodes": 97,
+        "segments": 147,
+        "strokes": 82
+      },
+      "delta": {
+        "nodes": 79,
+        "edges": 530
+      }
+    },
+    {
+      "id": "teapot",
+      "prox": 0.0420198108,
+      "merge_eps": 0.0105049527,
+      "canvas_scale_median": 1.05049527,
+      "lean": {
+        "nodes": 303,
+        "edges": 1262,
+        "sharp": 138,
+        "strokes": 124,
+        "prox": 0.04202,
+        "merge_eps": 0.010505
+      },
+      "ref": {
+        "nodes": 94,
+        "segments": 169,
+        "strokes": 77
+      },
+      "delta": {
+        "nodes": 209,
+        "edges": 1093
+      }
+    },
+    {
+      "id": "vacuum",
+      "prox": 0.04136828880000001,
+      "merge_eps": 0.010342072200000002,
+      "canvas_scale_median": 1.03420722,
+      "lean": {
+        "nodes": 149,
+        "edges": 397,
+        "sharp": 71,
+        "strokes": 90,
+        "prox": 0.041368,
+        "merge_eps": 0.010342
+      },
+      "ref": {
+        "nodes": 87,
+        "segments": 168,
+        "strokes": 91
+      },
+      "delta": {
+        "nodes": 62,
+        "edges": 229
+      }
+    },
+    {
+      "id": "vintage_car",
+      "prox": 0.040399112800000005,
+      "merge_eps": 0.010099778200000001,
+      "canvas_scale_median": 1.00997782,
+      "lean": {
+        "nodes": 1989,
+        "edges": 5356,
+        "sharp": 645,
+        "strokes": 412,
+        "prox": 0.040399,
+        "merge_eps": 0.0101
+      },
+      "ref": {
+        "nodes": 220,
+        "segments": 277,
+        "strokes": 163
+      },
+      "delta": {
+        "nodes": 1769,
+        "edges": 5079
+      }
+    }
+  ],
+  "aggregate": {
+    "lean_nodes_total": 11509,
+    "lean_edges_total": 34918,
+    "ref_nodes_total": 4724,
+    "ref_segments_total": 7561,
+    "exact_node_match": 0,
+    "exact_edge_match": 0
+  },
+  "notes": [
+    "Lean side: buildArrangementAugmented with prox = 0.04 \u00d7 median(canvasScale.x) and merge_eps = 0.01 \u00d7 median(canvasScale.x), per Unity's CASSIEParameters defaults (SmallDistance \u00d7 2 for ProximityThreshold, \u00d7 0.5 for MergeConstraintsThreshold).",
+    "spp=8 cubic-Bezier sampling per stroke. No per-mesh prox tuning. See memory: feedback_no-prox-tuning.md.",
+    "Lean strokes can differ from ref strokes due to mirror twins recorded in raw_data but pruned from sketch_graph \u2014 counts may lean high."
+  ]
+}

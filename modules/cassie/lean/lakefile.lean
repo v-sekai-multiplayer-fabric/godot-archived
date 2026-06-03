@@ -129,6 +129,13 @@ lean_exe «walk_probe» where
   root := `WalkProbe
   supportInterpreter := true
 
+-- 65-dataset arrangement parity probe — runs buildArrangementAugmented
+-- on a polylines JSON and prints {nodes, edges, sharp, strokes} for diff
+-- against cassie-data sketch_graph reference.
+lean_exe «arrangement_probe» where
+  root := `ArrangementProbe
+  supportInterpreter := true
+
 -- Critic — wraps modules/cassie/tools/inverse_render/critic.py.
 -- Chamfer + silhouette IOU between an original OBJ and either a
 -- reconstructed OBJ or a cycle_patch JSON dump.

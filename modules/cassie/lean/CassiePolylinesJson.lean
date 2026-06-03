@@ -71,4 +71,38 @@ def loadFile (path : String) : IO (Array (Array Vec3) × Array Nat) := do
   | .ok v => pure v
   | .error e => throw (IO.userError s!"CassiePolylinesJson: {e}")
 
+/-- Read a top-level number field, returning `none` if the key is
+    absent. Used for `prox` (Unity ProximityThreshold = `0.04 ×
+    canvasScale`) and `merge_eps` (Unity mergeConstraintsThreshold =
+    `0.01 × canvasScale`). The caller must derive these from the
+    recorded canvasScale — see `feedback_no-prox-tuning.md`. -/
+private def parseTopFloat (s : String) (key : String)
+    : Except String (Option Float) := do
+  let j ← Json.parse s
+  match j.getObjVal? key with
+  | .error _ => pure none
+  | .ok v =>
+    match jsonToFloat? v with
+    | some f => pure (some f)
+    | none => throw s!"{key} field is not a number"
+
+def parseProx (s : String) : Except String (Option Float) := parseTopFloat s "prox"
+def parseMergeEps (s : String) : Except String (Option Float) := parseTopFloat s "merge_eps"
+
+/-- Read the optional `prox` and `merge_eps` top-level fields. -/
+def loadProxAndMergeEps (path : String) : IO (Option Float × Option Float) := do
+  let contents ← IO.FS.readFile path
+  let prox ← match parseProx contents with
+    | .ok v => pure v
+    | .error e => throw (IO.userError s!"CassiePolylinesJson: {e}")
+  let mEps ← match parseMergeEps contents with
+    | .ok v => pure v
+    | .error e => throw (IO.userError s!"CassiePolylinesJson: {e}")
+  pure (prox, mEps)
+
+/-- Back-compat helper kept for any sites that only need prox. -/
+def loadProx (path : String) : IO (Option Float) := do
+  let (p, _) ← loadProxAndMergeEps path
+  pure p
+
 end CassiePolylinesJson

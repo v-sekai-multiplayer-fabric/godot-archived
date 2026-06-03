@@ -97,7 +97,23 @@ private def aabbOverlap (a b : Vec3 × Vec3) : Bool :=
      a.2.z < b.1.z ∨ a.1.z > b.2.z)
 
 /-- Pairwise crossing finder. Returns, for each polyline, the list of
-    (arcLen, world-space crossing position). -/
+    (arcLen, world-space crossing position).
+
+    For each ordered pair `(i, j)` with `i < j`, sweep the cartesian
+    sample-pair grid `(a, b)` and collect every pair within `prox`.
+    Then cluster adjacent hits in the grid (8-connectivity in row-major
+    emission order is correct because `(a-1, b-1)`, `(a-1, b)`,
+    `(a-1, b+1)`, and `(a, b-1)` are all processed before `(a, b)`).
+    Emit ONE split per cluster — the hit with the smallest squared
+    distance.
+
+    This mirrors Unity's `GetClosestProjection` semantics, which
+    detects each true intersection between two polylines once rather
+    than once per sample-pair within prox. Without the clustering,
+    two parallel-running strokes produce O(samples) spurious splits
+    per pair; the post-split spatial dedupe in `buildArrangement` only
+    catches the world-space overlap, not the arc-length spread.
+    -/
 def findAllSplits (polys : Array (Array Vec3)) (prox : Float)
     : Array (Array Split) := Id.run do
   let P := polys.size
@@ -112,6 +128,13 @@ def findAllSplits (polys : Array (Array Vec3)) (prox : Float)
       let aj := aabbs[j]!
       if ¬ aabbOverlap ai aj then continue
       let pj := polys[j]!
+      -- Phase 1: collect raw hits in row-major (a, b) order.
+      let mut hitA : Array Nat := #[]
+      let mut hitB : Array Nat := #[]
+      let mut hitD2 : Array Float := #[]
+      let mut hitMid : Array Vec3 := #[]
+      let mut hitS : Array Float := #[]
+      let mut hitT : Array Float := #[]
       for a in [:pi.size-1] do
         let a0 := pi[a]!
         let a1 := pi[a+1]!
@@ -123,12 +146,74 @@ def findAllSplits (polys : Array (Array Vec3)) (prox : Float)
           let cpA := add a0 (scl (sub a1 a0) r.s)
           let cpB := add b0 (scl (sub b1 b0) r.t)
           let mid := scl (add cpA cpB) 0.5
-          let segLenA := cls[i]![a+1]! - cls[i]![a]!
-          let segLenB := cls[j]![b+1]! - cls[j]![b]!
-          splits := splits.modify i (·.push
-            { arcLen := cls[i]![a]! + r.s * segLenA, pos := mid })
-          splits := splits.modify j (·.push
-            { arcLen := cls[j]![b]! + r.t * segLenB, pos := mid })
+          hitA := hitA.push a
+          hitB := hitB.push b
+          hitD2 := hitD2.push r.dist2
+          hitMid := hitMid.push mid
+          hitS := hitS.push r.s
+          hitT := hitT.push r.t
+      if hitA.isEmpty then continue
+      -- Phase 2: assign each hit to a cluster id by looking backward
+      -- through already-classified hits for an 8-connected neighbor.
+      let nHits := hitA.size
+      let mut cluster : Array Nat := Array.replicate nHits 0
+      let mut nClusters : Nat := 0
+      for k in [:nHits] do
+        let ak := hitA[k]!
+        let bk := hitB[k]!
+        let mut assigned := false
+        for k' in [:k] do
+          let ak' := hitA[k']!
+          let bk' := hitB[k']!
+          -- |Δa| ≤ 1 ∧ |Δb| ≤ 1 (8-connectivity)
+          let daOK := ak' + 1 ≥ ak ∧ ak + 1 ≥ ak'
+          let dbOK := bk' + 1 ≥ bk ∧ bk + 1 ≥ bk'
+          if daOK ∧ dbOK then
+            cluster := cluster.set! k cluster[k']!
+            assigned := true
+            break
+        if ¬ assigned then
+          cluster := cluster.set! k nClusters
+          nClusters := nClusters + 1
+      -- Phase 3: per cluster, pick the closest hit (min dist²) and
+      -- emit one split on each polyline AT THAT HIT — but skip
+      -- clusters whose minimum lies at a segment-endpoint pair
+      -- (s∈{0,1} and t∈{0,1}). Endpoint-pair minima happen when two
+      -- polylines are parallel and merely come close; the closest pair
+      -- pins to the corner sample. Real crossings have an interior
+      -- minimum on at least one of the two segments. Threshold 0.05
+      -- (5 % of segment length) — looser than the typical sub-sample
+      -- jitter but tight enough that an actual crossing's minimum
+      -- registers as interior on one side.
+      let endpointEps : Float := 0.05
+      for cid in [:nClusters] do
+        let mut bestIx : Option Nat := none
+        let mut bestD2 : Float := prox2 + 1.0
+        for k in [:nHits] do
+          if cluster[k]! = cid ∧ hitD2[k]! < bestD2 then
+            bestD2 := hitD2[k]!
+            bestIx := some k
+        match bestIx with
+        | none => pure ()
+        | some k =>
+          let sV := hitS[k]!
+          let tV := hitT[k]!
+          let sInterior := sV > endpointEps ∧ sV < 1.0 - endpointEps
+          let tInterior := tV > endpointEps ∧ tV < 1.0 - endpointEps
+          if ¬ (sInterior ∨ tInterior) then
+            -- Endpoint-only minimum: skip. The two polylines come
+            -- close at their corners but don't cross.
+            pure ()
+          else
+            let a := hitA[k]!
+            let b := hitB[k]!
+            let segLenA := cls[i]![a+1]! - cls[i]![a]!
+            let segLenB := cls[j]![b+1]! - cls[j]![b]!
+            let mid := hitMid[k]!
+            splits := splits.modify i (·.push
+              { arcLen := cls[i]![a]! + sV * segLenA, pos := mid })
+            splits := splits.modify j (·.push
+              { arcLen := cls[j]![b]! + tV * segLenB, pos := mid })
   return splits
 
 /-- Build the planar arrangement from a list of polylines.
