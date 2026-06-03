@@ -5,6 +5,8 @@
 #include "cassie_beautifier.h"
 #include "cassie_beautifier_params.h"
 #include "cassie_path_3d.h"
+#include "cassie_sketcher.h"
+#include "cassie_stroke_packet.h"
 #include "cassie_surface.h"
 #include "cassie_triangulator.h"
 #include "constraints/cassie_constraint.h"
@@ -62,6 +64,8 @@ void initialize_cassie_module(ModuleInitializationLevel p_level) {
 	ClassDB::register_class<CassieBeautifierParams>();
 	ClassDB::register_class<CassieSketchContext>();
 	ClassDB::register_class<CassieBeautifier>();
+	ClassDB::register_class<CassieStrokePacket>();
+	ClassDB::register_class<CassieSketcher>();
 }
 
 void uninitialize_cassie_module(ModuleInitializationLevel p_level) {

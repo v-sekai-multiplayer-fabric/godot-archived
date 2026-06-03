@@ -28,6 +28,14 @@ var just_ended: bool = false
 
 var prev_active: bool = false
 
+# Bit-determinism: creation_time MUST be a per-stroke monotonic value
+# (sample_index * sample_dt), NOT Time.get_ticks_msec. Two peers running
+# Beautify on the same raw samples have to land on the same g1 sections
+# and is_valid result, which means same creation_times. Wall-clock reads
+# leak across the multiplayer fan-out and break the determinism contract.
+@export var sample_dt: float = 1.0 / 60.0
+var _sample_index: int = 0
+
 
 func _ready() -> void:
 	if canvas == null:
@@ -41,12 +49,14 @@ func _process(_delta: float) -> void:
 		# Stroke begin.
 		simple_sketch.stroke_begin()
 		_input_stroke = CassieInputStroke.new()
+		_sample_index = 0
 
 	if active and prev_active:
 		var point: Vector3 = canvas.to_local(global_transform.origin)
 		simple_sketch.stroke_add(point, pressure / canvas.scale.x, color)
 		if _input_stroke != null:
-			_input_stroke.add_sample(point, Time.get_ticks_msec() * 0.001, pressure)
+			_input_stroke.add_sample(point, float(_sample_index) * sample_dt, pressure)
+			_sample_index += 1
 
 	if not active and prev_active:
 		# Stroke end.

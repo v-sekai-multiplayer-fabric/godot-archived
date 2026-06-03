@@ -2,6 +2,7 @@
 
 #include "core/math/math_funcs.h"
 #include "core/object/class_db.h"
+#include "core/templates/sort_array.h"
 
 void CassieSketchGraphNode::add_edge_id(int p_edge_id) {
 	edge_ids.push_back(p_edge_id);
@@ -925,6 +926,49 @@ Array CassieSketchGraph::find_cycles() const {
 			}
 			(void)closed;
 		}
+	}
+
+	// Determinism guard: although Godot's HashMap/HashSet iterate in
+	// insertion order — so this loop is already insertion-stable — we
+	// further canonicalize the emitted list by sorting cycles
+	// lexicographically by their SORTED edge-id signature. This keeps the
+	// list order invariant under stroke-insertion-order changes (e.g. a
+	// session replayed with strokes committed in a different order across
+	// peers) and makes multi-peer comparisons trivial. Per-cycle traversal
+	// order is preserved so sample_cycle_boundary still picks the correct
+	// edge orientation.
+	struct CycleEntry {
+		PackedInt32Array cycle;
+		LocalVector<int> sig;
+	};
+	LocalVector<CycleEntry> entries;
+	entries.resize(out.size());
+	for (int i = 0; i < out.size(); ++i) {
+		CycleEntry &e = entries[i];
+		e.cycle = out[i];
+		e.sig.resize(e.cycle.size());
+		for (int j = 0; j < e.cycle.size(); ++j) {
+			e.sig[j] = e.cycle[j];
+		}
+		SortArray<int> sorter;
+		sorter.sort(e.sig.ptr(), e.sig.size());
+	}
+	struct CycleLess {
+		bool operator()(const CycleEntry &a, const CycleEntry &b) const {
+			const int n = MIN(int(a.sig.size()), int(b.sig.size()));
+			for (int i = 0; i < n; ++i) {
+				if (a.sig[i] != b.sig[i]) {
+					return a.sig[i] < b.sig[i];
+				}
+			}
+			return a.sig.size() < b.sig.size();
+		}
+	};
+	SortArray<CycleEntry, CycleLess> entries_sorter;
+	entries_sorter.sort(entries.ptr(), entries.size());
+	out.clear();
+	for (uint32_t i = 0; i < entries.size(); ++i) {
+		out.push_back(entries[i].cycle);
 	}
 	return out;
 }

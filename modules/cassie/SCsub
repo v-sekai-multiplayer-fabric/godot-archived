@@ -76,6 +76,30 @@ env_cassie.Append(CPPDEFINES=[
 if BUILD_QUAD_MESHING:
     env_cassie.Append(CPPDEFINES=["CASSIE_QUAD_MESHING"])
 
+# --- Bit-determinism flags ---
+# xr-grid runs Beautify independently on every peer that receives a raw
+# stroke sample packet. Bit-determinism of the beautify chain is the
+# property that lets us avoid broadcasting any post-beautify state. The
+# C++ side is clean (no Time::, no Math::random), the GDScript side
+# (sketch_tool.gd) uses a per-stroke monotonic sample index instead of
+# wall-clock time, and Godot's HashMap/HashSet iterate insertion-stable.
+# What remains is the floating-point compiler contract: no -ffast-math
+# anywhere in the chain, strict IEEE-754 evaluation. Geogram + PMP
+# subtrees compile under env_geogram (a separate clone), so this affects
+# only the CASSIE TUs; if a third-party subtree later starts leaking
+# fast-math through its headers, it must be excluded explicitly.
+_compiler = str(env_cassie.get("CC", "")).lower() + " " + str(env_cassie.get("CXX", "")).lower()
+if env_cassie.get("platform") == "windows" and "clang" not in _compiler and "g++" not in _compiler:
+    # MSVC: /fp:strict disables fused-multiply-add reassociation and
+    # holds rounding mode constant. Excludes MinGW (g++) and clang-cl.
+    env_cassie.Append(CCFLAGS=["/fp:strict"])
+elif "clang" in _compiler:
+    env_cassie.Append(CCFLAGS=["-ffp-model=strict"])
+elif "g++" in _compiler or "gcc" in _compiler:
+    # GCC: no -ffp-model. -frounding-math + -fsignaling-nans approximates
+    # the same constraint set.
+    env_cassie.Append(CCFLAGS=["-frounding-math", "-fsignaling-nans"])
+
 # --- SPIR-V → byte array headers ---
 # For each .spv under thirdparty/avbd/, emit a sibling .spv.gen.h with
 # the bytes baked into a `static constexpr uint8_t <name>_spv[]` array
