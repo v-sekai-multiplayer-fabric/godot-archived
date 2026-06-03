@@ -6,12 +6,17 @@
 #include "src/xr_grid_entity_packet.h"
 #include "src/xr_grid_fabric_manager.h"
 #include "src/xr_grid_fabric_transform_sync.h"
+#include "src/xr_grid_flatscreen_controller.h"
+#include "src/xr_grid_hand.h"
 #include "src/xr_grid_orientation_orb.h"
 #include "src/xr_grid_remote_player.h"
 #include "src/xr_grid_remote_player_manager.h"
 #include "src/xr_grid_stroke_channel.h"
 #include "src/xr_grid_swing_twist_codec.h"
 #include "src/xr_grid_vsk_version.h"
+#include "src/xr_grid_world_grab.h"
+#include "src/xr_grid_xr_origin.h"
+#include "src/xr_grid_xr_pinch.h"
 #include "src/xr_grid_zone_server.h"
 
 void initialize_xr_grid_module(ModuleInitializationLevel p_level) {
@@ -29,6 +34,11 @@ void initialize_xr_grid_module(ModuleInitializationLevel p_level) {
 	ClassDB::register_class<XrGridRemotePlayer>();
 	ClassDB::register_class<XrGridRemotePlayerManager>();
 	ClassDB::register_class<XrGridZoneServer>();
+	ClassDB::register_class<XrGridWorldGrab>();
+	ClassDB::register_class<XrGridXROrigin>();
+	ClassDB::register_class<XrGridHand>();
+	ClassDB::register_class<XrGridXrPinch>();
+	ClassDB::register_class<XrGridFlatscreenController>();
 }
 
 void uninitialize_xr_grid_module(ModuleInitializationLevel p_level) {
