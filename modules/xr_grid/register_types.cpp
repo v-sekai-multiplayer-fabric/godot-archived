@@ -47,7 +47,7 @@ void initialize_xr_grid_module(ModuleInitializationLevel p_level) {
 	ClassDB::register_class<XRGridWorldGrab>();
 	ClassDB::register_class<XRGridXROrigin>();
 	ClassDB::register_class<XRGridHand>();
-	ClassDB::register_class<XRGridXrPinch>();
+	ClassDB::register_class<XRGridXRPinch>();
 	ClassDB::register_class<XRGridFlatscreenController>();
 	ClassDB::register_class<XRGridSimpleSketch>();
 	ClassDB::register_class<XRGridSketchTool>();

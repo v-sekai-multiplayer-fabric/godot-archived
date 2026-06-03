@@ -7,7 +7,7 @@
 #include "core/math/math_funcs.h"
 #include "core/object/class_db.h"
 
-XRGridXrPinch::XRGridXrPinch() {
+XRGridXRPinch::XRGridXRPinch() {
 	world_grab.instantiate();
 	left_hand_just_grabbed.instantiate();
 	right_hand_just_grabbed.instantiate();
@@ -15,7 +15,7 @@ XRGridXrPinch::XRGridXrPinch() {
 	right_hand_just_ungrabbed.instantiate();
 }
 
-void XRGridXrPinch::_handle_debounce(double p_current_grab, double p_dt, bool p_is_left) {
+void XRGridXRPinch::_handle_debounce(double p_current_grab, double p_dt, bool p_is_left) {
 	double &timer = p_is_left ? hand_left_grab_debounce_timer : hand_right_grab_debounce_timer;
 	bool &last_state = p_is_left ? last_hand_left_grab_state : last_hand_right_grab_state;
 	const bool is_grabbing = p_current_grab > 0.0;
@@ -30,7 +30,7 @@ void XRGridXrPinch::_handle_debounce(double p_current_grab, double p_dt, bool p_
 	}
 }
 
-void XRGridXrPinch::_apply_velocity(double p_dt) {
+void XRGridXRPinch::_apply_velocity(double p_dt) {
 	linear_velocity *= real_t(1.0 - linear_dampening);
 	target_transform.origin += linear_velocity * real_t(p_dt);
 	const real_t angular_speed = angular_velocity.length();
@@ -41,7 +41,7 @@ void XRGridXrPinch::_apply_velocity(double p_dt) {
 	}
 }
 
-void XRGridXrPinch::_store_velocity(const Transform3D &p_prev,
+void XRGridXRPinch::_store_velocity(const Transform3D &p_prev,
 		const Transform3D &p_cur, double p_dt) {
 	if (p_dt <= 0.0) {
 		return;
@@ -56,12 +56,12 @@ void XRGridXrPinch::_store_velocity(const Transform3D &p_prev,
 	angular_velocity = axis * (amount / real_t(p_dt));
 }
 
-bool XRGridXrPinch::_both_hands_just_grabbed() const {
+bool XRGridXRPinch::_both_hands_just_grabbed() const {
 	return left_hand_just_grabbed.is_valid() && right_hand_just_grabbed.is_valid() &&
 			left_hand_just_grabbed->get_value() && right_hand_just_grabbed->get_value();
 }
 
-void XRGridXrPinch::_update_hand_grab_status(bool p_hand_grab,
+void XRGridXRPinch::_update_hand_grab_status(bool p_hand_grab,
 		double p_prev_hand_grab,
 		const Ref<XRGridBoolTimer> &p_just_grabbed,
 		const Ref<XRGridBoolTimer> &p_just_ungrabbed) {
@@ -73,21 +73,21 @@ void XRGridXrPinch::_update_hand_grab_status(bool p_hand_grab,
 	}
 }
 
-void XRGridXrPinch::_set_pinch_pivot_and_transform(const Vector3 &p_prev_l,
+void XRGridXRPinch::_set_pinch_pivot_and_transform(const Vector3 &p_prev_l,
 		const Vector3 &p_prev_r, const Vector3 &p_cur_l, const Vector3 &p_cur_r) {
 	from_pivot = (p_prev_l + p_prev_r) * real_t(0.5);
 	to_pivot = (p_cur_l + p_cur_r) * real_t(0.5);
 	delta_transform = world_grab->get_pinch_transform(p_prev_l, p_prev_r, p_cur_l, p_cur_r);
 }
 
-void XRGridXrPinch::_set_orbit_pivot_and_transform(const Vector3 &p_prev_l,
+void XRGridXRPinch::_set_orbit_pivot_and_transform(const Vector3 &p_prev_l,
 		const Vector3 &p_prev_r, const Vector3 &p_cur_l, const Vector3 &p_cur_r) {
 	from_pivot = p_prev_l;
 	to_pivot = p_prev_r;
 	delta_transform = world_grab->get_orbit_transform(p_prev_l, p_prev_r, p_cur_l, p_cur_r);
 }
 
-void XRGridXrPinch::_notification(int p_what) {
+void XRGridXRPinch::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY: {
 			if (!hand_left_path.is_empty()) {
@@ -178,27 +178,27 @@ void XRGridXrPinch::_notification(int p_what) {
 	}
 }
 
-void XRGridXrPinch::_bind_methods() {
+void XRGridXRPinch::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_hand_left_path", "p"),
-			&XRGridXrPinch::set_hand_left_path);
+			&XRGridXRPinch::set_hand_left_path);
 	ClassDB::bind_method(D_METHOD("get_hand_left_path"),
-			&XRGridXrPinch::get_hand_left_path);
+			&XRGridXRPinch::get_hand_left_path);
 	ClassDB::bind_method(D_METHOD("set_hand_right_path", "p"),
-			&XRGridXrPinch::set_hand_right_path);
+			&XRGridXRPinch::set_hand_right_path);
 	ClassDB::bind_method(D_METHOD("get_hand_right_path"),
-			&XRGridXrPinch::get_hand_right_path);
+			&XRGridXRPinch::get_hand_right_path);
 	ClassDB::bind_method(D_METHOD("set_debounce_duration", "v"),
-			&XRGridXrPinch::set_debounce_duration);
+			&XRGridXRPinch::set_debounce_duration);
 	ClassDB::bind_method(D_METHOD("get_debounce_duration"),
-			&XRGridXrPinch::get_debounce_duration);
+			&XRGridXRPinch::get_debounce_duration);
 	ClassDB::bind_method(D_METHOD("set_linear_dampening", "v"),
-			&XRGridXrPinch::set_linear_dampening);
+			&XRGridXRPinch::set_linear_dampening);
 	ClassDB::bind_method(D_METHOD("get_linear_dampening"),
-			&XRGridXrPinch::get_linear_dampening);
+			&XRGridXRPinch::get_linear_dampening);
 	ClassDB::bind_method(D_METHOD("set_angular_dampening", "v"),
-			&XRGridXrPinch::set_angular_dampening);
+			&XRGridXRPinch::set_angular_dampening);
 	ClassDB::bind_method(D_METHOD("get_angular_dampening"),
-			&XRGridXrPinch::get_angular_dampening);
+			&XRGridXRPinch::get_angular_dampening);
 
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "hand_left_path"),
 			"set_hand_left_path", "get_hand_left_path");

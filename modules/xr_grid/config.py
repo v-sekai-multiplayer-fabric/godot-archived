@@ -27,7 +27,7 @@ def get_doc_classes():
         "XRGridWorldGrab",
         "XRGridXROrigin",
         "XRGridHand",
-        "XRGridXrPinch",
+        "XRGridXRPinch",
         "XRGridFlatscreenController",
         # Rendering
         "XRGridSimpleSketch",

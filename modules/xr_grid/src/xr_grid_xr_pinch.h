@@ -14,8 +14,8 @@
 #include "scene/3d/node_3d.h"
 #include "scene/3d/xr/xr_nodes.h"
 
-class XRGridXrPinch : public Node3D {
-	GDCLASS(XRGridXrPinch, Node3D);
+class XRGridXRPinch : public Node3D {
+	GDCLASS(XRGridXRPinch, Node3D);
 
 public:
 	enum Mode {
@@ -82,7 +82,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	XRGridXrPinch();
+	XRGridXRPinch();
 
 	void set_hand_left_path(const NodePath &p_path) { hand_left_path = p_path; }
 	NodePath get_hand_left_path() const { return hand_left_path; }
@@ -96,4 +96,4 @@ public:
 	double get_angular_dampening() const { return angular_dampening; }
 };
 
-VARIANT_ENUM_CAST(XRGridXrPinch::Mode);
+VARIANT_ENUM_CAST(XRGridXRPinch::Mode);
