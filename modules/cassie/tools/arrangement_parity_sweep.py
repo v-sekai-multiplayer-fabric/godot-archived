@@ -42,11 +42,17 @@ from pathlib import Path
 
 # Unity's CASSIEParameters defaults at unit canvas scale, per
 # E:/cassie/Assets/Parameters/CASSIEParameters.cs:
-#   ProximityThreshold        = SmallDistance × 2   = 0.04
-#   MergeConstraintsThreshold = SmallDistance × 0.5 = 0.01
-# Both scale linearly with canvasScale at runtime.
+#   ProximityThreshold           = SmallDistance × 2   = 0.04
+#   MergeConstraintsThreshold    = SmallDistance × 0.5 = 0.01
+#   SnapToExistingNodeThreshold  = SmallDistance × 1.0 = 0.02
+# Prox is for intersection detection. Merge_eps for the planar
+# arrangement's node consolidation uses SnapToExistingNode — Unity's
+# rule for "is this snap close enough to an existing graph node".
+# (MergeConstraints is for constraint-event coalescing during
+# beautification, not for graph nodes.) All scale linearly with
+# canvasScale at runtime.
 UNITY_PROX_BASE = 0.04
-UNITY_MERGE_EPS_BASE = 0.01
+UNITY_MERGE_EPS_BASE = 0.02
 # Samples per cubic Bezier piece produced by flatten_ctrl_pts. Lets the
 # Lean side recover cubic boundaries and emit at most one split per
 # cubic-cubic pair (Unity's intersection unit) instead of one per
@@ -134,17 +140,56 @@ def stroke_cubics(ctrl):
     return cubs
 
 
+def project_to_polyline(cp, pts, cum):
+    """Find the arc-length on `pts` where the linear projection of `cp`
+    onto the nearest polyline segment lands. Returns the refined
+    arc-length, which can be anywhere within a segment — not pinned to
+    sample indices. The split's `pos` stays as the original constraint
+    world position so two strokes whose constraints share a world
+    point produce nodes that mergeEps-merge into one."""
+    best_d2 = float("inf")
+    best_arc = 0.0
+    for i in range(len(pts) - 1):
+        ax, ay, az = pts[i]
+        bx, by, bz = pts[i + 1]
+        dx, dy, dz = bx - ax, by - ay, bz - az
+        seg_len2 = dx*dx + dy*dy + dz*dz
+        if seg_len2 < 1e-20:
+            continue
+        ux = cp[0] - ax
+        uy = cp[1] - ay
+        uz = cp[2] - az
+        s = (ux*dx + uy*dy + uz*dz) / seg_len2
+        if s < 0.0:
+            s = 0.0
+        elif s > 1.0:
+            s = 1.0
+        px = ax + s * dx
+        py = ay + s * dy
+        pz = az + s * dz
+        d2 = (cp[0] - px) ** 2 + (cp[1] - py) ** 2 + (cp[2] - pz) ** 2
+        if d2 < best_d2:
+            best_d2 = d2
+            seg_len = seg_len2 ** 0.5
+            best_arc = cum[i] + s * seg_len
+    return best_arc
+
+
 def stroke_splits(stroke, pts):
     """Convert each appliedPositionConstraint to a (arcLen, pos) split
     on the stroke's polyline. These are Unity's draw-time intersection
     snaps — the temporal record we trust over re-derived geometry.
 
+    arc-length is sub-sample-precise via `project_to_polyline` so two
+    constraints at the same world point on a curving stroke produce
+    arc-lengths that match within polyline approximation error,
+    avoiding the spurious node duplication that nearest-sample snap
+    causes.
+
     Schema variants:
       old (e.g. 01-1-1): constraint is just `{x, y, z}` (no flags)
       new (e.g. hat):    `{position: {x,y,z}, isIntersection, ...}`
-    Both are passed through; the arrangement's mergeEps handles
-    endpoint-coincident snaps and `buildArrangementFromSplits`
-    drops splits that don't lie inside the polyline arc-length window."""
+    """
     constraints = stroke.get("appliedPositionConstraints", [])
     if not constraints or len(pts) < 2:
         return []
@@ -162,15 +207,9 @@ def stroke_splits(stroke, pts):
             pos = c
         else:
             continue
-        cx, cy, cz = pos.get("x", 0.0), pos.get("y", 0.0), pos.get("z", 0.0)
-        best_d2 = float("inf")
-        best_i = 0
-        for i, p in enumerate(pts):
-            d2 = (p[0] - cx) ** 2 + (p[1] - cy) ** 2 + (p[2] - cz) ** 2
-            if d2 < best_d2:
-                best_d2 = d2
-                best_i = i
-        splits.append({"arcLen": cum[best_i], "pos": [cx, cy, cz]})
+        cp = (pos.get("x", 0.0), pos.get("y", 0.0), pos.get("z", 0.0))
+        arc = project_to_polyline(cp, pts, cum)
+        splits.append({"arcLen": arc, "pos": [cp[0], cp[1], cp[2]]})
     return splits
 
 

@@ -8,15 +8,15 @@
     {
       "id": "01-1-1",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 78,
-        "edges": 75,
-        "sharp": 10,
+        "nodes": 59,
+        "edges": 70,
+        "sharp": 13,
         "strokes": 59,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -26,22 +26,22 @@
         "strokes": 39
       },
       "delta": {
-        "nodes": 21,
-        "edges": 1
+        "nodes": 2,
+        "edges": -4
       }
     },
     {
       "id": "01-1-2",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 80,
-        "edges": 87,
-        "sharp": 14,
+        "nodes": 74,
+        "edges": 85,
+        "sharp": 17,
         "strokes": 60,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -51,22 +51,22 @@
         "strokes": 40
       },
       "delta": {
-        "nodes": 23,
-        "edges": 4
+        "nodes": 17,
+        "edges": 2
       }
     },
     {
       "id": "01-2-1",
       "prox": 0.118659706,
-      "merge_eps": 0.0296649265,
+      "merge_eps": 0.059329853,
       "canvas_scale_median": 2.96649265,
       "lean": {
-        "nodes": 45,
-        "edges": 67,
-        "sharp": 13,
+        "nodes": 20,
+        "edges": 53,
+        "sharp": 11,
         "strokes": 58,
         "prox": 0.11866,
-        "merge_eps": 0.029665,
+        "merge_eps": 0.05933,
         "spp": 8,
         "mode": "temporal"
       },
@@ -76,22 +76,22 @@
         "strokes": 34
       },
       "delta": {
-        "nodes": 7,
-        "edges": 10
+        "nodes": -18,
+        "edges": -4
       }
     },
     {
       "id": "01-2-2",
       "prox": 0.0532949448,
-      "merge_eps": 0.0133237362,
+      "merge_eps": 0.0266474724,
       "canvas_scale_median": 1.33237362,
       "lean": {
-        "nodes": 28,
-        "edges": 37,
-        "sharp": 7,
+        "nodes": 25,
+        "edges": 35,
+        "sharp": 8,
         "strokes": 32,
         "prox": 0.053295,
-        "merge_eps": 0.013324,
+        "merge_eps": 0.026647,
         "spp": 8,
         "mode": "temporal"
       },
@@ -101,22 +101,22 @@
         "strokes": 16
       },
       "delta": {
-        "nodes": 9,
-        "edges": 7
+        "nodes": 6,
+        "edges": 5
       }
     },
     {
       "id": "02-1-1",
       "prox": 0.0402244712,
-      "merge_eps": 0.0100561178,
+      "merge_eps": 0.0201122356,
       "canvas_scale_median": 1.00561178,
       "lean": {
-        "nodes": 81,
-        "edges": 89,
-        "sharp": 28,
+        "nodes": 67,
+        "edges": 78,
+        "sharp": 27,
         "strokes": 80,
         "prox": 0.040224,
-        "merge_eps": 0.010056,
+        "merge_eps": 0.020112,
         "spp": 8,
         "mode": "temporal"
       },
@@ -126,22 +126,22 @@
         "strokes": 56
       },
       "delta": {
-        "nodes": 19,
-        "edges": 7
+        "nodes": 5,
+        "edges": -4
       }
     },
     {
       "id": "02-1-2",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 106,
-        "edges": 98,
-        "sharp": 11,
+        "nodes": 80,
+        "edges": 97,
+        "sharp": 10,
         "strokes": 63,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -151,22 +151,22 @@
         "strokes": 64
       },
       "delta": {
-        "nodes": 22,
-        "edges": -37
+        "nodes": -4,
+        "edges": -38
       }
     },
     {
       "id": "02-2-1",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 93,
-        "edges": 77,
-        "sharp": 14,
+        "nodes": 69,
+        "edges": 67,
+        "sharp": 18,
         "strokes": 67,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -176,22 +176,22 @@
         "strokes": 48
       },
       "delta": {
-        "nodes": 25,
-        "edges": -13
+        "nodes": 1,
+        "edges": -23
       }
     },
     {
       "id": "02-2-2",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 87,
-        "edges": 83,
-        "sharp": 19,
+        "nodes": 68,
+        "edges": 81,
+        "sharp": 18,
         "strokes": 63,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -201,22 +201,22 @@
         "strokes": 56
       },
       "delta": {
-        "nodes": 24,
-        "edges": -11
+        "nodes": 5,
+        "edges": -13
       }
     },
     {
       "id": "03-1-1",
       "prox": 0.055882182,
-      "merge_eps": 0.0139705455,
+      "merge_eps": 0.027941091,
       "canvas_scale_median": 1.39705455,
       "lean": {
-        "nodes": 64,
-        "edges": 53,
-        "sharp": 9,
+        "nodes": 32,
+        "edges": 31,
+        "sharp": 6,
         "strokes": 44,
         "prox": 0.055882,
-        "merge_eps": 0.013971,
+        "merge_eps": 0.027941,
         "spp": 8,
         "mode": "temporal"
       },
@@ -226,22 +226,22 @@
         "strokes": 30
       },
       "delta": {
-        "nodes": 9,
-        "edges": -9
+        "nodes": -23,
+        "edges": -31
       }
     },
     {
       "id": "03-1-2",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 58,
-        "edges": 64,
-        "sharp": 7,
+        "nodes": 48,
+        "edges": 60,
+        "sharp": 6,
         "strokes": 27,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -251,22 +251,22 @@
         "strokes": 31
       },
       "delta": {
-        "nodes": 0,
-        "edges": -40
+        "nodes": -10,
+        "edges": -44
       }
     },
     {
       "id": "03-2-1",
       "prox": 0.040884714,
-      "merge_eps": 0.0102211785,
+      "merge_eps": 0.020442357,
       "canvas_scale_median": 1.02211785,
       "lean": {
-        "nodes": 55,
-        "edges": 46,
+        "nodes": 43,
+        "edges": 43,
         "sharp": 11,
         "strokes": 41,
         "prox": 0.040885,
-        "merge_eps": 0.010221,
+        "merge_eps": 0.020442,
         "spp": 8,
         "mode": "temporal"
       },
@@ -276,22 +276,22 @@
         "strokes": 28
       },
       "delta": {
-        "nodes": 15,
-        "edges": -12
+        "nodes": 3,
+        "edges": -15
       }
     },
     {
       "id": "03-2-2",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 87,
-        "edges": 104,
-        "sharp": 3,
+        "nodes": 75,
+        "edges": 97,
+        "sharp": 4,
         "strokes": 57,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -301,22 +301,22 @@
         "strokes": 36
       },
       "delta": {
-        "nodes": 24,
-        "edges": -17
+        "nodes": 12,
+        "edges": -24
       }
     },
     {
       "id": "04-1-1",
       "prox": 0.04036098,
-      "merge_eps": 0.010090245,
+      "merge_eps": 0.02018049,
       "canvas_scale_median": 1.0090245,
       "lean": {
-        "nodes": 57,
-        "edges": 64,
-        "sharp": 8,
+        "nodes": 51,
+        "edges": 63,
+        "sharp": 9,
         "strokes": 35,
         "prox": 0.040361,
-        "merge_eps": 0.01009,
+        "merge_eps": 0.02018,
         "spp": 8,
         "mode": "temporal"
       },
@@ -326,22 +326,22 @@
         "strokes": 23
       },
       "delta": {
-        "nodes": 22,
-        "edges": -1
+        "nodes": 16,
+        "edges": -2
       }
     },
     {
       "id": "04-1-2",
       "prox": 0.042794694800000005,
-      "merge_eps": 0.010698673700000001,
+      "merge_eps": 0.021397347400000002,
       "canvas_scale_median": 1.06986737,
       "lean": {
-        "nodes": 66,
-        "edges": 59,
-        "sharp": 7,
+        "nodes": 52,
+        "edges": 54,
+        "sharp": 8,
         "strokes": 44,
         "prox": 0.042795,
-        "merge_eps": 0.010699,
+        "merge_eps": 0.021397,
         "spp": 8,
         "mode": "temporal"
       },
@@ -351,22 +351,22 @@
         "strokes": 53
       },
       "delta": {
-        "nodes": 0,
-        "edges": -36
+        "nodes": -14,
+        "edges": -41
       }
     },
     {
       "id": "04-2-1",
       "prox": 0.0823470972,
-      "merge_eps": 0.0205867743,
+      "merge_eps": 0.0411735486,
       "canvas_scale_median": 2.05867743,
       "lean": {
-        "nodes": 68,
-        "edges": 104,
-        "sharp": 14,
+        "nodes": 34,
+        "edges": 67,
+        "sharp": 9,
         "strokes": 53,
         "prox": 0.082347,
-        "merge_eps": 0.020587,
+        "merge_eps": 0.041174,
         "spp": 8,
         "mode": "temporal"
       },
@@ -376,22 +376,22 @@
         "strokes": 71
       },
       "delta": {
-        "nodes": -32,
-        "edges": -67
+        "nodes": -66,
+        "edges": -104
       }
     },
     {
       "id": "04-2-2",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 65,
-        "edges": 61,
+        "nodes": 58,
+        "edges": 59,
         "sharp": 9,
         "strokes": 43,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -401,22 +401,22 @@
         "strokes": 51
       },
       "delta": {
-        "nodes": -3,
-        "edges": -46
+        "nodes": -10,
+        "edges": -48
       }
     },
     {
       "id": "05-1-1",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 73,
+        "nodes": 71,
         "edges": 88,
         "sharp": 11,
         "strokes": 69,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -426,22 +426,22 @@
         "strokes": 93
       },
       "delta": {
-        "nodes": -18,
+        "nodes": -20,
         "edges": -79
       }
     },
     {
       "id": "05-1-2",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 72,
-        "edges": 86,
-        "sharp": 17,
+        "nodes": 68,
+        "edges": 84,
+        "sharp": 18,
         "strokes": 61,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -451,22 +451,22 @@
         "strokes": 88
       },
       "delta": {
-        "nodes": -32,
-        "edges": -105
+        "nodes": -36,
+        "edges": -107
       }
     },
     {
       "id": "05-2-1",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 67,
-        "edges": 91,
-        "sharp": 14,
+        "nodes": 60,
+        "edges": 89,
+        "sharp": 11,
         "strokes": 70,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -476,22 +476,22 @@
         "strokes": 91
       },
       "delta": {
-        "nodes": -10,
-        "edges": -53
+        "nodes": -17,
+        "edges": -55
       }
     },
     {
       "id": "05-2-2",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 71,
+        "nodes": 63,
         "edges": 74,
-        "sharp": 11,
+        "sharp": 13,
         "strokes": 54,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -501,22 +501,22 @@
         "strokes": 70
       },
       "delta": {
-        "nodes": -20,
+        "nodes": -28,
         "edges": -88
       }
     },
     {
       "id": "06-1-1",
       "prox": 0.040262837600000004,
-      "merge_eps": 0.010065709400000001,
+      "merge_eps": 0.020131418800000002,
       "canvas_scale_median": 1.00657094,
       "lean": {
-        "nodes": 60,
-        "edges": 53,
-        "sharp": 12,
+        "nodes": 55,
+        "edges": 52,
+        "sharp": 13,
         "strokes": 41,
         "prox": 0.040263,
-        "merge_eps": 0.010066,
+        "merge_eps": 0.020131,
         "spp": 8,
         "mode": "temporal"
       },
@@ -526,22 +526,22 @@
         "strokes": 34
       },
       "delta": {
-        "nodes": 23,
-        "edges": 2
+        "nodes": 18,
+        "edges": 1
       }
     },
     {
       "id": "06-1-2",
       "prox": 0.09216649040000001,
-      "merge_eps": 0.023041622600000002,
+      "merge_eps": 0.046083245200000005,
       "canvas_scale_median": 2.30416226,
       "lean": {
-        "nodes": 58,
-        "edges": 66,
-        "sharp": 10,
+        "nodes": 33,
+        "edges": 52,
+        "sharp": 9,
         "strokes": 43,
         "prox": 0.092166,
-        "merge_eps": 0.023042,
+        "merge_eps": 0.046083,
         "spp": 8,
         "mode": "temporal"
       },
@@ -551,22 +551,22 @@
         "strokes": 44
       },
       "delta": {
-        "nodes": -3,
-        "edges": -18
+        "nodes": -28,
+        "edges": -32
       }
     },
     {
       "id": "06-2-1",
       "prox": 0.0572128,
-      "merge_eps": 0.0143032,
+      "merge_eps": 0.0286064,
       "canvas_scale_median": 1.43032,
       "lean": {
-        "nodes": 46,
-        "edges": 52,
-        "sharp": 3,
+        "nodes": 50,
+        "edges": 51,
+        "sharp": 4,
         "strokes": 38,
         "prox": 0.057213,
-        "merge_eps": 0.014303,
+        "merge_eps": 0.028606,
         "spp": 8,
         "mode": "temporal"
       },
@@ -576,22 +576,22 @@
         "strokes": 39
       },
       "delta": {
-        "nodes": 11,
-        "edges": 2
+        "nodes": 15,
+        "edges": 1
       }
     },
     {
       "id": "06-2-2",
       "prox": 0.040480776,
-      "merge_eps": 0.010120194,
+      "merge_eps": 0.020240388,
       "canvas_scale_median": 1.0120194,
       "lean": {
-        "nodes": 65,
-        "edges": 74,
-        "sharp": 11,
+        "nodes": 57,
+        "edges": 70,
+        "sharp": 9,
         "strokes": 39,
         "prox": 0.040481,
-        "merge_eps": 0.01012,
+        "merge_eps": 0.02024,
         "spp": 8,
         "mode": "temporal"
       },
@@ -601,22 +601,22 @@
         "strokes": 35
       },
       "delta": {
-        "nodes": 21,
-        "edges": 5
+        "nodes": 13,
+        "edges": 1
       }
     },
     {
       "id": "07-1-1",
       "prox": 0.0402798844,
-      "merge_eps": 0.0100699711,
+      "merge_eps": 0.0201399422,
       "canvas_scale_median": 1.00699711,
       "lean": {
-        "nodes": 87,
-        "edges": 104,
-        "sharp": 20,
+        "nodes": 63,
+        "edges": 100,
+        "sharp": 22,
         "strokes": 71,
         "prox": 0.04028,
-        "merge_eps": 0.01007,
+        "merge_eps": 0.02014,
         "spp": 8,
         "mode": "temporal"
       },
@@ -626,22 +626,22 @@
         "strokes": 47
       },
       "delta": {
-        "nodes": 32,
-        "edges": 11
+        "nodes": 8,
+        "edges": 7
       }
     },
     {
       "id": "07-1-2",
       "prox": 0.04061536,
-      "merge_eps": 0.01015384,
+      "merge_eps": 0.02030768,
       "canvas_scale_median": 1.015384,
       "lean": {
-        "nodes": 109,
-        "edges": 107,
-        "sharp": 20,
+        "nodes": 82,
+        "edges": 102,
+        "sharp": 24,
         "strokes": 52,
         "prox": 0.040615,
-        "merge_eps": 0.010154,
+        "merge_eps": 0.020308,
         "spp": 8,
         "mode": "temporal"
       },
@@ -651,22 +651,22 @@
         "strokes": 38
       },
       "delta": {
-        "nodes": 11,
-        "edges": -48
+        "nodes": -16,
+        "edges": -53
       }
     },
     {
       "id": "07-2-1",
       "prox": 0.08940157879999999,
-      "merge_eps": 0.022350394699999998,
+      "merge_eps": 0.044700789399999996,
       "canvas_scale_median": 2.23503947,
       "lean": {
-        "nodes": 41,
-        "edges": 48,
+        "nodes": 26,
+        "edges": 42,
         "sharp": 9,
         "strokes": 45,
         "prox": 0.089402,
-        "merge_eps": 0.02235,
+        "merge_eps": 0.044701,
         "spp": 8,
         "mode": "temporal"
       },
@@ -676,22 +676,22 @@
         "strokes": 35
       },
       "delta": {
-        "nodes": -4,
-        "edges": -22
+        "nodes": -19,
+        "edges": -28
       }
     },
     {
       "id": "07-2-2",
       "prox": 0.06621581080000001,
-      "merge_eps": 0.016553952700000003,
+      "merge_eps": 0.033107905400000005,
       "canvas_scale_median": 1.65539527,
       "lean": {
-        "nodes": 81,
-        "edges": 88,
-        "sharp": 12,
+        "nodes": 49,
+        "edges": 67,
+        "sharp": 11,
         "strokes": 50,
         "prox": 0.066216,
-        "merge_eps": 0.016554,
+        "merge_eps": 0.033108,
         "spp": 8,
         "mode": "temporal"
       },
@@ -701,22 +701,22 @@
         "strokes": 51
       },
       "delta": {
-        "nodes": -18,
-        "edges": -61
+        "nodes": -50,
+        "edges": -82
       }
     },
     {
       "id": "08-1-1",
       "prox": 0.0400216864,
-      "merge_eps": 0.0100054216,
+      "merge_eps": 0.0200108432,
       "canvas_scale_median": 1.00054216,
       "lean": {
-        "nodes": 49,
-        "edges": 42,
-        "sharp": 6,
+        "nodes": 39,
+        "edges": 41,
+        "sharp": 7,
         "strokes": 33,
         "prox": 0.040022,
-        "merge_eps": 0.010005,
+        "merge_eps": 0.020011,
         "spp": 8,
         "mode": "temporal"
       },
@@ -726,22 +726,22 @@
         "strokes": 39
       },
       "delta": {
-        "nodes": 15,
-        "edges": -3
+        "nodes": 5,
+        "edges": -4
       }
     },
     {
       "id": "08-1-2",
       "prox": 0.041899376,
-      "merge_eps": 0.010474844,
+      "merge_eps": 0.020949688,
       "canvas_scale_median": 1.0474844,
       "lean": {
-        "nodes": 35,
+        "nodes": 33,
         "edges": 36,
         "sharp": 7,
         "strokes": 32,
         "prox": 0.041899,
-        "merge_eps": 0.010475,
+        "merge_eps": 0.02095,
         "spp": 8,
         "mode": "temporal"
       },
@@ -751,22 +751,22 @@
         "strokes": 30
       },
       "delta": {
-        "nodes": 9,
+        "nodes": 7,
         "edges": -2
       }
     },
     {
       "id": "08-2-1",
       "prox": 0.0663530732,
-      "merge_eps": 0.0165882683,
+      "merge_eps": 0.0331765366,
       "canvas_scale_median": 1.65882683,
       "lean": {
-        "nodes": 26,
-        "edges": 26,
-        "sharp": 8,
+        "nodes": 20,
+        "edges": 20,
+        "sharp": 6,
         "strokes": 25,
         "prox": 0.066353,
-        "merge_eps": 0.016588,
+        "merge_eps": 0.033177,
         "spp": 8,
         "mode": "temporal"
       },
@@ -776,22 +776,22 @@
         "strokes": 35
       },
       "delta": {
-        "nodes": -15,
-        "edges": -40
+        "nodes": -21,
+        "edges": -46
       }
     },
     {
       "id": "08-2-2",
       "prox": 0.0472587108,
-      "merge_eps": 0.0118146777,
+      "merge_eps": 0.0236293554,
       "canvas_scale_median": 1.18146777,
       "lean": {
-        "nodes": 27,
-        "edges": 37,
-        "sharp": 7,
+        "nodes": 19,
+        "edges": 27,
+        "sharp": 9,
         "strokes": 32,
         "prox": 0.047259,
-        "merge_eps": 0.011815,
+        "merge_eps": 0.023629,
         "spp": 8,
         "mode": "temporal"
       },
@@ -801,22 +801,22 @@
         "strokes": 28
       },
       "delta": {
-        "nodes": -5,
-        "edges": 1
+        "nodes": -13,
+        "edges": -9
       }
     },
     {
       "id": "09-1-1",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 95,
+        "nodes": 82,
         "edges": 77,
-        "sharp": 7,
+        "sharp": 13,
         "strokes": 50,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -826,22 +826,22 @@
         "strokes": 19
       },
       "delta": {
-        "nodes": 65,
+        "nodes": 52,
         "edges": 36
       }
     },
     {
       "id": "09-1-2",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 50,
+        "nodes": 45,
         "edges": 58,
-        "sharp": 7,
+        "sharp": 8,
         "strokes": 40,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -851,22 +851,22 @@
         "strokes": 30
       },
       "delta": {
-        "nodes": 17,
+        "nodes": 12,
         "edges": 6
       }
     },
     {
       "id": "09-2-1",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 69,
-        "edges": 79,
-        "sharp": 12,
+        "nodes": 56,
+        "edges": 74,
+        "sharp": 15,
         "strokes": 46,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -876,22 +876,22 @@
         "strokes": 19
       },
       "delta": {
-        "nodes": 40,
-        "edges": 42
+        "nodes": 27,
+        "edges": 37
       }
     },
     {
       "id": "09-2-2",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 56,
-        "edges": 63,
-        "sharp": 12,
+        "nodes": 43,
+        "edges": 62,
+        "sharp": 10,
         "strokes": 43,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -901,22 +901,22 @@
         "strokes": 27
       },
       "delta": {
-        "nodes": 27,
-        "edges": 14
+        "nodes": 14,
+        "edges": 13
       }
     },
     {
       "id": "10-1-1",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 69,
-        "edges": 57,
-        "sharp": 10,
+        "nodes": 60,
+        "edges": 51,
+        "sharp": 9,
         "strokes": 46,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -926,22 +926,22 @@
         "strokes": 47
       },
       "delta": {
-        "nodes": -3,
-        "edges": -32
+        "nodes": -12,
+        "edges": -38
       }
     },
     {
       "id": "10-1-2",
       "prox": 0.0408046724,
-      "merge_eps": 0.0102011681,
+      "merge_eps": 0.0204023362,
       "canvas_scale_median": 1.02011681,
       "lean": {
-        "nodes": 82,
+        "nodes": 68,
         "edges": 80,
         "sharp": 18,
         "strokes": 47,
         "prox": 0.040805,
-        "merge_eps": 0.010201,
+        "merge_eps": 0.020402,
         "spp": 8,
         "mode": "temporal"
       },
@@ -951,22 +951,22 @@
         "strokes": 41
       },
       "delta": {
-        "nodes": 27,
+        "nodes": 13,
         "edges": -27
       }
     },
     {
       "id": "10-2-1",
       "prox": 0.0803434564,
-      "merge_eps": 0.0200858641,
+      "merge_eps": 0.0401717282,
       "canvas_scale_median": 2.00858641,
       "lean": {
-        "nodes": 82,
-        "edges": 103,
-        "sharp": 21,
+        "nodes": 32,
+        "edges": 57,
+        "sharp": 10,
         "strokes": 80,
         "prox": 0.080343,
-        "merge_eps": 0.020086,
+        "merge_eps": 0.040172,
         "spp": 8,
         "mode": "temporal"
       },
@@ -976,22 +976,22 @@
         "strokes": 101
       },
       "delta": {
-        "nodes": -62,
-        "edges": -127
+        "nodes": -112,
+        "edges": -173
       }
     },
     {
       "id": "10-2-2",
       "prox": 0.040279,
-      "merge_eps": 0.01006975,
+      "merge_eps": 0.0201395,
       "canvas_scale_median": 1.006975,
       "lean": {
-        "nodes": 79,
-        "edges": 92,
-        "sharp": 14,
+        "nodes": 67,
+        "edges": 85,
+        "sharp": 11,
         "strokes": 46,
         "prox": 0.040279,
-        "merge_eps": 0.01007,
+        "merge_eps": 0.02014,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1001,22 +1001,22 @@
         "strokes": 48
       },
       "delta": {
-        "nodes": -4,
-        "edges": -63
+        "nodes": -16,
+        "edges": -70
       }
     },
     {
       "id": "11-1-1",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 60,
+        "nodes": 56,
         "edges": 53,
-        "sharp": 1,
+        "sharp": 2,
         "strokes": 31,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1026,22 +1026,22 @@
         "strokes": 34
       },
       "delta": {
-        "nodes": 16,
+        "nodes": 12,
         "edges": 1
       }
     },
     {
       "id": "11-1-2",
       "prox": 0.041161960000000004,
-      "merge_eps": 0.010290490000000001,
+      "merge_eps": 0.020580980000000002,
       "canvas_scale_median": 1.029049,
       "lean": {
-        "nodes": 23,
+        "nodes": 20,
         "edges": 23,
-        "sharp": 4,
+        "sharp": 3,
         "strokes": 18,
         "prox": 0.041162,
-        "merge_eps": 0.01029,
+        "merge_eps": 0.020581,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1051,22 +1051,22 @@
         "strokes": 32
       },
       "delta": {
-        "nodes": -8,
+        "nodes": -11,
         "edges": -28
       }
     },
     {
       "id": "11-2-1",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 34,
+        "nodes": 30,
         "edges": 28,
-        "sharp": 3,
+        "sharp": 5,
         "strokes": 22,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1076,22 +1076,22 @@
         "strokes": 34
       },
       "delta": {
-        "nodes": -1,
+        "nodes": -5,
         "edges": -16
       }
     },
     {
       "id": "11-2-2",
       "prox": 0.04000071520000001,
-      "merge_eps": 0.010000178800000002,
+      "merge_eps": 0.020000357600000004,
       "canvas_scale_median": 1.0000178800000001,
       "lean": {
-        "nodes": 28,
-        "edges": 23,
+        "nodes": 25,
+        "edges": 22,
         "sharp": 2,
         "strokes": 21,
         "prox": 0.040001,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1101,22 +1101,22 @@
         "strokes": 13
       },
       "delta": {
-        "nodes": 18,
-        "edges": 8
+        "nodes": 15,
+        "edges": 7
       }
     },
     {
       "id": "12-1-1",
       "prox": 0.10020516000000002,
-      "merge_eps": 0.025051290000000004,
+      "merge_eps": 0.05010258000000001,
       "canvas_scale_median": 2.505129,
       "lean": {
-        "nodes": 56,
-        "edges": 60,
-        "sharp": 8,
+        "nodes": 33,
+        "edges": 44,
+        "sharp": 10,
         "strokes": 63,
         "prox": 0.100205,
-        "merge_eps": 0.025051,
+        "merge_eps": 0.050103,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1126,22 +1126,22 @@
         "strokes": 82
       },
       "delta": {
-        "nodes": -26,
-        "edges": -59
+        "nodes": -49,
+        "edges": -75
       }
     },
     {
       "id": "12-1-2",
       "prox": 0.04,
-      "merge_eps": 0.01,
+      "merge_eps": 0.02,
       "canvas_scale_median": 1.0,
       "lean": {
-        "nodes": 31,
+        "nodes": 27,
         "edges": 41,
         "sharp": 7,
         "strokes": 24,
         "prox": 0.04,
-        "merge_eps": 0.01,
+        "merge_eps": 0.02,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1151,22 +1151,22 @@
         "strokes": 26
       },
       "delta": {
-        "nodes": 4,
+        "nodes": 0,
         "edges": -8
       }
     },
     {
       "id": "12-2-1",
       "prox": 0.0408079052,
-      "merge_eps": 0.0102019763,
+      "merge_eps": 0.0204039526,
       "canvas_scale_median": 1.02019763,
       "lean": {
-        "nodes": 53,
-        "edges": 56,
-        "sharp": 11,
+        "nodes": 39,
+        "edges": 50,
+        "sharp": 13,
         "strokes": 53,
         "prox": 0.040808,
-        "merge_eps": 0.010202,
+        "merge_eps": 0.020404,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1176,22 +1176,22 @@
         "strokes": 45
       },
       "delta": {
-        "nodes": 16,
-        "edges": 1
+        "nodes": 2,
+        "edges": -5
       }
     },
     {
       "id": "12-2-2",
       "prox": 0.0401055288,
-      "merge_eps": 0.0100263822,
+      "merge_eps": 0.0200527644,
       "canvas_scale_median": 1.00263822,
       "lean": {
-        "nodes": 21,
-        "edges": 21,
+        "nodes": 18,
+        "edges": 20,
         "sharp": 4,
         "strokes": 18,
         "prox": 0.040106,
-        "merge_eps": 0.010026,
+        "merge_eps": 0.020053,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1201,22 +1201,22 @@
         "strokes": 15
       },
       "delta": {
-        "nodes": 9,
-        "edges": 3
+        "nodes": 6,
+        "edges": 2
       }
     },
     {
       "id": "architecture",
       "prox": 0.041010205200000004,
-      "merge_eps": 0.010252551300000001,
+      "merge_eps": 0.020505102600000002,
       "canvas_scale_median": 1.0252551300000001,
       "lean": {
-        "nodes": 108,
-        "edges": 136,
-        "sharp": 21,
+        "nodes": 96,
+        "edges": 135,
+        "sharp": 20,
         "strokes": 130,
         "prox": 0.04101,
-        "merge_eps": 0.010253,
+        "merge_eps": 0.020505,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1226,22 +1226,22 @@
         "strokes": 63
       },
       "delta": {
-        "nodes": 46,
-        "edges": 25
+        "nodes": 34,
+        "edges": 24
       }
     },
     {
       "id": "architecture-2",
       "prox": 0.0410413788,
-      "merge_eps": 0.0102603447,
+      "merge_eps": 0.0205206894,
       "canvas_scale_median": 1.02603447,
       "lean": {
-        "nodes": 284,
-        "edges": 316,
-        "sharp": 27,
+        "nodes": 249,
+        "edges": 308,
+        "sharp": 36,
         "strokes": 209,
         "prox": 0.041041,
-        "merge_eps": 0.01026,
+        "merge_eps": 0.020521,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1251,22 +1251,22 @@
         "strokes": 105
       },
       "delta": {
-        "nodes": 98,
-        "edges": -15
+        "nodes": 63,
+        "edges": -23
       }
     },
     {
       "id": "chair",
       "prox": 0.0713675404,
-      "merge_eps": 0.0178418851,
+      "merge_eps": 0.0356837702,
       "canvas_scale_median": 1.78418851,
       "lean": {
-        "nodes": 115,
-        "edges": 184,
-        "sharp": 37,
+        "nodes": 51,
+        "edges": 121,
+        "sharp": 27,
         "strokes": 174,
         "prox": 0.071368,
-        "merge_eps": 0.017842,
+        "merge_eps": 0.035684,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1276,22 +1276,22 @@
         "strokes": 199
       },
       "delta": {
-        "nodes": -90,
-        "edges": -188
+        "nodes": -154,
+        "edges": -251
       }
     },
     {
       "id": "computer-mouse",
       "prox": 0.0417638348,
-      "merge_eps": 0.0104409587,
+      "merge_eps": 0.0208819174,
       "canvas_scale_median": 1.04409587,
       "lean": {
-        "nodes": 76,
-        "edges": 112,
+        "nodes": 59,
+        "edges": 99,
         "sharp": 7,
         "strokes": 84,
         "prox": 0.041764,
-        "merge_eps": 0.010441,
+        "merge_eps": 0.020882,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1301,22 +1301,22 @@
         "strokes": 34
       },
       "delta": {
-        "nodes": 32,
-        "edges": 43
+        "nodes": 15,
+        "edges": 30
       }
     },
     {
       "id": "dress",
       "prox": 0.040086994,
-      "merge_eps": 0.0100217485,
+      "merge_eps": 0.020043497,
       "canvas_scale_median": 1.00217485,
       "lean": {
-        "nodes": 144,
-        "edges": 139,
-        "sharp": 11,
+        "nodes": 120,
+        "edges": 137,
+        "sharp": 18,
         "strokes": 126,
         "prox": 0.040087,
-        "merge_eps": 0.010022,
+        "merge_eps": 0.020043,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1326,22 +1326,22 @@
         "strokes": 153
       },
       "delta": {
-        "nodes": -50,
-        "edges": -148
+        "nodes": -74,
+        "edges": -150
       }
     },
     {
       "id": "flower",
       "prox": 0.09877636000000001,
-      "merge_eps": 0.024694090000000002,
+      "merge_eps": 0.049388180000000004,
       "canvas_scale_median": 2.469409,
       "lean": {
-        "nodes": 56,
-        "edges": 118,
-        "sharp": 23,
+        "nodes": 22,
+        "edges": 79,
+        "sharp": 11,
         "strokes": 124,
         "prox": 0.098776,
-        "merge_eps": 0.024694,
+        "merge_eps": 0.049388,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1351,22 +1351,22 @@
         "strokes": 45
       },
       "delta": {
-        "nodes": 9,
-        "edges": 59
+        "nodes": -25,
+        "edges": 20
       }
     },
     {
       "id": "guitar",
       "prox": 0.0514899252,
-      "merge_eps": 0.0128724813,
+      "merge_eps": 0.0257449626,
       "canvas_scale_median": 1.28724813,
       "lean": {
-        "nodes": 132,
-        "edges": 198,
-        "sharp": 28,
+        "nodes": 89,
+        "edges": 166,
+        "sharp": 24,
         "strokes": 187,
         "prox": 0.05149,
-        "merge_eps": 0.012872,
+        "merge_eps": 0.025745,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1376,22 +1376,22 @@
         "strokes": 148
       },
       "delta": {
-        "nodes": -20,
-        "edges": -76
+        "nodes": -63,
+        "edges": -108
       }
     },
     {
       "id": "hat",
       "prox": 0.040164628,
-      "merge_eps": 0.010041157,
+      "merge_eps": 0.020082314,
       "canvas_scale_median": 1.0041157,
       "lean": {
-        "nodes": 144,
+        "nodes": 131,
         "edges": 161,
-        "sharp": 14,
+        "sharp": 18,
         "strokes": 120,
         "prox": 0.040165,
-        "merge_eps": 0.010041,
+        "merge_eps": 0.020082,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1401,22 +1401,22 @@
         "strokes": 69
       },
       "delta": {
-        "nodes": 46,
+        "nodes": 33,
         "edges": -8
       }
     },
     {
       "id": "hmd_modern",
       "prox": 0.0589994572,
-      "merge_eps": 0.0147498643,
+      "merge_eps": 0.0294997286,
       "canvas_scale_median": 1.47498643,
       "lean": {
-        "nodes": 84,
-        "edges": 102,
-        "sharp": 22,
+        "nodes": 60,
+        "edges": 91,
+        "sharp": 20,
         "strokes": 91,
         "prox": 0.058999,
-        "merge_eps": 0.01475,
+        "merge_eps": 0.0295,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1426,22 +1426,22 @@
         "strokes": 98
       },
       "delta": {
-        "nodes": -23,
-        "edges": -83
+        "nodes": -47,
+        "edges": -94
       }
     },
     {
       "id": "hmd_sutherland",
       "prox": 0.0694611168,
-      "merge_eps": 0.0173652792,
+      "merge_eps": 0.0347305584,
       "canvas_scale_median": 1.73652792,
       "lean": {
-        "nodes": 133,
-        "edges": 192,
-        "sharp": 42,
+        "nodes": 90,
+        "edges": 160,
+        "sharp": 32,
         "strokes": 180,
         "prox": 0.069461,
-        "merge_eps": 0.017365,
+        "merge_eps": 0.034731,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1451,22 +1451,22 @@
         "strokes": 223
       },
       "delta": {
-        "nodes": -91,
-        "edges": -162
+        "nodes": -134,
+        "edges": -194
       }
     },
     {
       "id": "monster_head",
       "prox": 0.0400535488,
-      "merge_eps": 0.0100133872,
+      "merge_eps": 0.0200267744,
       "canvas_scale_median": 1.00133872,
       "lean": {
-        "nodes": 128,
-        "edges": 137,
-        "sharp": 28,
+        "nodes": 106,
+        "edges": 131,
+        "sharp": 32,
         "strokes": 121,
         "prox": 0.040054,
-        "merge_eps": 0.010013,
+        "merge_eps": 0.020027,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1476,22 +1476,22 @@
         "strokes": 103
       },
       "delta": {
-        "nodes": 26,
-        "edges": -21
+        "nodes": 4,
+        "edges": -27
       }
     },
     {
       "id": "sewing-machine",
       "prox": 0.04174305440000001,
-      "merge_eps": 0.010435763600000002,
+      "merge_eps": 0.020871527200000003,
       "canvas_scale_median": 1.04357636,
       "lean": {
-        "nodes": 155,
-        "edges": 219,
-        "sharp": 44,
+        "nodes": 121,
+        "edges": 198,
+        "sharp": 38,
         "strokes": 178,
         "prox": 0.041743,
-        "merge_eps": 0.010436,
+        "merge_eps": 0.020872,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1501,22 +1501,22 @@
         "strokes": 140
       },
       "delta": {
-        "nodes": 6,
-        "edges": -51
+        "nodes": -28,
+        "edges": -72
       }
     },
     {
       "id": "shield",
       "prox": 0.057157974400000006,
-      "merge_eps": 0.014289493600000001,
+      "merge_eps": 0.028578987200000003,
       "canvas_scale_median": 1.42894936,
       "lean": {
-        "nodes": 71,
-        "edges": 88,
-        "sharp": 32,
+        "nodes": 40,
+        "edges": 81,
+        "sharp": 27,
         "strokes": 75,
         "prox": 0.057158,
-        "merge_eps": 0.014289,
+        "merge_eps": 0.028579,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1526,22 +1526,22 @@
         "strokes": 82
       },
       "delta": {
-        "nodes": -26,
-        "edges": -59
+        "nodes": -57,
+        "edges": -66
       }
     },
     {
       "id": "teapot",
       "prox": 0.0420198108,
-      "merge_eps": 0.0105049527,
+      "merge_eps": 0.0210099054,
       "canvas_scale_median": 1.05049527,
       "lean": {
-        "nodes": 127,
-        "edges": 192,
-        "sharp": 32,
+        "nodes": 82,
+        "edges": 168,
+        "sharp": 31,
         "strokes": 124,
         "prox": 0.04202,
-        "merge_eps": 0.010505,
+        "merge_eps": 0.02101,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1551,22 +1551,22 @@
         "strokes": 77
       },
       "delta": {
-        "nodes": 33,
-        "edges": 23
+        "nodes": -12,
+        "edges": -1
       }
     },
     {
       "id": "vacuum",
       "prox": 0.04136828880000001,
-      "merge_eps": 0.010342072200000002,
+      "merge_eps": 0.020684144400000003,
       "canvas_scale_median": 1.03420722,
       "lean": {
-        "nodes": 92,
-        "edges": 115,
-        "sharp": 11,
+        "nodes": 77,
+        "edges": 105,
+        "sharp": 17,
         "strokes": 90,
         "prox": 0.041368,
-        "merge_eps": 0.010342,
+        "merge_eps": 0.020684,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1576,22 +1576,22 @@
         "strokes": 91
       },
       "delta": {
-        "nodes": 5,
-        "edges": -53
+        "nodes": -10,
+        "edges": -63
       }
     },
     {
       "id": "vintage_car",
       "prox": 0.040399112800000005,
-      "merge_eps": 0.010099778200000001,
+      "merge_eps": 0.020199556400000002,
       "canvas_scale_median": 1.00997782,
       "lean": {
-        "nodes": 609,
-        "edges": 636,
-        "sharp": 39,
+        "nodes": 530,
+        "edges": 608,
+        "sharp": 41,
         "strokes": 412,
         "prox": 0.040399,
-        "merge_eps": 0.0101,
+        "merge_eps": 0.0202,
         "spp": 8,
         "mode": "temporal"
       },
@@ -1601,17 +1601,17 @@
         "strokes": 163
       },
       "delta": {
-        "nodes": 389,
-        "edges": 359
+        "nodes": 310,
+        "edges": 331
       }
     }
   ],
   "aggregate": {
-    "lean_nodes_total": 5431,
-    "lean_edges_total": 6199,
+    "lean_nodes_total": 4267,
+    "lean_edges_total": 5608,
     "ref_nodes_total": 4724,
     "ref_segments_total": 7561,
-    "exact_node_match": 2,
+    "exact_node_match": 1,
     "exact_edge_match": 0
   },
   "notes": [
