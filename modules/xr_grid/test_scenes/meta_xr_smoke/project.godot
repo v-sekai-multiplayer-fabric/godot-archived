@@ -1,0 +1,22 @@
+; Engine configuration file for the Meta XR Simulator smoke project.
+; Boots the engine fork against the Meta OpenXR Simulator runtime so the
+; new XRGrid native classes can be smoke-tested without a real headset.
+;
+; Launch via modules/xr_grid/test_scenes/launch_meta_xr.ps1 — that script
+; points XR_RUNTIME_JSON at the simulator manifest before exec-ing godot.
+
+config_version=5
+
+[application]
+
+config/name="XR-Grid Meta-XR Smoke"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.4", "Forward Plus")
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+
+[xr]
+
+openxr/enabled=true
