@@ -16,8 +16,10 @@
 #include "../src/xr_grid_bool_timer.h"
 #include "../src/xr_grid_entity_packet.h"
 #include "../src/xr_grid_swing_twist_codec.h"
+#include "../src/xr_grid_zone_scene_tree.h"
 
 #include "core/math/math_funcs.h"
+#include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "tests/test_macros.h"
 
@@ -106,6 +108,27 @@ TEST_CASE("[XrGrid][BoolTimer] set_true holds true; reset releases") {
 	CHECK(t->get_value());
 	t->reset();
 	CHECK_FALSE(t->get_value());
+}
+
+TEST_CASE("[XrGrid][SceneTree] zone scene tree class is registered and can be instantiated") {
+	// Boot path: `godot --main-loop XrGridZoneSceneTree`. The engine
+	// looks up the class via ClassDB::instantiate, so being absent
+	// from ClassDB silently breaks the boot. Confirm the class is
+	// known and instantiable here.
+	CHECK(ClassDB::class_exists("XrGridZoneSceneTree"));
+	CHECK(ClassDB::is_parent_class("XrGridZoneSceneTree", "SceneTree"));
+	// Instantiate via ClassDB to exercise the same path the engine
+	// uses on --main-loop boot, then free directly (this skips the
+	// initialize() server-spinup path, which needs WebTransportPeer
+	// + Crypto and isn't safe to run inside the unit-test runner).
+	Object *obj = ClassDB::instantiate("XrGridZoneSceneTree");
+	REQUIRE(obj != nullptr);
+	XrGridZoneSceneTree *st = Object::cast_to<XrGridZoneSceneTree>(obj);
+	REQUIRE(st != nullptr);
+	CHECK_EQ(st->get_zone_port(), 9000);
+	CHECK_EQ(st->get_relay_count(), int64_t(0));
+	CHECK_FALSE(st->is_running());
+	memdelete(obj);
 }
 
 } // namespace TestXrGridWire

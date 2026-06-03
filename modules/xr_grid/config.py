@@ -22,6 +22,7 @@ def get_doc_classes():
         "XrGridRemotePlayer",
         "XrGridRemotePlayerManager",
         "XrGridZoneServer",
+        "XrGridZoneSceneTree",
         # VR input
         "XrGridWorldGrab",
         "XrGridXROrigin",

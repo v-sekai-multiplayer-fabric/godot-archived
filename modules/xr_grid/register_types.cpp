@@ -25,6 +25,7 @@
 #include "src/xr_grid_world_grab.h"
 #include "src/xr_grid_xr_origin.h"
 #include "src/xr_grid_xr_pinch.h"
+#include "src/xr_grid_zone_scene_tree.h"
 #include "src/xr_grid_zone_server.h"
 
 void initialize_xr_grid_module(ModuleInitializationLevel p_level) {
@@ -42,6 +43,7 @@ void initialize_xr_grid_module(ModuleInitializationLevel p_level) {
 	ClassDB::register_class<XrGridRemotePlayer>();
 	ClassDB::register_class<XrGridRemotePlayerManager>();
 	ClassDB::register_class<XrGridZoneServer>();
+	ClassDB::register_class<XrGridZoneSceneTree>();
 	ClassDB::register_class<XrGridWorldGrab>();
 	ClassDB::register_class<XrGridXROrigin>();
 	ClassDB::register_class<XrGridHand>();
