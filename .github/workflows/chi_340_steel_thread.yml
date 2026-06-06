@@ -1,0 +1,31 @@
+name: CHI-340 Steel Thread Contract
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/steel_thread/chi_340_manifest.json"
+      - ".github/workflows/chi_340_steel_thread.yml"
+      - "misc/utility/validate_chi_340_steel_thread.py"
+      - "tests/test_chi_340_steel_thread.py"
+  push:
+    paths:
+      - ".github/steel_thread/chi_340_manifest.json"
+      - ".github/workflows/chi_340_steel_thread.yml"
+      - "misc/utility/validate_chi_340_steel_thread.py"
+      - "tests/test_chi_340_steel_thread.py"
+
+jobs:
+  validate-contract:
+    name: Validate org-local loop contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Validate CHI-340 manifest
+        run: python3 misc/utility/validate_chi_340_steel_thread.py --summary
+
+      - name: Run CHI-340 unit tests
+        run: python3 -m unittest tests.test_chi_340_steel_thread

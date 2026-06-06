@@ -1,0 +1,309 @@
+{
+  "issue": "CHI-340",
+  "org": "v-sekai-multiplayer-fabric",
+  "org_url": "https://github.com/v-sekai-multiplayer-fabric",
+  "goal": "Smallest playable self-improvement loop for friends to create art-games, publish safe changes, play-test them, capture friction, and patch the tools/runtime inside the organization.",
+  "scope_rules": [
+    "All implementation work, branches, PRs, CI/CD, images, deployment wiring, and planning surfaces stay inside https://github.com/v-sekai-multiplayer-fabric.",
+    "Outside-org repositories are reference-only unless explicitly authorized.",
+    "Godot Sandbox is the creative/user/agent modding surface.",
+    "Native C++ and Godot modules are allowed below the sandbox only as host/runtime infrastructure.",
+    "Godot must load safe mediated runtime output rather than raw untrusted .tscn scene files."
+  ],
+  "ordered_loop": [
+    "Godot MCP controls or observes the selected runtime/editor lane.",
+    "Godot Sandbox runs one CI-built .elf or sandbox-approved behavior.",
+    "HTTP/3 executes one URO/content request path.",
+    "A user creates one drawn object through Cassie, pen stroke, or lasso-style tooling.",
+    "The object is meshed through a sandbox-approved path.",
+    "The content is archived as OpenUSD.",
+    "idtx-flow or related org-local asset tooling bakes, chunks, verifies, and publishes the content.",
+    "URO/zone-backend records discovery, fetch, and handoff.",
+    "CRDB records durable state or history where the loop needs it.",
+    "Org-local S3-compatible storage lanes represent cache, backup, and content-object needs.",
+    "Godot reloads mediated safe runtime output.",
+    "Another user sees or uses the asset in-session.",
+    "One friction report is captured.",
+    "A small tool/game patch is made through Godot MCP plus Godot Sandbox.",
+    "CI builds the improved runtime, sandbox, content, and backend artifacts for Harvester validation."
+  ],
+  "required_repositories": [
+    {
+      "name": "godot",
+      "url": "https://github.com/v-sekai-multiplayer-fabric/godot",
+      "role": "Selected Godot runtime/module lane and host runtime surface."
+    },
+    {
+      "name": "vsekai-godot-mcp",
+      "url": "https://github.com/v-sekai-multiplayer-fabric/vsekai-godot-mcp",
+      "role": "Editor/runtime control and observation surface."
+    },
+    {
+      "name": "godot-sandbox-programs",
+      "url": "https://github.com/v-sekai-multiplayer-fabric/godot-sandbox-programs",
+      "role": "CI-built sandbox .elf artifact producer."
+    },
+    {
+      "name": "godot-sandbox-gdscript-compiler",
+      "url": "https://github.com/v-sekai-multiplayer-fabric/godot-sandbox-gdscript-compiler",
+      "role": "GDScript-to-RISC-V ELF smoke path."
+    },
+    {
+      "name": "idtx-flow",
+      "url": "https://github.com/v-sekai-multiplayer-fabric/idtx-flow",
+      "role": "Chunk, verify, package, and transport content artifacts."
+    },
+    {
+      "name": "openusd-fabric",
+      "url": "https://github.com/v-sekai-multiplayer-fabric/openusd-fabric",
+      "role": "OpenUSD archival lane for authored content."
+    },
+    {
+      "name": "zone-backend",
+      "url": "https://github.com/v-sekai-multiplayer-fabric/zone-backend",
+      "role": "URO service for content discovery, fetch, handoff, and session mediation."
+    },
+    {
+      "name": "zone-backend-image",
+      "url": "https://github.com/v-sekai-multiplayer-fabric/zone-backend-image",
+      "role": "URO VM image artifact lane."
+    },
+    {
+      "name": "cockroach-crdb-image",
+      "url": "https://github.com/v-sekai-multiplayer-fabric/cockroach-crdb-image",
+      "role": "Org-local CRDB VM image lane for durable state/history."
+    },
+    {
+      "name": "sccache-cache-image",
+      "url": "https://github.com/v-sekai-multiplayer-fabric/sccache-cache-image",
+      "role": "S3-compatible versitygw compile-cache endpoint image lane."
+    },
+    {
+      "name": "restic-backup-image",
+      "url": "https://github.com/v-sekai-multiplayer-fabric/restic-backup-image",
+      "role": "S3-compatible versitygw backup endpoint image lane."
+    },
+    {
+      "name": "infra",
+      "url": "https://github.com/v-sekai-multiplayer-fabric/infra",
+      "role": "Harvester HCI deployment and validation surface."
+    },
+    {
+      "name": "linux-base-image",
+      "url": "https://github.com/v-sekai-multiplayer-fabric/linux-base-image",
+      "role": "Base VM image layer for infrastructure lanes."
+    },
+    {
+      "name": "zone-server",
+      "url": "https://github.com/v-sekai-multiplayer-fabric/zone-server",
+      "role": "Runtime consumer and validation surface."
+    },
+    {
+      "name": "zone-baker",
+      "url": "https://github.com/v-sekai-multiplayer-fabric/zone-baker",
+      "role": "Build/bake/validation consumer."
+    }
+  ],
+  "branch_conversions": [
+    {
+      "branch": "feat/sandbox",
+      "classification": "migrate_now",
+      "target": "Godot Sandbox host substrate",
+      "ci_artifact": "sandbox-host-module"
+    },
+    {
+      "branch": "feat/module-http3",
+      "classification": "host_infrastructure",
+      "target": "Sandbox-safe URO/content request primitive",
+      "ci_artifact": "godot-http3-module"
+    },
+    {
+      "branch": "feat/module-speech",
+      "classification": "host_infrastructure",
+      "target": "Sandbox-safe speech controls",
+      "ci_artifact": "godot-speech-module"
+    },
+    {
+      "branch": "feat/module-resonance-audio",
+      "classification": "host_infrastructure",
+      "target": "Sandbox-safe spatial audio controls",
+      "ci_artifact": "godot-resonance-audio-module"
+    },
+    {
+      "branch": "feat/spatial-audio-server",
+      "classification": "host_infrastructure",
+      "target": "Audio server/bus host support",
+      "ci_artifact": "spatial-audio-server"
+    },
+    {
+      "branch": "feat/module-cassie",
+      "classification": "migrate_now",
+      "target": "Smallest sandbox-safe drawing/meshing operation",
+      "ci_artifact": "cassie-host-module"
+    },
+    {
+      "branch": "feat/module-multiplayer-fabric-asset",
+      "classification": "migrate_now",
+      "target": "Asset publish/fetch host support for idtx-flow and URO",
+      "ci_artifact": "multiplayer-fabric-asset-module"
+    },
+    {
+      "branch": "feat/module-multiplayer-fabric",
+      "classification": "migrate_now",
+      "target": "Runtime fabric host support",
+      "ci_artifact": "multiplayer-fabric-module"
+    },
+    {
+      "branch": "feat/assets",
+      "classification": "migrate_now",
+      "target": "PredictiveBVH/proof/editor scene asset inputs",
+      "ci_artifact": "asset-fixture-pack"
+    },
+    {
+      "branch": "feat/lasso",
+      "classification": "migrate_later",
+      "target": "Art-game selection and drawing interaction candidate"
+    },
+    {
+      "branch": "feat/lottie",
+      "classification": "migrate_later",
+      "target": "2D/vector art-game import candidate"
+    },
+    {
+      "branch": "feat/tapered-capsule-shape",
+      "classification": "migrate_later",
+      "target": "Avatar/body/prop shape candidate"
+    },
+    {
+      "branch": "feat/joint-limitation",
+      "classification": "migrate_later",
+      "target": "IK/joint-limit candidate"
+    },
+    {
+      "branch": "feat/module-xr-grid",
+      "classification": "migrate_later",
+      "target": "XR grid interaction candidate"
+    },
+    {
+      "branch": "feat/module-open-telemetry",
+      "classification": "host_infrastructure",
+      "target": "Observability support"
+    },
+    {
+      "branch": "feat/module-keychain",
+      "classification": "host_infrastructure",
+      "target": "Secure storage support"
+    },
+    {
+      "branch": "feat/crypto-extensions",
+      "classification": "host_infrastructure",
+      "target": "HTTP/3/WebTransport crypto support"
+    },
+    {
+      "branch": "feat/module-sqlite",
+      "classification": "host_infrastructure",
+      "target": "Local data support only when loop tests need it"
+    },
+    {
+      "branch": "feat/native-media",
+      "classification": "reference_only",
+      "target": "Platform media reference unless CI/runtime validation needs it"
+    },
+    {
+      "branch": "feat/d3d12-download-retry",
+      "classification": "reference_only",
+      "target": "Windows SDK retry helper"
+    },
+    {
+      "branch": "feat/engine-fabric-core",
+      "classification": "reference_only",
+      "target": "Engine fabric patch reference"
+    },
+    {
+      "branch": "feat/call-gui-input",
+      "classification": "migrate_now",
+      "target": "Minimal editor/runtime input control hook",
+      "ci_artifact": "gui-input-hook"
+    },
+    {
+      "branch": "feat/ci-fixes",
+      "classification": "migrate_now",
+      "target": "CI/static-check hardening",
+      "ci_artifact": "ci-hardening"
+    },
+    {
+      "branch": "feat/lint-cleanup",
+      "classification": "migrate_now",
+      "target": "Repository hygiene"
+    },
+    {
+      "branch": "feat/lint-config",
+      "classification": "migrate_now",
+      "target": "Repository hygiene"
+    }
+  ],
+  "artifact_lanes": [
+    {
+      "name": "sandbox-elf-smoke",
+      "repository": "godot-sandbox-programs",
+      "kind": "sandbox_elf",
+      "required_for_loop": true,
+      "harvester_consumed": true
+    },
+    {
+      "name": "godot-runtime-module-smoke",
+      "repository": "godot",
+      "kind": "host_runtime_module",
+      "required_for_loop": true,
+      "harvester_consumed": true
+    },
+    {
+      "name": "uro-image-smoke",
+      "repository": "zone-backend-image",
+      "kind": "vm_image",
+      "required_for_loop": true,
+      "harvester_consumed": true
+    },
+    {
+      "name": "crdb-image-smoke",
+      "repository": "cockroach-crdb-image",
+      "kind": "vm_image",
+      "required_for_loop": true,
+      "harvester_consumed": true
+    },
+    {
+      "name": "s3-cache-image-smoke",
+      "repository": "sccache-cache-image",
+      "kind": "s3_compatible_image",
+      "required_for_loop": true,
+      "harvester_consumed": true
+    },
+    {
+      "name": "s3-backup-image-smoke",
+      "repository": "restic-backup-image",
+      "kind": "s3_compatible_image",
+      "required_for_loop": true,
+      "harvester_consumed": true
+    },
+    {
+      "name": "asset-chunk-publish-fetch-smoke",
+      "repository": "idtx-flow",
+      "kind": "content_transport",
+      "required_for_loop": true,
+      "harvester_consumed": false
+    }
+  ],
+  "acceptance_checks": [
+    "org_scope",
+    "branch_classification",
+    "sandbox_surface",
+    "host_infrastructure_boundary",
+    "runtime_module_artifact_lane",
+    "sandbox_elf_artifact_lane",
+    "uro_lane",
+    "crdb_lane",
+    "s3_compatible_lane",
+    "harvester_lane",
+    "mediated_safe_runtime_output"
+  ]
+}
