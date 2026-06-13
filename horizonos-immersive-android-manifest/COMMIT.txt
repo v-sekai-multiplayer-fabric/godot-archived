@@ -1,0 +1,14 @@
+985cd48d5cf4121d775dad29c4fc7573bdc804bd
+K. S. Ernest (iFire) Lee <ernest.lee@chibifire.com>
+Fri Jun 12 10:57:52 2026 -0700
+
+Android template: declare immersive VR for Horizon OS
+
+Horizon OS shows an exported app as a flat panel unless its launcher activity
+carries com.oculus.intent.category.VR; the stock manifest has only
+DEFAULT/LAUNCHER, so OpenXR sessions never reach visible and the app renders
+black. Adds the VR intent category and the android.hardware.vr.headtracking
+feature. Verified on a Quest 3: with the category the app takes immersive
+focus (VrFocusManager reports it) and renders; without it Horizon hosts it as
+a 2D panel.
+
